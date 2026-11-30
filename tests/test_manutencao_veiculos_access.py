@@ -1,9 +1,11 @@
 """Vehicle consultation for maintenance, using disposable SQLite only."""
+import re
 import unittest
 from datetime import datetime
 from io import BytesIO
 
 from flask import g
+from markupsafe import Markup
 from openpyxl import load_workbook
 
 from app.extensions import db
@@ -66,6 +68,32 @@ class ManutencaoVeiculosAccessTests(unittest.TestCase):
                      '/admin/checklists/semanais', '/veiculos?export=xlsx', '/veiculos/logs/exportar'):
             with self.subTest(path=path):
                 self.assertEqual(self.client.get(path).status_code, 200)
+
+    def test_log_list_shows_shift_opening_and_recorded_closing_in_first_cell(self):
+        log = LogVeiculo.query.filter_by(veiculo_id=self.vehicles[0].id).one()
+        log.data_registro = datetime(2026, 11, 23, 21, 45)
+        log.abastecimentos_detalhados.append(Abastecimento(
+            data_hora=datetime(2026, 11, 24, 7), km_registro=123,
+            tipo_abastecimento='Gasolina', litros=8, foto_nf_path='teste.jpg'))
+        for final_km, closed_at in ((125, datetime(2026, 11, 24, 6, 12)), (125, None), (None, None)):
+            with self.subTest(final_km=final_km, closed_at=closed_at):
+                log.km_final = final_km
+                log.encerrado_em = closed_at
+                db.session.commit()
+                response = self.client.get('/veiculos/logs')
+                self.assertEqual(response.status_code, 200)
+                first_cell = re.search(r'<tbody>\s*<tr\b[^>]*>\s*<td\b[^>]*>(.*?)</td>',
+                                       response.text, re.DOTALL)
+                self.assertIsNotNone(first_cell)
+                text = Markup(first_cell.group(1)).striptags()
+                self.assertIn('Turno aberto 23/11/2026 21:45', text)
+                self.assertIn('Última movimentação 24/11/2026 07:00', text)
+                if final_km is None:
+                    self.assertNotIn('Turno encerrado', text)
+                elif closed_at is None:
+                    self.assertIn('Turno encerrado Horário não registrado', text)
+                else:
+                    self.assertIn('Turno encerrado 24/11/2026 06:12', text)
 
     def test_log_export_shows_final_odometer_or_open_shift_label(self):
         vehicle_id = self.vehicles[0].id

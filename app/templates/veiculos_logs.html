@@ -1,5 +1,13 @@
 {% extends "base.html" %}
 
+{% macro horario_turno(horario) -%}
+    {% if horario -%}
+        <time class="text-nowrap" datetime="{{ horario.isoformat() }}">{{ horario.strftime('%d/%m/%Y %H:%M') }}</time>
+    {%- else -%}
+        Horário não registrado
+    {%- endif %}
+{%- endmacro %}
+
 {% block extra_styles %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/components/tables.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/components/forms.css') }}">
@@ -238,7 +246,7 @@
                 <table class="table table-hover align-middle mb-0 text-center">
                     <thead class="table-light">
                         <tr>
-                            <th class="ps-4 text-start">Ultima Movimentacao</th>
+                            <th class="ps-4 text-start">Horários do turno</th>
                             <th class="text-start">Veículo</th>
                             <th>Operador / Equipe</th>
                             <th>KM Inicial</th>
@@ -251,15 +259,15 @@
                     <tbody>
                         {% for log in logs %}
                             <tr>
-                                <td class="ps-4 text-start" data-label="Ultima Movimentacao">
-                                    {{ log.ultima_movimentacao_em.strftime('%d/%m/%Y %H:%M') if log.ultima_movimentacao_em else '-' }}
-                                    <div class="small text-muted">
-                                        {% if log.km_final is none %}
-                                            Turno aberto
-                                        {% else %}
-                                            Turno encerrado
-                                        {% endif %}
-                                    </div>
+                                <td class="ps-4 text-start" data-label="Horários do turno">
+                                    <div class="small"><span class="text-muted">Turno aberto</span> {{ horario_turno(log.data_registro) }}</div>
+                                    {% if log.km_final is not none %}
+                                        <div class="small"><span class="text-muted">Turno encerrado</span> {{ horario_turno(log.encerrado_em) }}</div>
+                                    {% endif %}
+                                    {% set ultima_movimentacao = log.ultima_movimentacao_em %}
+                                    {% if ultima_movimentacao and ultima_movimentacao not in (log.data_registro, log.encerrado_em) %}
+                                        <div class="small"><span class="text-muted">Última movimentação</span> {{ horario_turno(ultima_movimentacao) }}</div>
+                                    {% endif %}
                                 </td>
                                 <td class="text-start" data-label="Veículo">
                                     <div class="fw-bold text-dark">{{ log.veiculo.modelo if log.veiculo else '-' }}</div>
@@ -378,7 +386,7 @@
                                                                     <div class="timeline-kicker">Inicio</div>
                                                                     <div class="timeline-title">Inicio do turno</div>
                                                                 </div>
-                                                                <div class="timeline-time">{{ log.data_registro.strftime('%d/%m/%Y %H:%M') if log.data_registro else '-' }}</div>
+                                                                <div class="timeline-time">{{ horario_turno(log.data_registro) }}</div>
                                                             </div>
                                                             <div class="timeline-metrics">
                                                                 <div class="timeline-metric">
@@ -533,7 +541,9 @@
                                                                         {% endif %}
                                                                     </div>
                                                                 </div>
-                                                                <div class="timeline-time">{{ log.ultima_movimentacao_em.strftime('%d/%m/%Y %H:%M') if log.ultima_movimentacao_em else '-' }}</div>
+                                                                {% if log.km_final is not none %}
+                                                                    <div class="timeline-time">{{ horario_turno(log.encerrado_em) }}</div>
+                                                                {% endif %}
                                                             </div>
                                                             <div class="timeline-metrics">
                                                                 <div class="timeline-metric">
