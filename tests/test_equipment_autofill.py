@@ -164,22 +164,32 @@ def test_os_retains_recorded_drone_and_snapshot_after_registration_changes(equip
     assert order.prefixo_aeronave_pulverizacao == 'Prefixo registrado'
 
 
-def test_os_saves_selected_equipment_only_on_submit_and_clears_on_explicit_removal(equipment):
+@pytest.mark.parametrize('situation', [
+    'MONITORADO E LARVICIDA APLICADO', 'APENAS MONITORADO', 'NENHUM VOO REALIZADO',
+])
+def test_os_saves_selected_equipment_only_on_submit_and_clears_on_explicit_removal(equipment, situation):
     e = equipment
     c = client(e.app, 3)
     response = c.get('/piloto/os/1/formulario')
     assert OrdemServico.query.count() == 0
-    fields = execution_form('MONITORADO E LARVICIDA APLICADO',
+    fields = execution_form(
+        situation,
         drone_id=selected(response, 'drone_id')[0],
-        drone_monitoramento_id=selected(response, 'drone_monitoramento_id')[0])
+        drone_monitoramento_id=selected(response, 'drone_monitoramento_id')[0],
+    )
     assert c.post('/piloto/os/1/formulario', data=fields).status_code == 302
     order = OrdemServico.query.one()
+    assert order.situacao_aplicacao == situation
     for prefix, item in [('drone_', e.p), ('drone_monitoramento_', e.m)]:
         assert getattr(order, prefix + 'modelo') == item.modelo
         assert getattr(order, prefix + 'numero_serie') == item.numero_serie
         assert getattr(order, prefix + 'registro_anatel') == item.registro_anatel
         assert getattr(order, prefix + 'registro_anac') == item.registro_anac
     assert order.drone_id == e.p.id and order.drone_monitoramento_id == e.m.id
+    reopened = c.get('/piloto/os/1/formulario')
+    assert reopened.status_code == 200
+    assert selected(reopened, 'drone_id') == [str(e.p.id)]
+    assert selected(reopened, 'drone_monitoramento_id') == [str(e.m.id)]
     fields.update(drone_id='', drone_monitoramento_id='')
     assert c.post('/piloto/os/1/formulario', data=fields).status_code == 302
     db.session.refresh(order)

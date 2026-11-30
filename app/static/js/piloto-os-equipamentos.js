@@ -4,8 +4,6 @@
   function init() {
     const form = document.getElementById("os-form-main");
     if (!form || form.dataset.equipmentReadonly === "true") return;
-    const situation = form.querySelector('[name="situacao_aplicacao"]');
-    const states = [];
 
     for (const [id, suffix, kind] of [
       ["drone_id", "pulv", "pulverizacao"],
@@ -29,43 +27,17 @@
           if (node && (!onlyEmpty || !node.value)) node.value = values[key] || "";
         }
       };
-      const automatic = select.dataset.autoSelected === "true";
-      const state = {select, kind, value: select.value, suggested: automatic ? select.value : "",
-        automatic, manual: false};
-      const updateNote = () => { if (note) note.hidden = !state.automatic; };
-      const change = value => {
-        drafts.set(state.value, read());
-        select.value = value;
-        apply();
-        state.value = value;
-      };
+      let previousValue = select.value;
       // Saved snapshots and manually typed prefixes are not refreshed on page load.
-      if (automatic) apply(true);
+      if (select.dataset.autoSelected === "true") apply(true);
       select.addEventListener("change", () => {
-        if (select.value === state.value) return;
-        state.manual = true;
-        state.automatic = false;
-        change(select.value);
-        updateNote();
+        if (select.value === previousValue) return;
+        drafts.set(previousValue, read());
+        apply();
+        previousValue = select.value;
+        if (note) note.hidden = true;
       });
-      state.sync = () => {
-        const value = situation?.value || "";
-        const applicable = value !== "NENHUM VOO REALIZADO" &&
-          !(kind === "pulverizacao" && value === "APENAS MONITORADO");
-        if (!applicable && state.automatic) {
-          change("");
-          state.automatic = false;
-        } else if (applicable && !state.manual && state.suggested && !select.value) {
-          change(state.suggested);
-          state.automatic = true;
-        }
-        updateNote();
-      };
-      states.push(state);
     }
-    const sync = () => states.forEach(state => state.sync());
-    situation?.addEventListener("change", sync);
-    sync();
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
