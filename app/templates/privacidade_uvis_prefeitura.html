@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+
+{% block title %}Política de privacidade{% endblock %}
+{% block meta %}
+<meta name="description" content="Saiba como o sistema usa dados pessoais nas solicitações e visitas de campo, quem tem acesso aos registros e como exercer seus direitos.">
+{% endblock %}
+{% block extra_styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/privacidade-uvis-prefeitura.css') }}">
+{% endblock %}
+
+{% macro index_links() %}
+  <ul>
+    <li><a href="#atendimento">Da solicitação ao relatório</a></li>
+    <li><a href="#equipe">Contas e registros de acesso</a></li>
+    <li><a href="#acesso">Quem pode consultar os dados</a></li>
+    <li><a href="#responsabilidade">Responsáveis e prazos de guarda</a></li>
+    <li><a href="#direitos">Seus direitos e contato</a></li>
+  </ul>
+{% endmacro %}
+
+{% macro policy() %}
+<main class="municipal-privacy" aria-labelledby="privacy-title">
+  <header class="privacy-header">
+    <div class="privacy-intro">
+      <h1 id="privacy-title">Política de privacidade</h1>
+      <p>Veja como o sistema usa dados pessoais no atendimento, quem pode consultá-los e como exercer seus direitos.</p>
+      <small>Atualizada em <time datetime="2026-11-30">30 de novembro de 2026</time></small>
+    </div>
+    <div class="privacy-seal" aria-hidden="true"><span class="privacy-lock"></span></div>
+  </header>
+
+  <div class="privacy-layout">
+    <nav class="privacy-index" aria-label="Nesta página">
+      <div class="privacy-index-wide">
+        <h2>Nesta página</h2>
+        {{ index_links() }}
+      </div>
+      <details class="privacy-index-compact">
+        <summary>Nesta página</summary>
+        {{ index_links() }}
+      </details>
+    </nav>
+
+    <div class="privacy-text">
+      <section id="atendimento">
+        <h2>Da solicitação ao relatório</h2>
+        <dl>
+          <dt>Triagem e agendamento</dt>
+          <dd>A Prefeitura recebe a demanda e identifica a Unidade de Vigilância em Saúde (UVIS) responsável pelo endereço. O registro reúne o foco informado, o tipo de imóvel, o endereço, as coordenadas disponíveis e os anexos. Quando a origem é uma denúncia identificada, o protocolo pode incluir nome, CPF, RG e telefone de quem relatou a ocorrência. Esses dados permitem localizar o relato e entrar em contato quando necessário.</dd>
+          <dt>Visita e ordem de serviço</dt>
+          <dd>A equipe consulta a agenda e a rota até o imóvel. Na ordem de serviço (OS), registra quem participou, data e horário, o que encontrou, o produto aplicado ou o motivo pelo qual a visita não pôde ser concluída. Fotos, vídeos e registros de voo podem documentar o local. Se for necessário voltar, a nova visita fica vinculada ao atendimento anterior.</dd>
+          <dt>Acompanhamento e prestação de contas</dt>
+          <dd>A gestão consulta mapas e o histórico das OS para acompanhar o trabalho e conferir os resultados. Relatórios em PDF e planilhas podem trazer endereço, nome dos responsáveis ou imagens, conforme o documento exportado. Quem recebe esses arquivos deve preservar o acesso restrito também fora do sistema.</dd>
+        </dl>
+        <p>Nos municípios que utilizam os recursos de vigilância epidemiológica, relatos de saúde podem reunir sintomas, data de início, endereço e telefone para triagem pela equipe autorizada. Quando a integração com o e-SUS APS está ativa, a coordenação também pode consultar domicílios e visitas registrados pelas equipes de saúde.</p>
+      </section>
+
+      <section id="equipe">
+        <h2>Contas e registros de acesso</h2>
+        <p>Para distribuir tarefas, o sistema associa cada conta a um perfil e, conforme a função, à prefeitura, região, UVIS ou equipe. O cadastro da equipe pode conter nome, função e contato dos integrantes. Nos checklists de veículos e drones, o responsável assina a conferência. Quando a frota usa rastreamento, o sistema também recebe posição, horário e velocidade do veículo para acompanhar os deslocamentos.</p>
+        <p>Um cookie mantém a sessão após o login. Para proteger as contas e apurar alterações, a auditoria pode registrar a conta utilizada, a data e a hora, o endereço IP, as tentativas de acesso e ações como consultar, alterar ou exportar um registro.</p>
+        <p>Nos municípios que utilizam o acompanhamento de agentes em campo, a gestão autorizada pode consultar a posição, o horário e o percurso registrados enquanto o agente usa o recurso com a localização do aparelho habilitada.</p>
+      </section>
+
+      <section id="acesso">
+        <h2>Quem pode consultar os dados</h2>
+        <p>Na triagem, a coordenação municipal encaminha a ocorrência à regional e à UVIS responsável. A equipe de campo consulta as demandas atribuídas para executar a visita. Gestores e administradores têm acesso de acordo com suas atribuições. O alcance das consultas e exportações depende do perfil e dos vínculos da conta.</p>
+        <p>Prestadores de tecnologia podem processar dados para hospedar o sistema, armazenar anexos e cópias de segurança ou enviar comunicações. Ao consultar um endereço ou abrir uma rota no Google Maps, o serviço de mapas pode receber o endereço ou as coordenadas do local.</p>
+        <p>Quando se usa a assistente Azul com inteligência artificial, a pergunta e trechos recentes da conversa podem ser enviados à OpenAI para gerar a resposta. Os recursos opcionais de microfone e narração enviam, respectivamente, a fala para transcrição e o texto escolhido para leitura. Use os campos próprios do atendimento para registrar documentos pessoais e informações de saúde.</p>
+      </section>
+
+      <section id="responsabilidade">
+        <h2>Responsáveis e prazos de guarda</h2>
+        <p>A Prefeitura responsável pelo atendimento define as finalidades do uso dos dados na ação municipal de vigilância. A UVIS executa as atividades locais. Oceano Azul e IJA Drones prestam apoio à operação do sistema conforme o serviço contratado pelo município.</p>
+        <p>A Prefeitura pode tratar os dados necessários à execução de políticas públicas e ao cumprimento de obrigações legais. Para dados de saúde, aplicam-se as hipóteses específicas para dados sensíveis, como a tutela da saúde em procedimentos conduzidos por serviços de saúde ou pela autoridade sanitária. <a href="https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709compilado.htm">Consultar a LGPD, arts. 7º, 11 e 23</a>.</p>
+        <p>O prazo varia conforme o registro. Uma OS pode precisar ser conservada depois da visita para documentar retornos e prestar contas. Registros de acesso atendem a finalidades de segurança e auditoria. Para conhecer o prazo de um documento específico, informe o tipo de registro e o município ao solicitar atendimento.</p>
+      </section>
+
+      <section id="direitos">
+        <h2>Seus direitos e contato</h2>
+        <p>Você pode pedir confirmação de uso dos seus dados, acesso, correção e informações sobre compartilhamento. Também pode solicitar as demais medidas previstas na LGPD, como bloqueio ou eliminação nas hipóteses aplicáveis. A Prefeitura avaliará se há obrigação de conservar o registro.</p>
+        <p>Encaminhe o pedido à ouvidoria ou ao encarregado de proteção de dados da Prefeitura responsável. Informe o município e, se tiver, o protocolo ou o número da OS. Para ajuda com a plataforma ou para encaminhar o pedido ao canal correto, escreva para <a href="mailto:suporte@ijadrones.com.br">suporte@ijadrones.com.br</a>.</p>
+        <a href="{{ url_for('main.portal_contatos') }}">Consultar os contatos publicados pelas prefeituras</a>
+      </section>
+      {% if not current_user.is_authenticated %}
+      <div class="privacy-return">
+        <a href="{{ url_for('auth.login') }}">Acesso principal</a>
+        <a href="{{ url_for('auth.login_uvis_operacional') }}">Acesso operacional UVIS</a>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+</main>
+{% endmacro %}
+
+{% block auth_content %}{{ policy() }}{% endblock %}
+{% block content %}{{ policy() }}{% endblock %}

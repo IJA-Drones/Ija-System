@@ -73,6 +73,8 @@
   "main.api_esus_visitas": "Machine-to-machine API: no session; requires the e-SUS integration Bearer token (stored as SHA-256 hash), scoped to the token's municipality, read-only",
   "main.api_esus_status": "Machine-to-machine API: no session; requires the e-SUS integration Bearer token (stored as SHA-256 hash), scoped to the token's municipality, read-only",
   "main.privacidade": "public privacy policy page required by the app stores",
+  "main.privacidade_uvis_prefeitura": "Public privacy notice for the municipal UVIS web system",
+  "main.privacidade_uvis_prefeitura_anterior": "Permanent redirect to the public privacy notice",
   "main.azul_settings": "Fixed dev-only guard; AZUL control panel cannot be delegated by Central TI",
   "main.azul_settings_api": "Fixed dev-only guard and session CSRF; versioned runtime configuration",
   "main.azul_usage": "Fixed dev-only guard; aggregate usage metadata, no prompts or recordings",

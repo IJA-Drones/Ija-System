@@ -1249,6 +1249,9 @@
             <p class="mb-0 small text-muted">
               &copy; 2026 <span class="fw-bold">Oceano Azul</span>. Todos os
               direitos reservados.
+              {% if request.endpoint in ['main.dashboard', 'main.admin_dashboard', 'main.dashboard_equipe_uvis', 'main.piloto_os'] %}
+              <a href="{{ url_for('main.privacidade_uvis_prefeitura') }}" class="ms-1 link-offset-2">Política de privacidade</a>
+              {% endif %}
             </p>
           </div>
         </footer>

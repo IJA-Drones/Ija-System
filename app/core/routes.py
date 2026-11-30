@@ -1,4 +1,4 @@
-from flask import abort, current_app
+from flask import abort, current_app, redirect, render_template, url_for
 from flask_login import current_user, login_required
 
 from app.shared.access import is_dev_user
@@ -10,6 +10,14 @@ def _dev_only():
 
 
 def register_core_routes(bp):
+    @bp.get("/politica-de-privacidade")
+    def privacidade_uvis_prefeitura():
+        return render_template("privacidade_uvis_prefeitura.html")
+
+    @bp.get("/privacidade/uvis-prefeitura")
+    def privacidade_uvis_prefeitura_anterior():
+        return redirect(url_for("main.privacidade_uvis_prefeitura"), code=301)
+
     @bp.get("/sw.js", endpoint="service_worker")
     @bp.get("/service-worker.js", endpoint="service_worker")
     def service_worker():

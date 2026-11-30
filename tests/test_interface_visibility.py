@@ -4,6 +4,7 @@ import re
 from unittest.mock import patch
 
 import pytest
+import tinyhtml5
 from flask import render_template
 
 from app.extensions import db
@@ -15,6 +16,16 @@ from app.modules.gestao_ti.navigation import _screens_for
 from app.modules.treinamentos.access import can_read_material
 from app.shared.interface_visibility import VIGILANCIA_MODULES, VIGILANCIA_SCREENS
 from tests import test_central_ti as base
+
+
+MUNICIPAL_PRIVACY_PATH = "/politica-de-privacidade"
+MUNICIPAL_PRIVACY_LINKS = f".//a[@href='{MUNICIPAL_PRIVACY_PATH}']"
+PRIVACY_LABEL = "Política de privacidade"
+
+
+def element_texts(html, xpath):
+    document = tinyhtml5.parse(html, namespace_html_elements=False)
+    return [" ".join("".join(element.itertext()).split()) for element in document.findall(xpath)]
 
 
 @pytest.fixture
@@ -48,6 +59,48 @@ def assert_no_module_links(html):
     for path in ("/vigilancia", "/acoes-realizadas", "/relatos-saude", "/alertas",
                  "/integracoes/esus", "/portal-cidadao/acoes", "/portal-cidadao/relato-saude"):
         assert not re.search(r'href=["\']' + re.escape(path) + r'(?:[/?#"\'])', html), path
+
+
+def test_municipal_privacy_is_public_and_separate_from_the_mobile_policy(interface):
+    for path in ("/login", "/uvis-operacional/login"):
+        page = interface.client.get(path)
+        assert page.status_code == 200
+        assert set(element_texts(page.text, MUNICIPAL_PRIVACY_LINKS)) == {PRIVACY_LABEL}
+
+    policy = interface.client.get("/privacidade/uvis-prefeitura", follow_redirects=True)
+    assert len(policy.history) == 1
+    assert policy.history[0].status_code in (301, 308)
+    assert policy.request.path == MUNICIPAL_PRIVACY_PATH
+    assert policy.status_code == 200
+    assert element_texts(policy.text, './/head/title') == [PRIVACY_LABEL]
+    assert element_texts(policy.text, './/h1') == [PRIVACY_LABEL]
+    assert 'href="mailto:suporte@ijadrones.com.br"' in policy.text
+
+    agro_login = interface.client.get("/agro/login")
+    assert agro_login.status_code == 200
+    assert not element_texts(agro_login.text, MUNICIPAL_PRIVACY_LINKS)
+
+    app_download = interface.client.get("/app")
+    assert app_download.status_code == 200
+    assert 'href="/privacidade"' in app_download.text
+    assert not element_texts(app_download.text, MUNICIPAL_PRIVACY_LINKS)
+
+    mobile_policy = interface.client.get("/privacidade")
+    assert mobile_policy.status_code == 200
+    assert "Política de Privacidade — IJA Vigilância" in mobile_policy.text
+
+
+@pytest.mark.parametrize(("role", "dashboard"), [("uvis", "/"), ("prefeitura_admin", "/admin")])
+def test_municipal_users_can_reopen_the_privacy_policy_from_their_dashboard(interface, role, dashboard):
+    interface.login(role)
+    page = interface.client.get(dashboard)
+    assert page.status_code == 200
+    assert set(element_texts(page.text, MUNICIPAL_PRIVACY_LINKS)) == {PRIVACY_LABEL}
+
+    policy = interface.client.get(MUNICIPAL_PRIVACY_PATH)
+    assert policy.status_code == 200
+    assert element_texts(policy.text, './/head/title') == [PRIVACY_LABEL]
+    assert element_texts(policy.text, './/h1') == [PRIVACY_LABEL]
 
 
 @pytest.mark.parametrize("role", [profile["id"] for profile in CATALOG["profiles"]] + ["agent"])
