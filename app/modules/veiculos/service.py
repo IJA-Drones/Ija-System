@@ -3274,6 +3274,7 @@ def build_veiculos_logs_export(tipo_usuario, args, user=None):
         "KM Inicial",
         "KM Final",
         "KM Rodado",
+        "KM Total do Veículo",
         "Abasteceu",
         "Qtd. Abastecimentos",
         "Tipos de Abastecimento",
@@ -3295,6 +3296,7 @@ def build_veiculos_logs_export(tipo_usuario, args, user=None):
     ws.freeze_panes = "A2"
 
     for log in logs:
+        km_final = "" if log.km_final is None else float(log.km_final)
         ws.append([
             log.ultima_movimentacao_em.strftime("%d/%m/%Y %H:%M") if log.ultima_movimentacao_em else "",
             (log.veiculo.modelo if log.veiculo else "") or "",
@@ -3303,8 +3305,9 @@ def build_veiculos_logs_export(tipo_usuario, args, user=None):
             _operador_log_veiculo(log),
             "SIM" if log.check_diario else "N\u00c3O",
             float(log.km_inicial or 0),
-            "" if log.km_final is None else float(log.km_final),
+            km_final,
             None,
+            "Turno em aberto" if log.km_final is None else km_final,
             "SIM" if log.teve_abastecimento else "N\u00c3O",
             int(log.qtd_abastecimentos or 0),
             log.tipos_abastecimento_resumo or "",
@@ -3331,16 +3334,17 @@ def build_veiculos_logs_export(tipo_usuario, args, user=None):
     col_km_ini = 7
     col_km_fim = 8
     col_km_rod = 9
-    col_abast = 10
-    col_qtd_ab = 11
-    col_litros = 13
-    col_valor = 14
-    col_val_litro = 15
-    col_custo_km = 16
-    col_limpeza = 17
-    col_qtd_limpeza = 18
-    col_valor_limpeza = 22
-    col_ass = 23
+    col_km_total = 10
+    col_abast = 11
+    col_qtd_ab = 12
+    col_litros = 14
+    col_valor = 15
+    col_val_litro = 16
+    col_custo_km = 17
+    col_limpeza = 18
+    col_qtd_limpeza = 19
+    col_valor_limpeza = 23
+    col_ass = 24
 
     for row in range(2, last_row + 1):
         ws.cell(row, col_km_rod).value = (
@@ -3359,6 +3363,7 @@ def build_veiculos_logs_export(tipo_usuario, args, user=None):
         ws.cell(row, col_km_ini).number_format = "#,##0.00"
         ws.cell(row, col_km_fim).number_format = "#,##0.00"
         ws.cell(row, col_km_rod).number_format = "#,##0.00"
+        ws.cell(row, col_km_total).number_format = "#,##0.00"
         ws.cell(row, col_qtd_ab).number_format = "0"
         ws.cell(row, col_litros).number_format = "#,##0.00"
         ws.cell(row, col_valor).number_format = '"R$" #,##0.00'
@@ -3394,7 +3399,7 @@ def build_veiculos_logs_export(tipo_usuario, args, user=None):
 
     for col in (col_check, col_abast, col_limpeza, col_ass):
         col_letter = get_column_letter(col)
-        cell_range = f"{col_letter}2:{col_letter}{last_row}"
+        cell_range = f"{col_letter}2:{col_letter}{max(2, last_row)}"
         ws.conditional_formatting.add(
             cell_range,
             FormulaRule(formula=[f'{col_letter}2="SIM"'], fill=green_fill, font=green_font),

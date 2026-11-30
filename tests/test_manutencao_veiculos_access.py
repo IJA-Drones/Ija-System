@@ -1,11 +1,13 @@
 """Vehicle consultation for maintenance, using disposable SQLite only."""
 import unittest
 from datetime import datetime
+from io import BytesIO
 
 from flask import g
+from openpyxl import load_workbook
 
 from app.extensions import db
-from app.models import LogVeiculo, Prefeitura, Usuario, Veiculos
+from app.models import Abastecimento, LogVeiculo, Prefeitura, Usuario, Veiculos
 from app.modules.gestao_ti.service import save_configurations
 from tests import test_central_ti as central_fixture
 
@@ -64,6 +66,45 @@ class ManutencaoVeiculosAccessTests(unittest.TestCase):
                      '/admin/checklists/semanais', '/veiculos?export=xlsx', '/veiculos/logs/exportar'):
             with self.subTest(path=path):
                 self.assertEqual(self.client.get(path).status_code, 200)
+
+    def test_log_export_shows_final_odometer_or_open_shift_label(self):
+        vehicle_id = self.vehicles[0].id
+        db.session.add_all([
+            LogVeiculo(veiculo_id=vehicle_id, km_inicial=0, km_final=0),
+            LogVeiculo(veiculo_id=vehicle_id, km_inicial=75, km_final=99.75,
+                       abastecimentos_detalhados=[Abastecimento(
+                           km_registro=80, tipo_abastecimento='Gasolina', litros=8,
+                           valor_total=40, foto_nf_path='teste.jpg')]),
+        ])
+        db.session.commit()
+
+        response = self.client.get('/veiculos/logs/exportar')
+        self.assertEqual(response.status_code, 200)
+        workbook = load_workbook(BytesIO(response.data))
+        sheet = workbook['Detalhamento']
+        headers, *rows = sheet.values
+        final = headers.index('KM Final')
+        total = headers.index('KM Total do Veículo')
+        self.assertEqual(total, headers.index('KM Rodado') + 1)
+        self.assertCountEqual([(row[final], row[total]) for row in rows],
+                              [(None, 'Turno em aberto'), (0, 0), (99.75, 99.75)])
+        fuel_row = next(dict(zip(headers, row)) for row in rows if row[final] == 99.75)
+        self.assertEqual(fuel_row['Abasteceu'], 'SIM')
+        self.assertEqual(fuel_row['Litros'], 8)
+        self.assertEqual(fuel_row['Valor Abastecimento (R$)'], 40)
+        self.assertEqual(sheet['P2'].value, '=IF(OR(N2="",N2=0),"",O2/N2)')
+        self.assertEqual(sheet['Q2'].value, '=IF(OR(I2="",I2=0),"",O2/I2)')
+        summary = workbook['Resumo (Médias)']
+        self.assertEqual(summary['D5'].value, '=SUM(Detalhamento!O2:O4)')
+        self.assertEqual(summary['D13'].value, '=AVERAGEIF(Detalhamento!Q2:Q4,">0")')
+        self.assertEqual(summary['D15'].value, '=SUM(Detalhamento!W2:W4)')
+
+    def test_empty_log_export_includes_total_odometer_header(self):
+        response = self.client.get('/veiculos/logs/exportar', query_string={'q': 'sem-correspondencia'})
+        self.assertEqual(response.status_code, 200)
+        sheet = load_workbook(BytesIO(response.data))['Detalhamento']
+        self.assertEqual(sheet.max_row, 1)
+        self.assertIn('KM Total do Veículo', next(sheet.values))
 
     def test_vehicle_and_log_details_remain_inside_the_municipality(self):
         response = self.client.get('/veiculos')
