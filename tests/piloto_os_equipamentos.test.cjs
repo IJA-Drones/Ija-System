@@ -81,21 +81,19 @@ test('manual changes refresh metadata and an explicit blank stays blank', () => 
   assert.equal(b.pulverizacao.select.value, '');
 });
 
-test('no flight removes only automatic suggestions and restores them when applicable', () => {
-  const b = browser();
-  b.changeSituation('APENAS MONITORADO');
-  assert.equal(b.pulverizacao.select.value, '');
-  assert.equal(b.monitoramento.select.value, '1');
-  b.changeSituation('NENHUM VOO REALIZADO');
-  assert.equal(b.monitoramento.select.value, '');
-  b.changeSituation('MONITORADO E LARVICIDA APLICADO');
-  assert.equal(b.pulverizacao.select.value, '1');
-  assert.equal(b.monitoramento.select.value, '1');
-  assert.equal(b.pulverizacao.fields.serie.value, 'serie-1');
-  const historical = browser({automatic: false, saved: true});
-  historical.changeSituation('NENHUM VOO REALIZADO');
-  assert.equal(historical.pulverizacao.select.value, '1');
-  assert.equal(historical.pulverizacao.fields.serie.value, 'registrado-serie');
+test('changing the execution situation preserves both suggested drones and their details', () => {
+  const b = browser({situation: ''});
+  b.pulverizacao.fields.prefixo.value = 'prefixo revisado';
+  for (const situation of ['NENHUM VOO REALIZADO', 'APENAS MONITORADO', 'MONITORADO E LARVICIDA APLICADO']) {
+    b.changeSituation(situation);
+    for (const group of [b.pulverizacao, b.monitoramento]) {
+      assert.equal(group.select.value, '1');
+      assert.equal(group.fields.serie.value, 'serie-1');
+      assert.equal(group.note.hidden, false);
+    }
+    assert.equal(b.pulverizacao.fields.prefixo.value, 'prefixo revisado');
+    assert.equal(b.monitoramento.fields.prefixo.value, 'prefixo-1');
+  }
 });
 
 test('ambiguous equipment remains empty until a manual selection', () => {
