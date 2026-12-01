@@ -217,7 +217,13 @@
                   <div class="text-muted small">Previsto: {{ item.previsto_em.strftime('%d/%m/%Y') if item.previsto_em else '-' }}</div>
                   <div class="text-muted small">Pago: {{ item.realizado_em.strftime('%d/%m/%Y') if item.realizado_em else '-' }}</div>
                 </td>
-                <td class="fw-semibold text-danger">{{ item.valor|currencybr }}</td>
+                {% set baixa_url = url_for('main.agro_financeiro_saida_pagar', lancamento_id=item.id) %}
+                <td class="fw-semibold text-danger">
+                  {{ item.valor|currencybr }}
+                  {% if item.realizado and not item.cancelado %}
+                    <a class="d-block small fw-normal" href="{{ baixa_url }}">Ver baixa</a>
+                  {% endif %}
+                </td>
                 <td>
                   {% set status_label = 'CANCELADO' if item.cancelado else 'PAGO' if item.realizado else 'ATRASADO' if item.atrasado else 'PENDENTE' %}
                   {% if item.cancelado %}
@@ -235,6 +241,9 @@
                 </td>
                 {% if is_editable %}
                   <td>
+                    {% if not item.cancelado and not item.realizado and (central_ti_url_allowed is not defined or central_ti_url_allowed(baixa_url, 'POST')) %}
+                      <a href="{{ baixa_url }}" class="btn btn-primary btn-sm">Pagar</a>
+                    {% endif %}
                     <a href="{{ item.edit_url }}" class="btn btn-sm btn-success text-white shadow-sm d-inline-flex align-items-center gap-1" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(item.edit_url) if central_ti_url_allowed is defined else true) else 'false' }}">
                       <i class="bi bi-pencil-square"></i>
                       <span>Editar</span>

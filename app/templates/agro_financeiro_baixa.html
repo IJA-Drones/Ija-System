@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% set baixada = concluida|default(data_efetiva, true) %}
+{% set editavel = not baixada and pode_baixar|default(true) %}
+{% set campos = [('desconto', 'Desconto'), ('juros', 'Juros'), ('multa', 'Multa')] %}
+{% block title %}{{ titulo }} | Financeiro{% endblock %}
+
+{% block content %}
+<div class="container py-4" id="baixa-financeira" data-saldo="{{ valor_liquido }}">
+  <div class="d-flex justify-content-between align-items-center gap-3 mb-4">
+    <div>
+      <h1 class="h3 mb-1">{{ ('Recebimento registrado' if entrada else 'Pagamento registrado') if baixada else titulo }}</h1>
+      <div class="text-muted">{{ favorecido or '' }}{% if favorecido and lancamento.descricao %} · {% endif %}{{ lancamento.descricao or '' }}</div>
+    </div>
+    <a class="btn btn-outline-secondary" href="{{ lista_url }}">Voltar</a>
+  </div>
+
+  <form method="post" class="row g-4">
+    {% if ija_csrf_enabled %}<input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">{% endif %}
+    {% if editavel %}
+      <input type="hidden" name="saldo_conferido" value="{{ '%.2f'|format(valor_liquido) }}">
+      {% if lancamento.atualizado_em %}<input type="hidden" name="versao_lancamento" value="{{ lancamento.atualizado_em.isoformat() }}">{% endif %}
+    {% endif %}
+    <div class="col-lg-7">
+      <section class="card border-0 shadow-sm rounded-4 h-100">
+        <div class="card-body p-4">
+          {% if baixada %}
+            <h2 class="h5 mb-3">Dados da baixa</h2>
+            <div>{{ 'Recebido' if entrada else 'Pago' }}{% if data_efetiva %} em {{ data_efetiva.strftime('%d/%m/%Y') }}{% endif %}</div>
+          {% else %}
+            <label class="form-label fw-semibold" for="data-baixa">Data do {{ 'recebimento' if entrada else 'pagamento' }}</label>
+            <input class="form-control{% if errors.get('data_baixa') %} is-invalid{% endif %}" id="data-baixa" name="data_baixa" type="date" required value="{{ form.get('data_baixa', '') }}"{% if not editavel %} readonly{% endif %}>
+            {% if errors.get('data_baixa') %}<div class="invalid-feedback">{{ errors.data_baixa }}</div>{% endif %}
+          {% endif %}
+          {% if lancamento.banco_agro %}
+            <div class="small text-muted mt-2">Banco · {{ lancamento.banco_agro.nome }}</div>
+          {% endif %}
+          {% if editavel %}
+            <h2 class="h5 mt-4 mb-3">Ajustes da baixa</h2>
+            {% set selecionado = 'juros' if errors.get('juros') and not errors.get('desconto') else 'multa' if errors.get('multa') and not errors.get('desconto') else 'desconto' %}
+            <div class="nav nav-tabs" role="tablist" aria-label="Ajustes da baixa">
+              {% for campo, rotulo in campos %}
+                <button type="button" id="aba-{{ campo }}" class="nav-link{% if campo == selecionado %} active{% endif %}" data-bs-toggle="tab" data-bs-target="#painel-{{ campo }}" role="tab" aria-controls="painel-{{ campo }}" aria-selected="{{ 'true' if campo == selecionado else 'false' }}">{{ rotulo }}</button>
+              {% endfor %}
+            </div>
+            <div class="tab-content">
+              {% for campo, rotulo in campos %}
+                <div id="painel-{{ campo }}" class="tab-pane pt-3{% if campo == selecionado %} show active{% endif %}" role="tabpanel" aria-labelledby="aba-{{ campo }}">
+                  <label for="baixa-{{ campo }}" class="form-label">Valor {{ 'dos juros' if campo == 'juros' else 'da multa' if campo == 'multa' else 'do desconto' }} (R$)</label>
+                  <input type="text" class="form-control{% if errors.get(campo) %} is-invalid{% endif %}" id="baixa-{{ campo }}" name="{{ campo }}" inputmode="decimal" maxlength="25" placeholder="0,00" value="{{ form.get(campo, '') }}">
+                  {% if errors.get(campo) %}<div class="invalid-feedback">{{ errors[campo] }}</div>{% endif %}
+                </div>
+              {% endfor %}
+            </div>
+          {% endif %}
+        </div>
+      </section>
+    </div>
+    <div class="col-lg-5">
+      <section class="card border-0 shadow-sm rounded-4">
+        <div class="card-body p-4">
+          <h2 class="h5 mb-3">Resumo da baixa</h2>
+          <dl class="mb-0">
+            <div class="d-flex justify-content-between gap-3 mb-2"><dt class="fw-normal">Valor original</dt><dd class="mb-0">{{ valor_original|currencybr }}</dd></div>
+            {% if valor_retido %}
+              <div class="d-flex justify-content-between gap-3 mb-2"><dt class="fw-normal">Retenções</dt><dd class="mb-0">− {{ valor_retido|currencybr }}</dd></div>
+            {% endif %}
+            {% if ajustes_anteriores %}
+              <div class="d-flex justify-content-between gap-3 mb-2"><dt class="fw-normal">Ajustes já registrados</dt><dd class="mb-0">{{ '−' if ajustes_anteriores < 0 else '+' }} {{ ajustes_anteriores|abs|currencybr }}</dd></div>
+            {% endif %}
+            {% if valor_anterior %}
+              <div class="d-flex justify-content-between gap-3 mb-2"><dt class="fw-normal">Já recebido</dt><dd class="mb-0">− {{ valor_anterior|currencybr }}</dd></div>
+            {% endif %}
+            {% if valor_anterior or valor_retido or ajustes_anteriores %}
+              <div class="d-flex justify-content-between gap-3 mb-2"><dt>Saldo antes dos ajustes</dt><dd class="mb-0">{{ valor_liquido|currencybr }}</dd></div>
+            {% endif %}
+            {% for campo, rotulo in campos %}
+              <div class="d-flex justify-content-between gap-3 mb-2">
+                <dt class="fw-normal">{{ rotulo }}</dt>
+                <dd class="mb-0">{{ '−' if campo == 'desconto' else '+' }} <span id="resumo-{{ campo }}">{{ lancamento[campo]|default(0, true)|currencybr }}</span></dd>
+              </div>
+            {% endfor %}
+            <div class="d-flex justify-content-between gap-3 border-top pt-3 mt-3 align-items-baseline">
+              <dt>{{ ('Total recebido' if entrada else 'Total pago') if baixada else ('Total a receber' if entrada else 'Total a pagar') }}</dt>
+              <dd class="fs-4 fw-semibold mb-0" id="resumo-total" aria-live="polite">{{ valor_baixa|currencybr }}</dd>
+            </div>
+          </dl>
+          {% if errors.get('valor_baixa') %}<div class="text-danger small mt-2" role="alert">{{ errors.valor_baixa }}</div>{% endif %}
+          {% if editavel %}
+            <button class="btn btn-primary w-100 mt-4" type="submit">{{ 'Confirmar recebimento' if entrada else 'Confirmar pagamento' }}</button>
+          {% endif %}
+        </div>
+      </section>
+    </div>
+  </form>
+</div>
+{% endblock %}
+
+{% block scripts %}
+  {{ super() }}
+  {% if editavel %}<script src="{{ url_for('static', filename='js/agro-baixa.js') }}" defer></script>{% endif %}
+{% endblock %}

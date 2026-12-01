@@ -52,7 +52,7 @@ EXPENSE_KINDS = {
 }
 
 DRE_LINE_ORDER = {
-    "Receita bruta": 1,
+    "Recebimentos": 1,
     "Comissao principal": 2,
     "Comissao cooperativa": 3,
     "Despesas manuais": 4,
@@ -61,7 +61,7 @@ DRE_LINE_ORDER = {
 }
 
 DRE_LINE_FILL = {
-    "Receita bruta": FILL_CARD_GREEN,
+    "Recebimentos": FILL_CARD_GREEN,
     "Comissao principal": FILL_CARD_AMBER,
     "Comissao cooperativa": FILL_CARD_AMBER,
     "Despesas manuais": FILL_CARD_AMBER,
@@ -362,7 +362,7 @@ def _build_fluxo_dre_rows(report: dict, *, use_emission_date: bool = False) -> l
         if _as_decimal(item.get("entrada_realizada")):
             if item.get("origem") == "CONTRATO":
                 add_row(
-                    "Receita bruta",
+                    "Recebimentos",
                     "Recebivel de contrato",
                     "Contratos do Agro",
                     "Recebivel de contrato",
@@ -372,13 +372,13 @@ def _build_fluxo_dre_rows(report: dict, *, use_emission_date: bool = False) -> l
                 )
             else:
                 add_row(
-                    "Receita bruta",
+                    "Recebimentos",
                     "Entrada manual",
                     item.get("categoria_grupo") or item.get("categoria") or "Entrada manual",
                     item.get("subcategoria") or "Sem subcategoria",
                     month,
                     item.get("entrada_realizada"),
-                "Entrada manual classificada para alimentar o faturamento gerencial.",
+                    "Entrada manual após retenções e ajustes da baixa.",
                 )
 
         if _as_decimal(item.get("comissao_principal_realizada")):
@@ -523,7 +523,7 @@ def _build_fluxo_summary_sheet(workbook: Workbook, report: dict):
     row += 1
 
     categorias = [
-        ("Receita bruta", totais["receita_bruta_prevista"], totais["receita_bruta_realizada"]),
+        ("Recebimentos", totais["receita_bruta_prevista"], totais["receita_bruta_realizada"]),
         ("Comissao principal", totais["comissao_principal_prevista"], totais["comissao_principal_realizada"]),
         ("Comissao cooperativa", totais["comissao_cooperativa_prevista"], totais["comissao_cooperativa_realizada"]),
         ("Despesas manuais", totais["despesas_manuais_previstas"], totais["despesas_manuais_realizadas"]),
@@ -981,7 +981,7 @@ def _build_dre_summary_sheet(workbook: Workbook, report: dict):
     )
     encargos = report["impostos_total"] + report["retencoes_total"]
 
-    _write_card(ws, row=5, start_col=1, end_col=3, label="Receita bruta", value=report["faturamento_total"], fill=FILL_CARD_GREEN)
+    _write_card(ws, row=5, start_col=1, end_col=3, label="Recebimentos", value=report["faturamento_total"], fill=FILL_CARD_GREEN)
     _write_card(ws, row=5, start_col=4, end_col=6, label="Despesas operacionais", value=despesas_operacionais, fill=FILL_CARD_AMBER)
     _write_card(ws, row=5, start_col=7, end_col=9, label="Impostos e retencoes", value=encargos, fill=FILL_CARD_RED)
     _write_card(
@@ -1001,7 +1001,7 @@ def _build_dre_summary_sheet(workbook: Workbook, report: dict):
     row += 1
 
     indicadores = [
-        ("Receita bruta", report["faturamento_total"], "Base de faturamento do Agro", "Entrada", "Contratos e entradas manuais", "Anual"),
+        ("Recebimentos", report["faturamento_total"], "Total efetivamente recebido", "Entrada", "Contratos e entradas manuais", "Anual"),
         ("Comissao principal", report["comissao_principal_total"], "Saida operacional direta", "Custo", "Relacionada aos contratos", "Anual"),
         ("Comissao cooperativa", report["comissao_cooperativa_total"], "Saida operacional indireta", "Custo", "Parcela de cooperativa", "Anual"),
         ("Despesas manuais", report["despesas_manuais_total"], "Saida fora do contrato", "Custo", "Combustivel, equipe, terceiros etc.", "Anual"),

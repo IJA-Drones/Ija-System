@@ -8,7 +8,7 @@ import uuid
 
 from flask import current_app, g, has_request_context
 from sqlalchemy import false, or_
-from sqlalchemy.orm import joinedload, selectinload
+from sqlalchemy.orm import joinedload, lazyload, selectinload
 from werkzeug.utils import secure_filename
 
 from app.models import (
@@ -30,6 +30,7 @@ from app.models import (
     RdMapeamentoAgro,
 )
 from app.shared.file_recovery import save_file, remove_file
+from app.shared.finance_values import LIMITE_MONETARIO
 from app.shared.access import (
     ADMIN_PANEL_EDIT_TYPES,
     ADMIN_PANEL_VIEW_TYPES,
@@ -74,7 +75,7 @@ AGRO_REPORT_MONTHS = (
 )
 
 AGRO_DRE_MODELO_LINHAS = (
-    ("Receita bruta realizada", "receita_bruta_realizada", "Entradas reconhecidas no Agro."),
+    ("Recebimentos", "receita_bruta_realizada", "Entradas efetivas após retenções e ajustes da baixa."),
     ("Comissao principal", "comissao_principal_realizada", "Saida operacional vinculada aos contratos."),
     ("Comissao cooperativa", "comissao_cooperativa_realizada", "Parcela operacional destinada a cooperativa."),
     ("Despesas manuais", "despesas_manuais_realizadas", "Saidas manuais classificadas como despesa."),
@@ -142,21 +143,24 @@ def is_past_agro_competencia(ano: int | None, mes: int | None, *, today: date | 
     return reference < current
 
 
+def agro_finance_competencia_prefeitura_id():
+    empresa = getattr(g, "financeiro_empresa", None) if has_request_context() else None
+    return empresa.get("prefeitura_id") if empresa else None
+
+
+def _agro_finance_competencia_query():
+    model = FinanceiroAgroCompetenciaControle
+    # Historical IJA rows have a NULL tenant, which allows duplicate month keys.
+    return model.query.filter_by(prefeitura_id=agro_finance_competencia_prefeitura_id()).order_by(
+        model.atualizado_em.desc(), model.id.desc()
+    )
+
+
 def get_agro_finance_competencia_controle(ano: int | None, mes: int | None):
     if not ano or not mes:
         return None
 
-    empresa = getattr(g, "financeiro_empresa", None) if has_request_context() else None
-    prefeitura_id = empresa.get("prefeitura_id") if empresa else None
-    return (
-        FinanceiroAgroCompetenciaControle.query
-        .filter(
-            FinanceiroAgroCompetenciaControle.prefeitura_id == prefeitura_id,
-            FinanceiroAgroCompetenciaControle.competencia_ano == int(ano),
-            FinanceiroAgroCompetenciaControle.competencia_mes == int(mes),
-        )
-        .first()
-    )
+    return _agro_finance_competencia_query().filter_by(competencia_ano=int(ano), competencia_mes=int(mes)).first()
 
 
 def is_agro_finance_competencia_liberada(ano: int | None, mes: int | None) -> bool:
@@ -180,12 +184,9 @@ def can_user_write_agro_finance_competencia(user, ano: int | None, mes: int | No
 
 def build_agro_finance_competencia_settings(months_back: int = 18, months_forward: int = 0) -> list[dict]:
     current_month = date.today().replace(day=1)
-    empresa = getattr(g, "financeiro_empresa", None) if has_request_context() else None
-    prefeitura_id = empresa.get("prefeitura_id") if empresa else None
-    controles = {
-        (item.competencia_ano, item.competencia_mes): item
-        for item in FinanceiroAgroCompetenciaControle.query.filter_by(prefeitura_id=prefeitura_id).all()
-    }
+    controles = {}
+    for item in _agro_finance_competencia_query().all():
+        controles.setdefault((item.competencia_ano, item.competencia_mes), item)
     items = []
 
     for offset in range(-months_back, months_forward + 1):
@@ -462,6 +463,7 @@ def build_financeiro_agro_query(
     contrato_id: int | None = None,
 ):
     query = FinanceiroAgro.query.options(
+        lazyload("*"),
         joinedload(FinanceiroAgro.contrato).joinedload(ContratoAgro.orcamento),
         joinedload(FinanceiroAgro.contrato).selectinload(ContratoAgro.ordens_servico),
         joinedload(FinanceiroAgro.ordem_servico),
@@ -670,18 +672,28 @@ def build_bancos_agro_query(user, q: str = "", ativo: str = ""):
     return query.order_by(BancoAgro.ativo.desc(), BancoAgro.nome.asc(), BancoAgro.id.desc())
 
 
+class SaldoBancarioForaDoLimite(ValueError):
+    """A movimentação excede a capacidade de um dos saldos da conta bancária."""
+
+
 def recalculate_bancos_agro(banco_ids):
     valid_ids = sorted({int(item) for item in (banco_ids or []) if item})
     if not valid_ids:
         return
 
-    bancos = BancoAgro.query.filter(BancoAgro.id.in_(valid_ids)).all()
+    bancos = (
+        BancoAgro.query.filter(BancoAgro.id.in_(valid_ids))
+        .order_by(BancoAgro.id)
+        .with_for_update(of=BancoAgro, key_share=True)
+        .populate_existing()
+        .all()
+    )
     for banco in bancos:
         saldo_previsto = banco.saldo_inicial_decimal
         saldo_atual = banco.saldo_inicial_decimal
 
-        for item in FinanceiroAgro.query.filter(FinanceiroAgro.banco_agro_id == banco.id).all():
-            valor = FinanceiroAgro._decimal_or_zero(item.valor_total_contrato)
+        for item in FinanceiroAgro.query.options(lazyload("*")).filter_by(banco_agro_id=banco.id).all():
+            valor = item.valor_baixa
             valor_recebido = FinanceiroAgro._decimal_or_zero(getattr(item, "valor_recebido", None))
             status = (item.status or "").strip().upper()
             if status != FinanceiroAgro.STATUS_CANCELADO:
@@ -689,22 +701,27 @@ def recalculate_bancos_agro(banco_ids):
             if status != FinanceiroAgro.STATUS_CANCELADO and valor_recebido > 0:
                 saldo_atual += valor_recebido
 
-        for item in FinanceiroAgroEntrada.query.filter(FinanceiroAgroEntrada.banco_agro_id == banco.id).all():
-            valor = FinanceiroAgro._decimal_or_zero(item.valor)
+        for item in FinanceiroAgroEntrada.query.options(lazyload("*")).filter_by(banco_agro_id=banco.id).all():
             status = (item.status or "").strip().upper()
-            if status != FinanceiroAgroEntrada.STATUS_CANCELADO:
-                saldo_previsto += valor
+            if status == FinanceiroAgroEntrada.STATUS_CANCELADO:
+                continue
+            saldo_previsto += item.valor_baixa
             if status == FinanceiroAgroEntrada.STATUS_RECEBIDO or item.data_recebimento:
-                saldo_atual += valor
+                saldo_atual += item.valor_baixa
 
-        for item in FinanceiroAgroSaida.query.filter(FinanceiroAgroSaida.banco_agro_id == banco.id).all():
-            valor = FinanceiroAgro._decimal_or_zero(item.valor)
+        for item in FinanceiroAgroSaida.query.options(lazyload("*")).filter_by(banco_agro_id=banco.id).all():
             status = (item.status or "").strip().upper()
-            if status != FinanceiroAgroSaida.STATUS_CANCELADO:
-                saldo_previsto -= valor
+            if status == FinanceiroAgroSaida.STATUS_CANCELADO:
+                continue
+            saldo_previsto -= item.valor_baixa
             if status == FinanceiroAgroSaida.STATUS_PAGO or item.data_pagamento:
-                saldo_atual -= valor
+                saldo_atual -= item.valor_baixa
 
+        if max(abs(saldo_previsto), abs(saldo_atual)) > LIMITE_MONETARIO:
+            raise SaldoBancarioForaDoLimite(
+                f"A movimentação ultrapassa o limite de {format_currency_br(LIMITE_MONETARIO)} "
+                f"para o saldo atual ou previsto de {banco.nome}. Revise os valores e tente novamente."
+            )
         banco.saldo_previsto = saldo_previsto
         banco.saldo_atual = saldo_atual
 
@@ -1040,7 +1057,7 @@ def build_agro_fluxo_caixa_report(user, ano: int | None = None) -> dict:
     itens = []
 
     for item in lancamentos_contrato:
-        valor_receita = _agro_decimal(item.valor_total_contrato)
+        valor_receita = item.valor_liquido
         valor_recebido = _agro_decimal(getattr(item, "valor_recebido", None))
         valor_comissao = _agro_decimal(item.valor_comissao)
         valor_comissao_cooperativa = _agro_decimal(item.valor_comissao_cooperativa)
@@ -1048,13 +1065,17 @@ def build_agro_fluxo_caixa_report(user, ano: int | None = None) -> dict:
         data_realizada = _resolve_agro_cashflow_date(item, realized=True) if _agro_report_is_realized(item) else None
         entrada_prevista = Decimal("0") if _agro_report_is_cancelled(item) else valor_receita
         entrada_realizada = Decimal("0") if _agro_report_is_cancelled(item) else valor_recebido
+        quitado = (
+            not _agro_report_is_cancelled(item) and _agro_report_is_realized(item)
+            and item.saldo_receber == 0 and item.valor_decimal > 0
+        )
         comissao_principal_prevista = Decimal("0") if _agro_report_is_cancelled(item) else valor_comissao
         comissao_principal_realizada = (
-            valor_comissao if entrada_realizada >= valor_receita and valor_receita > 0 else Decimal("0")
+            valor_comissao if quitado else Decimal("0")
         )
         comissao_cooperativa_prevista = Decimal("0") if _agro_report_is_cancelled(item) else valor_comissao_cooperativa
         comissao_cooperativa_realizada = (
-            valor_comissao_cooperativa if entrada_realizada >= valor_receita and valor_receita > 0 else Decimal("0")
+            valor_comissao_cooperativa if quitado else Decimal("0")
         )
         saida_prevista = comissao_principal_prevista + comissao_cooperativa_prevista
         saida_realizada = comissao_principal_realizada + comissao_cooperativa_realizada
@@ -1104,10 +1125,28 @@ def build_agro_fluxo_caixa_report(user, ano: int | None = None) -> dict:
             }
         )
 
+        if item.recebimentos_anteriores and not _agro_report_is_cancelled(item):
+            # Only the last cash receipt carries the forecast and any commission.
+            atual = itens[-1]
+            for data_iso, valor in item.recebimentos_anteriores.items():
+                data_parcial = date.fromisoformat(data_iso)
+                parcial = {
+                    **atual, "data": data_parcial, "data_realizada": data_parcial, "data_prevista": None,
+                    "entrada_prevista": Decimal("0"), "entrada_realizada": Decimal(valor),
+                    "resultado_previsto": Decimal("0"), "resultado_realizado": Decimal(valor),
+                    "comissao_principal_prevista": Decimal("0"), "comissao_principal_realizada": Decimal("0"),
+                    "comissao_cooperativa_prevista": Decimal("0"), "comissao_cooperativa_realizada": Decimal("0"),
+                    "saida_prevista": Decimal("0"), "saida_realizada": Decimal("0"),
+                    "status": FinanceiroAgro.STATUS_PARCIAL,
+                }
+                itens.append(parcial)
+                atual["entrada_realizada"] -= Decimal(valor)
+                atual["resultado_realizado"] -= Decimal(valor)
+
     for item in lancamentos_entradas:
-        valor = _agro_decimal(item.valor)
-        entrada_prevista = Decimal("0") if _agro_report_is_cancelled(item) else valor
-        entrada_realizada = valor if _agro_report_is_realized(item) else Decimal("0")
+        ativa = not _agro_report_is_cancelled(item)
+        entrada_prevista = item.valor_liquido if ativa else Decimal("0")
+        entrada_realizada = item.valor_baixa if ativa and _agro_report_is_realized(item) else Decimal("0")
         data_prevista = _resolve_agro_cashflow_date(item, realized=False)
         data_realizada = _resolve_agro_cashflow_date(item, realized=True) if _agro_report_is_realized(item) else None
 
@@ -1156,7 +1195,6 @@ def build_agro_fluxo_caixa_report(user, ano: int | None = None) -> dict:
         )
 
     for item in lancamentos_saidas:
-        valor = _agro_decimal(item.valor)
         data_prevista = _resolve_agro_cashflow_date(item, realized=False)
         data_realizada = _resolve_agro_cashflow_date(item, realized=True) if _agro_report_is_realized(item) else None
         tipo_saida = (item.tipo_saida or "").strip().upper()
@@ -1168,15 +1206,17 @@ def build_agro_fluxo_caixa_report(user, ano: int | None = None) -> dict:
         retencoes_previstas = Decimal("0")
         retencoes_realizadas = Decimal("0")
 
+        previsto = Decimal("0") if _agro_report_is_cancelled(item) else item.valor_liquido
+        realizado = item.valor_baixa if not _agro_report_is_cancelled(item) and _agro_report_is_realized(item) else Decimal("0")
         if tipo_saida == FinanceiroAgroSaida.TIPO_IMPOSTO:
-            impostos_previstos = Decimal("0") if _agro_report_is_cancelled(item) else valor
-            impostos_realizados = valor if _agro_report_is_realized(item) else Decimal("0")
+            impostos_previstos = previsto
+            impostos_realizados = realizado
         elif tipo_saida == FinanceiroAgroSaida.TIPO_RETENCAO:
-            retencoes_previstas = Decimal("0") if _agro_report_is_cancelled(item) else valor
-            retencoes_realizadas = valor if _agro_report_is_realized(item) else Decimal("0")
+            retencoes_previstas = previsto
+            retencoes_realizadas = realizado
         else:
-            despesas_manuais_previstas = Decimal("0") if _agro_report_is_cancelled(item) else valor
-            despesas_manuais_realizadas = valor if _agro_report_is_realized(item) else Decimal("0")
+            despesas_manuais_previstas = previsto
+            despesas_manuais_realizadas = realizado
 
         saida_prevista = despesas_manuais_previstas + impostos_previstos + retencoes_previstas
         saida_realizada = despesas_manuais_realizadas + impostos_realizados + retencoes_realizadas
@@ -1332,20 +1372,16 @@ def build_agro_caixa_diario_report(user, data_caixa: date | None = None) -> dict
     movimentos = []
 
     for item in build_financeiro_agro_query(user).all():
-        data_movimento = _resolve_agro_cashflow_date(item, realized=True) or _resolve_agro_cashflow_date(item, realized=False)
-        if data_movimento != data_caixa or _agro_report_is_cancelled(item):
+        recebimentos = item.recebimentos_por_data
+        if _agro_report_is_cancelled(item) or data_caixa not in recebimentos:
             continue
-        valor = (
-            _agro_decimal(getattr(item, "valor_recebido", None))
-            if _agro_report_is_realized(item)
-            else _agro_decimal(item.valor_total_contrato)
-        )
+        valor = recebimentos[data_caixa]
         movimentos.append(
             {
                 "id": item.id,
                 "origem": "CONTRATO",
                 "tipo": "Entrada",
-                "data": data_movimento,
+                "data": data_caixa,
                 "documento_referencia": (item.contrato.orcamento.protocolo if item.contrato and item.contrato.orcamento else "") or f"Contrato #{item.contrato_agro_id}",
                 "descricao": item.cliente_nome,
                 "categoria": "Recebivel de contrato",
@@ -1360,10 +1396,10 @@ def build_agro_caixa_diario_report(user, data_caixa: date | None = None) -> dict
         )
 
     for item in build_financeiro_agro_entrada_query(user).all():
-        data_movimento = _resolve_agro_cashflow_date(item, realized=True) or _resolve_agro_cashflow_date(item, realized=False)
-        if data_movimento != data_caixa or _agro_report_is_cancelled(item):
+        data_movimento = _resolve_agro_cashflow_date(item, realized=True)
+        if data_movimento != data_caixa or _agro_report_is_cancelled(item) or not _agro_report_is_realized(item):
             continue
-        valor = _agro_decimal(item.valor)
+        valor = item.valor_baixa
         movimentos.append(
             {
                 "id": item.id,
@@ -1384,10 +1420,10 @@ def build_agro_caixa_diario_report(user, data_caixa: date | None = None) -> dict
         )
 
     for item in build_financeiro_agro_saida_query(user).all():
-        data_movimento = _resolve_agro_cashflow_date(item, realized=True) or _resolve_agro_cashflow_date(item, realized=False)
-        if data_movimento != data_caixa or _agro_report_is_cancelled(item):
+        data_movimento = _resolve_agro_cashflow_date(item, realized=True)
+        if data_movimento != data_caixa or _agro_report_is_cancelled(item) or not _agro_report_is_realized(item):
             continue
-        valor = _agro_decimal(item.valor)
+        valor = item.valor_baixa
         descricao = item.descricao
         if item.detalhamento_imposto:
             descricao = f"{descricao} | {item.detalhamento_imposto}"

@@ -1202,6 +1202,9 @@
   "main.agro_financeiro_listar": {
     "GET": "financeiro.contas.consultar"
   },
+  "main.agro_financeiro_competencias_consultar": {
+    "GET": ["financeiro.contas.criar", "financeiro.contas.editar"]
+  },
   "main.agro_financeiro_configuracoes": {
     "GET": "financeiro.configuracoes.consultar"
   },
@@ -1217,6 +1220,7 @@
     "POST": "financeiro.contas.editar"
   },
   "main.agro_financeiro_receber_os_concluida": {
+    "GET": "financeiro.contas.consultar",
     "POST": "financeiro.contas.operar"
   },
   "main.agro_financeiro_deletar": {
@@ -1233,6 +1237,10 @@
     "GET": "financeiro.contas.editar",
     "POST": "financeiro.contas.editar"
   },
+  "main.agro_financeiro_entrada_receber": {
+    "GET": "financeiro.contas.consultar",
+    "POST": "financeiro.contas.operar"
+  },
   "main.agro_financeiro_entrada_deletar": {
     "POST": "financeiro.contas.excluir"
   },
@@ -1246,6 +1254,10 @@
   "main.agro_financeiro_saida_editar": {
     "GET": "financeiro.contas.editar",
     "POST": "financeiro.contas.editar"
+  },
+  "main.agro_financeiro_saida_pagar": {
+    "GET": "financeiro.contas.consultar",
+    "POST": "financeiro.contas.operar"
   },
   "main.agro_financeiro_saida_deletar": {
     "POST": "financeiro.contas.excluir"
