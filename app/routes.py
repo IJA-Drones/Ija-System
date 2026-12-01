@@ -35,6 +35,7 @@ from app.modules.feedback import register_routes as register_feedback_routes
 from app.modules.financeiro import register_routes as register_financeiro_routes
 from app.modules.gestao_ti import register_routes as register_gestao_ti_routes
 from app.modules.integracoes import register_routes as register_integracoes_routes
+from app.modules.larvascan import register_routes as register_larvascan_routes
 from app.modules.mapas import register_routes as register_mapas_routes
 from app.modules.mobile import register_routes as register_mobile_routes
 from app.modules.ortomosaicos import register_routes as register_ortomosaicos_routes
@@ -100,6 +101,7 @@ register_piloto_os_routes(bp)
 register_pilotos_routes(bp)
 register_portal_cidadao_routes(bp)
 register_relatorios_routes(bp)
+register_larvascan_routes(bp)
 register_consultas_routes(bp)
 register_solicitacoes_routes(bp)
 register_uvis_equipes_routes(bp)

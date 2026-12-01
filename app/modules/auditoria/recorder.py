@@ -29,7 +29,7 @@ VISIBLE_FIELDS = {
     'habilitada', 'opacidade', 'tamanho_percentual', 'incluir_usuario',
 }
 LOGIN_ENDPOINTS = {'auth.login', 'auth.login_piloto_agro', 'auth.login_uvis_operacional'}
-QUIET_ENDPOINTS = {'static', 'healthz', 'healthz_full'}
+QUIET_ENDPOINTS = {'static', 'healthz', 'healthz_full', 'main.larvascan_asset', 'main.larvascan_status'}
 
 
 def utcnow():

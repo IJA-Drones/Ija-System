@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+
+{% block title %}Central LarvaScan | IJA System{% endblock %}
+
+{% block extra_styles %}
+  {{ super() }}
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/components/forms.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/components/buttons.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/larvascan.css') }}">
+{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-4 larvascan">
+  <header class="mb-4">
+    <h1 class="h2 text-dark m-0"><i class="bi bi-bounding-box me-2 text-primary" aria-hidden="true"></i>Central LarvaScan</h1>
+    <p class="small text-muted mt-1 mb-0">Selecione uma ordem de serviço para analisar água e possíveis larvas.</p>
+  </header>
+
+  <section class="card larvascan-panel mb-3" aria-label="Buscar ordem de serviço">
+    <div class="card-body p-3">
+      <form method="get" action="{{ url_for('main.larvascan_central') }}">
+        <div class="d-flex flex-wrap align-items-end gap-2">
+          <div>
+            <label for="larvascan-os-id" class="form-label mb-1">Número da OS</label>
+            <input id="larvascan-os-id" name="os_id" class="form-control{% if error %} is-invalid{% endif %}"
+                   value="{{ search }}" maxlength="20" inputmode="numeric" type="search" required
+                   {% if error %}aria-invalid="true" aria-describedby="larvascan-search-error"{% endif %}>
+          </div>
+          <button type="submit" class="btn btn-primary"><i class="bi bi-search me-1" aria-hidden="true"></i>Abrir análise</button>
+        </div>
+        {% if error %}<p class="small text-danger mt-2 mb-0" id="larvascan-search-error" role="alert">{{ error }}</p>{% endif %}
+      </form>
+    </div>
+  </section>
+
+  <section class="card larvascan-panel" aria-labelledby="larvascan-recent-title">
+    <div class="card-header p-3">
+      <h2 id="larvascan-recent-title" class="h5 mb-0">Ordens recentes com mídia</h2>
+    </div>
+    <div class="card-body px-3 py-0">
+      <ul class="list-group list-group-flush" id="larvascan-recent-orders">
+        {% for order in orders %}
+          <li class="list-group-item px-0 py-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
+            <div>
+              <span class="fw-semibold">OS #{{ order.os_id }}</span>
+              <div class="small text-muted">
+                {% if order.nome_uvis %}{{ order.nome_uvis }}{% endif %}
+                {% if order.data_agendamento %}{% if order.nome_uvis %} · {% endif %}{{ order.data_agendamento.strftime('%d/%m/%Y') }}{% endif %}
+              </div>
+              <div class="small text-muted d-flex flex-wrap gap-3 mt-1">
+                {% if order.tem_foto %}<span><i class="bi bi-image me-1" aria-hidden="true"></i>Foto</span>{% endif %}
+                {% if order.tem_video %}<span><i class="bi bi-camera-video me-1" aria-hidden="true"></i>Vídeo</span>{% endif %}
+              </div>
+            </div>
+            <a class="btn btn-sm btn-outline-primary" href="{{ url_for('main.larvascan_os', os_id=order.os_id) }}" aria-label="Analisar OS {{ order.os_id }}">Analisar</a>
+          </li>
+        {% else %}
+          <li class="list-group-item px-0 py-3 small text-muted">Nenhuma ordem recente com foto ou vídeo.</li>
+        {% endfor %}
+      </ul>
+    </div>
+  </section>
+</div>
+{% endblock %}

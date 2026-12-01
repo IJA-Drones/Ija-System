@@ -1,0 +1,13 @@
+.larvascan { max-width: 1280px; }
+.larvascan [hidden] { display: none !important; }
+.larvascan [role="status"]:empty, #live-counts:empty { display: none; }
+.larvascan-panel:hover { transform: none; }
+.larvascan-stage { height: clamp(14rem, 42vw, 34rem); overflow: hidden; position: relative; }
+.larvascan-stage video, .larvascan-stage img, #live-overlay { width: 100%; height: 100%; object-fit: contain; display: block; }
+#live-overlay { position: absolute; inset: 0; pointer-events: none; }
+.larvascan-stage:fullscreen { width: 100%; height: 100%; border-radius: 0 !important; }
+.larvascan .list-group-item {
+  background: transparent;
+  color: inherit;
+  border-color: var(--bs-border-color);
+}

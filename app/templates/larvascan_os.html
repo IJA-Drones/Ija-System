@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+
+{% block extra_styles %}
+  {{ super() }}
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/components/forms.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/components/buttons.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/larvascan.css') }}">
+{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-4 larvascan" id="larvascan">
+  <header class="d-flex justify-content-between align-items-center flex-wrap gap-3 mb-4">
+    <div>
+      <h1 class="h2 text-dark m-0"><i class="bi bi-bounding-box me-2 text-primary" aria-hidden="true"></i>LarvaScan</h1>
+      <p class="small text-muted mb-0 mt-1">Ordem de serviço #{{ os_id }}</p>
+    </div>
+    <a href="{{ central_url if central_url is defined else url_for('main.relatorios_coleta_imagens', os_id=os_id) }}" class="btn btn-outline-secondary">
+      <i class="bi bi-arrow-left me-1" aria-hidden="true"></i>{{ 'Voltar à central' if central_url is defined else 'Voltar à coleta de imagens' }}
+    </a>
+  </header>
+
+  <div class="row g-3 align-items-start">
+    <div class="col-12 col-xl-8">
+      <section class="card larvascan-panel" aria-labelledby="larvascan-media-title">
+        <div class="card-header p-3">
+          <h2 class="h5 mb-0" id="larvascan-media-title">Análise de mídia</h2>
+        </div>
+        <div class="card-body p-3">
+          <div class="d-flex flex-wrap align-items-end gap-2 mb-3">
+            <div>
+              <label class="form-label mb-1" for="larvascan-source">Fonte</label>
+              <select id="larvascan-source" class="form-select">
+                {% for key, source in sources.items() %}
+                  <option value="{{ key }}">{{ source.titulo }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <button type="button" id="larvascan-camera" class="btn btn-outline-primary" hidden>Abrir câmera</button>
+            <select class="form-select w-auto mw-100" id="larvascan-camera-device" aria-label="Dispositivo de vídeo" hidden></select>
+          </div>
+
+          <div id="live-tools" class="mb-3" hidden>
+            <div class="d-flex flex-wrap align-items-center gap-2">
+              <button type="button" id="live-toggle" class="btn btn-primary" aria-pressed="false">Iniciar detecção</button>
+              {% if can_save %}
+                <button type="button" id="larvascan-save" class="btn btn-outline-primary">
+                  <i class="bi bi-save me-1" aria-hidden="true"></i>Salvar quadro
+                </button>
+              {% endif %}
+              <button type="button" id="fullscreen-media" class="btn btn-outline-secondary" hidden>
+                <i class="bi bi-arrows-fullscreen me-1" aria-hidden="true"></i>Tela cheia
+              </button>
+            </div>
+            <div id="live-closeup-option" class="form-check mt-3" hidden>
+              <input type="checkbox" class="form-check-input" id="live-closeup">
+              <label class="form-check-label" for="live-closeup">Buscar larvas em tomada de perto</label>
+            </div>
+            <p id="live-status" class="mt-2 mb-0 small text-muted" role="status"></p>
+            <p id="live-counts" class="mt-1 mb-0 small"></p>
+            <ul class="list-unstyled d-flex flex-wrap gap-3 small mt-2 mb-0" aria-label="Legenda das marcações">
+              <li><i class="bi bi-square-fill text-info me-1" aria-hidden="true"></i>Água visível</li>
+              <li><i class="bi bi-square-fill text-warning me-1" aria-hidden="true"></i>Possível acúmulo</li>
+              <li><i class="bi bi-square-fill text-success me-1" aria-hidden="true"></i>Possível larva</li>
+            </ul>
+            <p id="larvascan-save-status" class="small mt-2 mb-0" role="status"></p>
+          </div>
+          <div class="larvascan-stage rounded bg-dark" id="larvascan-stage" hidden>
+            <video id="larvascan-video" controls muted playsinline preload="metadata" hidden></video>
+            <img id="larvascan-photo" alt="Foto anexada à ordem de serviço" hidden>
+            <canvas id="live-overlay" aria-hidden="true" hidden></canvas>
+          </div>
+          <p id="larvascan-media-message" class="small text-muted mt-2 mb-0" role="status"></p>
+          <noscript><p>Ative o JavaScript para abrir o detector.</p></noscript>
+        </div>
+      </section>
+    </div>
+
+    <div class="col-12 col-xl-4">
+      <aside class="card larvascan-panel" aria-labelledby="larvascan-history-title">
+        <div class="card-header p-3">
+          <h2 class="h5 mb-0" id="larvascan-history-title">Quadros salvos</h2>
+        </div>
+        <div class="card-body p-3">
+          <p class="small text-muted mb-2">As marcações são indícios para revisão em campo.</p>
+          <ul id="larvascan-history" class="list-group list-group-flush"></ul>
+        </div>
+      </aside>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+  {{ super() }}
+  <script id="larvascan-config" type="application/json">{{ dict(
+      fontes=sources, modelos=versions, historico=history,
+      statusUrl=url_for('main.larvascan_status'),
+      workerUrl=url_for('main.larvascan_asset', asset='detector-worker.js'),
+      saveUrl=url_for('main.larvascan_save', os_id=os_id) if can_save else none
+  ) | tojson }}</script>
+  <script type="module" src="{{ url_for('main.larvascan_asset', asset='workspace.js') }}"></script>
+{% endblock %}

@@ -1097,6 +1097,25 @@ class OrdemServico(db.Model):
     )
 
 
+class OsAnaliseLarvascan(db.Model):
+    __tablename__ = "os_analises_larvascan"
+    __table_args__ = (
+        db.Index("ix_os_analises_larvascan_ordem_data", "ordem_servico_id", "criado_em"),
+        db.CheckConstraint("tempo_ms >= 0", name="ck_os_analises_larvascan_tempo"),
+    )
+
+    id = db.Column(db.String(36), primary_key=True)
+    ordem_servico_id = db.Column(db.Integer, db.ForeignKey("ordens_servico.id", ondelete="CASCADE"), nullable=False)
+    usuario_id = db.Column(db.Integer, db.ForeignKey("usuarios.id", ondelete="SET NULL"))
+    fonte = db.Column(db.String(24), nullable=False)
+    referencia = db.Column(db.String(64))
+    tempo_ms = db.Column(db.Integer)
+    modelos = db.Column(db.JSON, nullable=False)
+    busca_larvas = db.Column(db.Boolean, nullable=False)
+    marcacoes = db.Column(db.JSON, nullable=False)
+    criado_em = db.Column(db.DateTime(timezone=True), nullable=False, server_default=db.func.now())
+
+
 class OrdemServicoEquipeUvis(db.Model):
     __tablename__ = "ordens_servico_equipe_uvis"
 

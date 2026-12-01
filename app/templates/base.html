@@ -372,6 +372,15 @@
             </a>
           </li>
           {% endif %}
+          {% set larvascan_central_url = larvascan_sidebar_url() if larvascan_sidebar_url is defined else none %}
+          {% if larvascan_central_url %}
+          <li class="nav-item">
+            <a class="nav-link {% if request.endpoint in ['main.larvascan_central', 'main.larvascan_os'] %}active{% endif %}"
+               href="{{ larvascan_central_url }}" {% if request.endpoint == 'main.larvascan_central' %}aria-current="page"{% endif %}>
+              <i class="bi bi-bounding-box me-2" aria-hidden="true"></i><span>Central LarvaScan</span>
+            </a>
+          </li>
+          {% endif %}
           {% include '_manutencao_nav.html' %}
           {% if azul_page_url|default(none) %}
           <li class="nav-item">
