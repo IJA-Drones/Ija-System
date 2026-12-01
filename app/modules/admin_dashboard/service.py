@@ -26,8 +26,8 @@ from app.shared.access import (
     apply_regiao_scope,
     apply_solicitacao_prefeitura_scope,
 )
-from app.shared.os_history_filters import apply_retorno_automatico_filter
-from app.shared.query_filters import id_search_clause, normalize_multi_values
+from app.shared.os_history_filters import apply_os_larva_filter, apply_retorno_automatico_filter
+from app.shared.query_filters import LARVA_FILTER_LABELS, id_search_clause, normalize_multi_values
 from app.shared.solicitacao_focos import same_normalized
 from app.shared.uploads import allowed_file, get_upload_folder
 
@@ -436,6 +436,7 @@ def build_admin_historico_os_query(user, filtros, filtro_tipo_os: str, filtro_eq
                 )
             )
 
+    query = apply_os_larva_filter(query, filtros.get("larva_visualizada"), filtro_tipo_os)
     return _apply_historico_equipe_filter(query, filtro_tipo_os, filtro_equipe)
 
 
@@ -924,6 +925,7 @@ def _historico_os_zip_readme(tipo_exportacao: str, filtros, filtro_equipe: str, 
     filtros_legiveis = [
         ("Status da OS", filtros.get("status")),
         ("Retorno automatico", filtros.get("retorno_automatico")),
+        ("Larva visualizada", LARVA_FILTER_LABELS.get(filtros.get("larva_visualizada"), "Todos")),
         ("Unidade", filtros.get("unidade_values") or filtros.get("unidade")),
         ("Regiao", filtros.get("regiao")),
         ("PLOA / equipe", filtro_equipe),

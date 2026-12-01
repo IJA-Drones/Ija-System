@@ -2,6 +2,7 @@
 {% from "_pagination.html" import render_pagination %}
 {% from "_retorno_ciclo_resumo.html" import render_retorno_ciclo_resumo %}
 {% from "_multi_select_chips.html" import render_chip_select_values %}
+{% from "_historico_os_filters.html" import render_larva_visualizada_filter %}
 {% from "_result_summary.html" import render_result_summary %}
 
 {% block extra_styles %}
@@ -72,12 +73,13 @@
     </div>
   {% endif %}
 
-  {% set filtros_ativos = filtros.status or filtros.unidade_values or filtros.regiao or filtros.equipe or filtros.apoio_cet or filtros.tipo_visita or filtros.tipo_imovel or filtros.foco_values or filtros.protocolo or filtros.endereco or filtros.data_ini or filtros.data_fim or filtros.retorno_automatico %}
+  {% set filtros_ativos = filtros.status or filtros.unidade_values or filtros.regiao or filtros.equipe or filtros.apoio_cet or filtros.tipo_visita or filtros.tipo_imovel or filtros.foco_values or filtros.larva_visualizada or filtros.protocolo or filtros.endereco or filtros.data_ini or filtros.data_fim or filtros.retorno_automatico %}
   <div class="card shadow-sm rounded-4 mb-4 border-0 historico-os-filters">
     <div
       class="card-header border-0 p-3 d-flex justify-content-between align-items-center"
       data-bs-toggle="collapse"
       data-bs-target="#collapseFiltros"
+      aria-expanded="{{ 'true' if filtros_ativos else 'false' }}"
       style="cursor: pointer;"
     >
       <div class="d-flex align-items-center gap-2">
@@ -174,6 +176,8 @@
               <label class="small text-muted">Foco:</label>
               {{ render_chip_select_values('foco', solicitacao_filter_foco_opcoes, filtros.foco_values, 'Adicionar foco') }}
             </div>
+
+            {{ render_larva_visualizada_filter(filtros.larva_visualizada) }}
 
             <div class="col-md-3">
               <label class="small text-muted">ID, protocolo ou identificador:</label>

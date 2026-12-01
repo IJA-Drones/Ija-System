@@ -41,6 +41,7 @@ class FilterControls(HTMLParser):
 @pytest.mark.parametrize(
     "template_name",
     [
+        "admin_historico_os.html",
         "uvis_os_historico.html",
         "piloto_os_historico.html",
         "equipe_uvis_os_historico.html",
@@ -58,6 +59,7 @@ def test_history_filters_receive_catalogs_and_keep_selected_values(template_name
     app.jinja_env.globals["url_for"] = lambda endpoint, **values: f"/{endpoint}"
 
     catalogs = {
+        "larva_visualizada": ["SIM", "NAO", "NAO_INFORMADO"],
         "tipo_visita": ["Visita inicial", "Retorno"],
         "tipo_imovel": ["Residência", "Comércio"],
         "foco": ["Caixa d'água", "Recipientes & pneus", "Piscina"],
@@ -80,6 +82,7 @@ def test_history_filters_receive_catalogs_and_keep_selected_values(template_name
         "tipo_visita": "Retorno",
         "tipo_imovel": "Comércio",
         "foco_values": catalogs["foco"][:2],
+        "larva_visualizada": "SIM",
         "protocolo": "",
         "endereco": "",
         "data_ini": "",
@@ -91,7 +94,7 @@ def test_history_filters_receive_catalogs_and_keep_selected_values(template_name
             template_name,
             filtros=filters,
             pedidos=[],
-            paginacao=SimpleNamespace(total=0, pages=0),
+            paginacao=SimpleNamespace(total=0, pages=0, page=1, per_page=20),
             unidades_select=[],
             equipes_select=[],
             pagination_args={},
@@ -102,7 +105,7 @@ def test_history_filters_receive_catalogs_and_keep_selected_values(template_name
     for name, options in catalogs.items():
         assert [option["value"] for option in controls.selects[name]] == ["", *options]
 
-    for name in ("tipo_visita", "tipo_imovel"):
+    for name in ("tipo_visita", "tipo_imovel", "larva_visualizada"):
         assert [
             option["value"] for option in controls.selects[name] if "selected" in option
         ] == [filters[name]]

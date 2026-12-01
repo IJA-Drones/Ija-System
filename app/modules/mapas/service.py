@@ -3,10 +3,11 @@ import os
 from math import isfinite
 
 from flask import current_app
-from sqlalchemy import extract, func, or_
+from sqlalchemy import extract, or_
 
 from app.extensions import db
 from app.shared.municipality_visibility import visible_prefeitura_links
+from app.shared.query_filters import normalize_larva_filter, normalized_larva_answer
 from app.models import OrdemServico, OrdemServicoEquipeUvis, Prefeitura, Solicitacao, Usuario
 from app.shared.access import (
     apply_prefeitura_scope,
@@ -23,21 +24,6 @@ APPROVED_MAP_STATUSES = (
     "APROVADO COM RECOMENDA\u00c7\u00d5ES",
 )
 VISIBLE_MAP_STATUSES = (*APPROVED_MAP_STATUSES, "CONCLUIDO", "CONCLUÍDO")
-
-
-def normalize_larva_filter(value):
-    value = (value or "").strip().upper().replace("Ã", "A")
-    if value in {"", "TODOS"}:
-        return None
-    if value not in {"SIM", "NAO", "NAO_INFORMADO"}:
-        raise ValueError("Filtro de larva visualizada inválido.")
-    return value
-
-
-def _normalized_larva_answer(column):
-    # SQLite's upper() only handles ASCII; normalize both accented variants first.
-    answer = func.replace(func.replace(func.trim(func.coalesce(column, "")), "ã", "a"), "Ã", "A")
-    return func.upper(answer)
 
 
 def build_heatmap_query(user, *, uvis_id=None, mes=None, ano=None, larva_visualizada=None, visao="aprovados", com_coordenadas=True):
@@ -65,8 +51,8 @@ def build_heatmap_query(user, *, uvis_id=None, mes=None, ano=None, larva_visuali
 
     larva_filter = normalize_larva_filter(larva_visualizada)
     if larva_filter:
-        drone_answer = _normalized_larva_answer(OrdemServico.larva_visualizada)
-        uvis_answer = _normalized_larva_answer(OrdemServicoEquipeUvis.larva_visualizada)
+        drone_answer = normalized_larva_answer(OrdemServico.larva_visualizada)
+        uvis_answer = normalized_larva_answer(OrdemServicoEquipeUvis.larva_visualizada)
         has_larva = or_(
             Solicitacao.ordem_servico.has(drone_answer == "SIM"),
             Solicitacao.ordem_servico_equipe_uvis.has(uvis_answer == "SIM"),

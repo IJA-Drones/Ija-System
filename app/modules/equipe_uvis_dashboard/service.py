@@ -286,7 +286,7 @@ def build_equipe_uvis_os_historico_context(user, args):
     )
 
     filtros = get_os_history_filters(args)
-    query = apply_os_history_filters(query, filtros, apply_status=False)
+    query = apply_os_history_filters(query, filtros, apply_status=False, tipo_os="equipe_uvis")
 
     page = args.get("page", 1, type=int)
     paginacao = (

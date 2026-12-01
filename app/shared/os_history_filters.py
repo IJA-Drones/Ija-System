@@ -5,7 +5,12 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import aliased
 
 from app.models import OrdemServico, OrdemServicoEquipeUvis, Solicitacao, Usuario
-from app.shared.query_filters import get_multi_values, id_search_clause
+from app.shared.query_filters import (
+    get_multi_values,
+    id_search_clause,
+    normalize_larva_filter,
+    normalized_larva_answer,
+)
 
 
 HISTORY_FILTER_KEYS = (
@@ -16,6 +21,7 @@ HISTORY_FILTER_KEYS = (
     "tipo_visita",
     "tipo_imovel",
     "foco",
+    "larva_visualizada",
     "protocolo",
     "endereco",
     "data_ini",
@@ -31,6 +37,7 @@ def get_os_history_filters(args, *, status_key="status"):
     filters["status"] = (args.get(status_key) or "").strip().upper()
     filters["regiao"] = filters["regiao"].upper()
     filters["apoio_cet"] = filters["apoio_cet"].upper()
+    filters["larva_visualizada"] = normalize_larva_filter(filters["larva_visualizada"], strict=False) or ""
     filters["retorno_automatico"] = filters["retorno_automatico"].upper()
     filters["unidade_values"] = get_multi_values(args, "unidade")
     filters["foco_values"] = get_multi_values(args, "foco")
@@ -63,7 +70,21 @@ def apply_retorno_automatico_filter(query, value):
     return query.filter(or_(is_retorno, gerou_retorno))
 
 
-def apply_os_history_filters(query, filters, *, apply_status=True):
+def apply_os_larva_filter(query, value, tipo_os):
+    if not value:
+        return query
+    if tipo_os == "equipe_uvis":
+        ordem = Solicitacao.ordem_servico_equipe_uvis
+        answer = normalized_larva_answer(OrdemServicoEquipeUvis.larva_visualizada)
+    else:
+        ordem = Solicitacao.ordem_servico
+        answer = normalized_larva_answer(OrdemServico.larva_visualizada)
+    if value == "NAO_INFORMADO":
+        return query.filter(~ordem.has(answer.in_(("SIM", "NAO"))))
+    return query.filter(ordem.has(answer == value))
+
+
+def apply_os_history_filters(query, filters, *, apply_status=True, tipo_os="piloto"):
     if apply_status:
         status = filters["status"]
         if status == "CONCLUIDAS":
@@ -147,4 +168,4 @@ def apply_os_history_filters(query, filters, *, apply_status=True):
 
     query = apply_retorno_automatico_filter(query, filters.get("retorno_automatico"))
 
-    return query
+    return apply_os_larva_filter(query, filters.get("larva_visualizada"), tipo_os)
