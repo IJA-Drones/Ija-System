@@ -238,6 +238,11 @@
       "public_guide": false
     },
     {
+      "template": "agro_financeiro_baixa.html",
+      "integration": "base.html",
+      "public_guide": false
+    },
+    {
       "template": "agro_financeiro_categoria_form.html",
       "integration": "base.html",
       "public_guide": false
@@ -513,6 +518,11 @@
     },
     {
       "template": "controle_form.html",
+      "integration": "base.html",
+      "public_guide": false
+    },
+    {
+      "template": "controle_historico.html",
       "integration": "base.html",
       "public_guide": false
     },
@@ -868,6 +878,11 @@
     },
     {
       "template": "privacidade.html",
+      "integration": "base.html",
+      "public_guide": false
+    },
+    {
+      "template": "privacidade_uvis_prefeitura.html",
       "integration": "base.html",
       "public_guide": false
     },

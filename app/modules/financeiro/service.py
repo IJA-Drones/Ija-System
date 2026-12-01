@@ -43,6 +43,11 @@ def build_financeiro_empresas(user):
         "demonstracao": True,
     }]
     perfis = {perfil.empresa_slug: perfil for perfil in FinanceiroEmpresaPerfil.query.all()}
+    # A dedicated financial company's tenant is never used for IJA records.
+    # Preserve the original municipal scope of legacy IJA users.
+    usuario_prefeitura = getattr(user, "prefeitura_id", None)
+    tenants_de_empresas = {p.prefeitura_id for p in perfis.values() if p.empresa_slug != "ija" and p.prefeitura_id}
+    empresas[0]["prefeitura_ija_do_usuario"] = None if usuario_prefeitura in tenants_de_empresas else usuario_prefeitura
     for perfil in perfis.values():
         if perfil.empresa_slug != "ija" and perfil.cadastrada:
             empresas.append({

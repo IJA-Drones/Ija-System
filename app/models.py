@@ -1,6 +1,7 @@
 from app import db
+from app.shared.finance_values import calcular_baixa, total_retido
 from werkzeug.security import generate_password_hash, check_password_hash
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from flask_login import UserMixin
 
@@ -1768,7 +1769,26 @@ class OrdemServicoAgro(db.Model):
 # -------------------------------------------------------------
 # FINANCEIRO AGRO
 # -------------------------------------------------------------
-class FinanceiroAgro(db.Model):
+class ValoresContaFinanceira:
+    impostos = db.Column(db.JSON, nullable=False, default=dict, server_default="{}")
+    desconto = db.Column(db.Numeric(12, 2), nullable=False, default=0, server_default="0")
+    juros = db.Column(db.Numeric(12, 2), nullable=False, default=0, server_default="0")
+    multa = db.Column(db.Numeric(12, 2), nullable=False, default=0, server_default="0")
+
+    @property
+    def valor_retido(self):
+        return total_retido(self.impostos)
+
+    @property
+    def valor_liquido(self):
+        return self.valor_decimal - self.valor_retido
+
+    @property
+    def valor_baixa(self):
+        return calcular_baixa(self.valor_liquido, self.desconto, self.juros, self.multa)
+
+
+class FinanceiroAgro(ValoresContaFinanceira, db.Model):
     __tablename__ = "financeiro_agro"
 
     STATUS_PENDENTE = "PENDENTE"
@@ -1817,6 +1837,7 @@ class FinanceiroAgro(db.Model):
 
     valor_total_contrato = db.Column(db.Numeric(12, 2), nullable=False, default=0)
     valor_recebido = db.Column(db.Numeric(12, 2), nullable=False, default=0)
+    recebimentos_anteriores = db.Column(db.JSON, nullable=False, default=dict, server_default="{}")
 
     comissao_por_ha = db.Column(db.Numeric(12, 2), nullable=False, default=8)
     valor_comissao = db.Column(db.Numeric(12, 2), nullable=False, default=0)
@@ -1831,7 +1852,7 @@ class FinanceiroAgro(db.Model):
     cliente = db.relationship("ClienteAgro", back_populates="financeiros", lazy="joined")
     orcamento = db.relationship("OrcamentoAgro", back_populates="financeiros", lazy="joined")
     contrato = db.relationship("ContratoAgro", back_populates="financeiros", lazy="joined")
-    ordem_servico = db.relationship("OrdemServicoAgro", back_populates="financeiros", lazy="joined")
+    ordem_servico = db.relationship("OrdemServicoAgro", back_populates="financeiros", lazy="select")
     banco_agro = db.relationship("BancoAgro", back_populates="financeiros_agro", lazy="joined")
 
     __table_args__ = (
@@ -1862,6 +1883,10 @@ class FinanceiroAgro(db.Model):
         return cls.calcular_total_item(area_ha, valor_por_ha)
 
     @property
+    def valor_decimal(self):
+        return self._decimal_or_zero(self.valor_total_contrato)
+
+    @property
     def total_comissoes(self):
         return (
             self._decimal_or_zero(self.valor_comissao)
@@ -1871,7 +1896,7 @@ class FinanceiroAgro(db.Model):
     @property
     def valor_liquido_previsto(self):
         return (
-            self._decimal_or_zero(self.valor_total_contrato) - self.total_comissoes
+            self.valor_liquido - self.total_comissoes
         ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     @property
@@ -1879,8 +1904,37 @@ class FinanceiroAgro(db.Model):
         return self._decimal_or_zero(self.valor_recebido).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     @property
+    def recebimentos_por_data(self):
+        anteriores = {
+            date.fromisoformat(dia): Decimal(valor)
+            for dia, valor in (self.recebimentos_anteriores or {}).items()
+        }
+        if self.data_recebimento:
+            anteriores[self.data_recebimento] = self.valor_recebido_decimal - sum(anteriores.values())
+        return anteriores
+
+    def registrar_total_recebido(self, total, dia, *, quitacao=False):
+        # The form specifies the cumulative amount. Preserve previous cash dates when
+        # another receipt is added, including a final settlement with a full discount.
+        anteriores = dict(self.recebimentos_anteriores or {})
+        if self.data_recebimento and dia != self.data_recebimento and (quitacao or total > self.valor_recebido_decimal):
+            anteriores = {d.isoformat(): str(v) for d, v in self.recebimentos_por_data.items() if v}
+        remanescente = total
+        historico = {}
+        for data_iso, valor in sorted(anteriores.items()):
+            if dia is None or data_iso >= dia.isoformat():
+                break
+            valor = min(Decimal(valor), remanescente)
+            if valor > 0:
+                historico[data_iso] = str(valor)
+                remanescente -= valor
+        self.recebimentos_anteriores = historico
+        self.data_recebimento = dia
+        self.valor_recebido = total
+
+    @property
     def saldo_receber(self):
-        saldo = self._decimal_or_zero(self.valor_total_contrato) - self.valor_recebido_decimal
+        saldo = self.valor_baixa - self.valor_recebido_decimal
         if saldo < Decimal("0"):
             saldo = Decimal("0")
         return saldo.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
@@ -1988,7 +2042,7 @@ class FinanceiroAgroSubcategoria(db.Model):
     )
 
 
-class FinanceiroAgroSaida(db.Model):
+class FinanceiroAgroSaida(ValoresContaFinanceira, db.Model):
     __tablename__ = "financeiro_agro_saidas"
 
     TIPO_DESPESA = "DESPESA"
@@ -2069,7 +2123,7 @@ class FinanceiroAgroSaida(db.Model):
         return FinanceiroAgro._decimal_or_zero(self.valor)
 
 
-class FinanceiroAgroEntrada(db.Model):
+class FinanceiroAgroEntrada(ValoresContaFinanceira, db.Model):
     __tablename__ = "financeiro_agro_entradas"
 
     CATEGORIA_CONTRATO_SOFTWARE = "Contrato de software"

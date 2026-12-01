@@ -10,7 +10,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from flask import abort, current_app, flash, g, jsonify, redirect, render_template, request, send_file, send_from_directory, url_for
 from flask_login import current_user, login_required
 from sqlalchemy import or_
-from sqlalchemy.orm import joinedload, selectinload
+from sqlalchemy.orm import joinedload, lazyload, selectinload
 from werkzeug.utils import secure_filename
 
 from app.extensions import db
@@ -50,8 +50,17 @@ from app.modules.agro.excel_exporters import (
     build_agro_relatorio_contas_excel_export,
 )
 from app.modules.agro.bank_catalog import get_banco_agro_catalog, get_banco_agro_options
+from app.modules.agro.finance_tax_form import (
+    impostos_do_formulario,
+    impostos_para_formulario,
+    impostos_por_parcela,
+    preparar_impostos,
+)
+from app.shared.finance_values import IMPOSTOS, LIMITE_MONETARIO, calcular_baixa, total_retido, valor_monetario
 from app.modules.agro.service import (
+    SaldoBancarioForaDoLimite,
     agro_bool_label,
+    agro_finance_competencia_prefeitura_id,
     build_agro_caixa_diario_report,
     build_agro_finance_competencia_settings,
     build_bancos_agro_query,
@@ -448,8 +457,10 @@ def _get_os_agro_or_404(os_id: int):
     return query.filter(OrdemServicoAgro.id == os_id).first_or_404()
 
 
-def _get_financeiro_agro_or_404(lancamento_id: int):
-    query = apply_prefeitura_scope(FinanceiroAgro.query, current_user, FinanceiroAgro.prefeitura_id)
+def _get_financeiro_agro_or_404(lancamento_id: int, *, bloquear=False):
+    query = apply_prefeitura_scope(FinanceiroAgro.query.options(lazyload("*")), current_user, FinanceiroAgro.prefeitura_id)
+    if bloquear:
+        query = query.with_for_update(of=FinanceiroAgro).populate_existing()
     return query.filter(FinanceiroAgro.id == lancamento_id).first_or_404()
 
 
@@ -471,11 +482,12 @@ def _current_user_display_name():
 
 
 def _active_agro_prefeitura_id():
-    """Tenant selected by the finance company URL, falling back to the user tenant."""
+    """Use the selected workspace, preserving the municipal scope of legacy IJA records."""
     empresa = getattr(g, "financeiro_empresa", None)
-    if empresa and empresa.get("prefeitura_id") is not None:
-        return empresa["prefeitura_id"]
-    return getattr(current_user, "prefeitura_id", None)
+    tenant_usuario = getattr(current_user, "prefeitura_id", None)
+    if empresa and empresa["slug"] == "ija":
+        return empresa.get("prefeitura_ija_do_usuario", tenant_usuario)
+    return empresa["prefeitura_id"] if empresa and empresa.get("prefeitura_id") is not None else tenant_usuario
 
 
 def _get_logged_piloto_agro():
@@ -700,6 +712,7 @@ def _build_financeiro_agro_form_context(*, modo, form, errors, contratos, bancos
         "contratos": contratos,
         "bancos": bancos,
         "contratos_defaults": contratos_defaults,
+        "impostos_opcoes": IMPOSTOS,
         "status_options": AGRO_FINANCEIRO_STATUS_OPTIONS,
         "lancamento": lancamento,
     }
@@ -948,24 +961,6 @@ def _build_categoria_subcategoria_choices(mapping, model, *, tipo_movimento, cur
     }
 
 
-def _build_agro_retroactive_alert_context():
-    liberated_competencias = [
-        f"{item.competencia_ano:04d}-{item.competencia_mes:02d}"
-        for item in (
-            FinanceiroAgroCompetenciaControle.query
-            .filter(FinanceiroAgroCompetenciaControle.prefeitura_id == _active_agro_prefeitura_id())
-            .filter(FinanceiroAgroCompetenciaControle.liberado.is_(True))
-            .all()
-        )
-        if item.competencia_ano and item.competencia_mes
-    ]
-
-    return {
-        "allow_all_past_competencias": False,
-        "liberated_competencias": liberated_competencias,
-    }
-
-
 def _build_financeiro_agro_entrada_form_context(*, modo, form, errors, clientes, bancos, lancamento=None):
     choices = _build_categoria_subcategoria_choices(
         AGRO_FINANCEIRO_ENTRADA_ESTRUTURA,
@@ -982,8 +977,8 @@ def _build_financeiro_agro_entrada_form_context(*, modo, form, errors, clientes,
         "bancos": bancos,
         "clientes_json": [serialize_cliente_agro(cliente) for cliente in clientes],
         **choices,
+        "impostos_opcoes": IMPOSTOS,
         "status_options": AGRO_FINANCEIRO_ENTRADA_STATUS_OPTIONS,
-        "retroactive_alert_context": _build_agro_retroactive_alert_context(),
         "lancamento": lancamento,
     }
 
@@ -1004,9 +999,9 @@ def _build_financeiro_agro_saida_form_context(*, modo, form, errors, fornecedore
         "bancos": bancos,
         "fornecedores_json": [serialize_fornecedor_agro(fornecedor) for fornecedor in fornecedores],
         **choices,
+        "impostos_opcoes": IMPOSTOS,
         "status_options": AGRO_FINANCEIRO_SAIDA_STATUS_OPTIONS,
         "tipo_options": AGRO_FINANCEIRO_SAIDA_TIPO_OPTIONS,
-        "retroactive_alert_context": _build_agro_retroactive_alert_context(),
         "lancamento": lancamento,
     }
 
@@ -1030,11 +1025,14 @@ def _add_months_preserving_day(base_date: date, months: int) -> date:
     return date(year, month, min(base_date.day, last_day))
 
 
-def _build_agro_installment_schedule(first_due_date: date, quantidade_parcelas: int) -> list[date]:
-    return [
-        _add_months_preserving_day(first_due_date, offset)
-        for offset in range(max(quantidade_parcelas, 1))
-    ]
+def _build_agro_installment_schedule(first_due_date: date | None, quantidade_parcelas: int, errors: dict) -> list[date]:
+    if first_due_date is None or "quantidade_parcelas" in errors:
+        return []
+    try:
+        return [_add_months_preserving_day(first_due_date, offset) for offset in range(quantidade_parcelas)]
+    except ValueError:
+        errors["data_vencimento"] = "O vencimento da última parcela ultrapassa o ano 9999. Revise a data ou a quantidade."
+        return []
 
 
 def _split_agro_installment_values(total: Decimal, quantidade_parcelas: int, modo: str = "dividir") -> list[Decimal]:
@@ -1128,8 +1126,11 @@ def _normalize_fornecedor_form(form_source):
     }
 
 
-def _normalize_financeiro_agro_form(form_source):
+def _normalize_financeiro_agro_form(form_source, lancamento=None):
     return {
+        "impostos": impostos_do_formulario(form_source, getattr(lancamento, "impostos", None)),
+        **{campo: form_source.get(campo, format_currency_br(getattr(lancamento, campo, None)))
+           for campo in ("desconto", "juros", "multa")},
         "contrato_agro_id": (form_source.get("contrato_agro_id") or "").strip(),
         "banco_agro_id": (form_source.get("banco_agro_id") or "").strip(),
         "cliente_nome": (form_source.get("cliente_nome") or "").strip(),
@@ -1157,8 +1158,10 @@ def _normalize_financeiro_agro_form(form_source):
     }
 
 
-def _normalize_financeiro_agro_entrada_form(form_source):
+def _normalize_financeiro_agro_entrada_form(form_source, impostos_atuais=None):
     return {
+        "impostos": impostos_do_formulario(form_source, impostos_atuais),
+        "versao_lancamento": form_source.get("versao_lancamento"),
         "cliente_agro_id": (form_source.get("cliente_agro_id") or "").strip(),
         "banco_agro_id": (form_source.get("banco_agro_id") or "").strip(),
         "cliente_nome": (form_source.get("cliente_nome") or "").strip(),
@@ -1180,8 +1183,10 @@ def _normalize_financeiro_agro_entrada_form(form_source):
     }
 
 
-def _normalize_financeiro_agro_saida_form(form_source):
+def _normalize_financeiro_agro_saida_form(form_source, impostos_atuais=None):
     return {
+        "impostos": impostos_do_formulario(form_source, impostos_atuais),
+        "versao_lancamento": form_source.get("versao_lancamento"),
         "fornecedor_agro_id": (form_source.get("fornecedor_agro_id") or "").strip(),
         "banco_agro_id": (form_source.get("banco_agro_id") or "").strip(),
         "tipo_saida": (form_source.get("tipo_saida") or FinanceiroAgroSaida.TIPO_DESPESA).strip().upper(),
@@ -1491,6 +1496,30 @@ def _parse_iso_date(value):
         return None
 
 
+def _parse_agro_baixa_ajustes(form, valor_liquido, errors, lancamento=None):
+    ajustes = {}
+    for campo in ("desconto", "juros", "multa"):
+        texto = (form.get(campo) or "").strip()
+        valor = valor_monetario(texto) if texto else Decimal("0")
+        if valor is None or valor > LIMITE_MONETARIO:
+            errors[campo] = "Informe um valor entre zero e R$ 9.999.999.999,99 com até duas casas decimais."
+            valor = Decimal("0")
+        ajustes[campo] = valor
+    total = calcular_baixa(valor_liquido, **ajustes)
+    if total < 0:
+        errors["valor_baixa"] = "O desconto supera o saldo da conta somado aos juros e à multa."
+    elif total > LIMITE_MONETARIO:
+        errors["valor_baixa"] = "O total da baixa ultrapassa o limite do lançamento."
+    if "saldo_conferido" in form and form["saldo_conferido"] != f"{valor_liquido:.2f}":
+        errors["valor_baixa"] = "O saldo mudou desde a abertura da tela. Confira o novo total antes de confirmar."
+    elif (
+        lancamento is not None and "versao_lancamento" in form
+        and form["versao_lancamento"] != lancamento.atualizado_em.isoformat()
+    ):
+        errors["valor_baixa"] = "Esta conta foi alterada desde a abertura da tela. Confira o banco e os valores antes de confirmar."
+    return ajustes, total
+
+
 def _resolve_agro_caixa_date_from_request():
     data_caixa = _parse_iso_date(request.values.get("data_caixa"))
     return data_caixa or datetime.now().date()
@@ -1591,13 +1620,12 @@ def _build_financeiro_agro_entrada_summary(lancamentos):
     total_recebido = Decimal("0")
 
     for item in lancamentos:
-        valor = FinanceiroAgro._decimal_or_zero(item.valor)
         if item.status == FinanceiroAgroEntrada.STATUS_CANCELADO:
             continue
         if item.status == FinanceiroAgroEntrada.STATUS_RECEBIDO:
-            total_recebido += valor
+            total_recebido += item.valor_baixa
         else:
-            total_previsto += valor
+            total_previsto += item.valor_liquido
 
     return {
         "total_previsto": total_previsto,
@@ -1612,17 +1640,16 @@ def _build_financeiro_agro_saida_summary(lancamentos):
     total_retencoes = Decimal("0")
 
     for item in lancamentos:
-        valor = FinanceiroAgro._decimal_or_zero(item.valor)
         if item.status == FinanceiroAgroSaida.STATUS_CANCELADO:
             continue
         if item.status == FinanceiroAgroSaida.STATUS_PAGO:
-            total_pago += valor
+            total_pago += item.valor_baixa
         else:
-            total_previsto += valor
+            total_previsto += item.valor_liquido
         if item.tipo_saida == FinanceiroAgroSaida.TIPO_IMPOSTO:
-            total_impostos += valor
+            total_impostos += item.valor_liquido
         if item.tipo_saida == FinanceiroAgroSaida.TIPO_RETENCAO:
-            total_retencoes += valor
+            total_retencoes += item.valor_liquido
 
     return {
         "total_previsto": total_previsto,
@@ -1632,19 +1659,43 @@ def _build_financeiro_agro_saida_summary(lancamentos):
     }
 
 
-def _matches_agro_conciliacao_period(data_value, mes=None, ano=None):
-    if data_value is None:
-        return False
-    if mes and data_value.month != mes:
-        return False
-    if ano and data_value.year != ano:
-        return False
-    return True
+def _agro_finance_items_in_period(items, mes=None, ano=None, data_inicio=None, data_fim=None):
+    if not any((mes, ano, data_inicio, data_fim)):
+        return list(items)
+
+    def matches(dia):
+        return (dia is not None and (not mes or dia.month == mes) and (not ano or dia.year == ano)
+                and (not data_inicio or dia >= data_inicio) and (not data_fim or dia <= data_fim))
+
+    filtered = []
+    for item in items:
+        previsto = matches(item.get("previsto_em"))
+        movimentos = item.get("recebimentos_por_data", {})
+        if not movimentos and item["realizado"] and not item["cancelado"]:
+            data_baixa = item.get("realizado_em") or item.get("previsto_em")
+            movimentos = {data_baixa: item["valor_realizado"]}
+        no_periodo = {dia: valor for dia, valor in movimentos.items() if matches(dia)}
+        if not previsto and not no_periodo:
+            continue
+        valor_realizado = sum(no_periodo.values(), Decimal("0"))
+        data_realizada = max(no_periodo, default=None)
+        valor_previsto = item["valor_previsto"] if previsto else Decimal("0")
+        pendente = item["valor_pendente"] if previsto else Decimal("0")
+        filtered.append({
+            **item,
+            "valor": pendente or (valor_realizado if no_periodo else valor_previsto),
+            "valor_previsto": valor_previsto,
+            "valor_pendente": pendente,
+            "valor_realizado": valor_realizado,
+            "valor_recebido": valor_realizado,
+            "realizado_em": data_realizada,
+            "referencia_em": data_realizada or item["previsto_em"],
+        })
+    return filtered
 
 
 def _build_agro_conciliacao_item(item):
     if isinstance(item, FinanceiroAgroSaida):
-        valor = FinanceiroAgro._decimal_or_zero(item.valor)
         realizado_em = item.data_pagamento
         previsto_em = item.data_vencimento or item.data_lancamento or item.data_emissao
         status = _resolve_financeiro_agro_saida_status(item.status, item.data_vencimento, item.data_pagamento)
@@ -1667,7 +1718,12 @@ def _build_agro_conciliacao_item(item):
             "documento": item.documento_referencia or "",
             "status": status,
             "display_status": display_status,
-            "valor": valor,
+            "valor": item.valor_baixa if realizado else item.valor_liquido,
+            "valor_bruto": item.valor_decimal,
+            "valor_retido": item.valor_retido,
+            "valor_previsto": item.valor_liquido,
+            "valor_realizado": item.valor_baixa if realizado and not cancelado else Decimal("0"),
+            "valor_pendente": item.valor_liquido if not realizado and not cancelado else Decimal("0"),
             "previsto_em": previsto_em,
             "realizado_em": realizado_em,
             "referencia_em": realizado_em or previsto_em,
@@ -1678,7 +1734,6 @@ def _build_agro_conciliacao_item(item):
         }
 
     if isinstance(item, FinanceiroAgroEntrada):
-        valor = FinanceiroAgro._decimal_or_zero(item.valor)
         realizado_em = item.data_recebimento
         previsto_em = item.data_vencimento or item.data_lancamento or item.data_emissao
         status = _resolve_financeiro_agro_entrada_status(item.status, item.data_vencimento, item.data_recebimento)
@@ -1700,7 +1755,12 @@ def _build_agro_conciliacao_item(item):
             "documento": item.documento_referencia or "",
             "status": status,
             "display_status": display_status,
-            "valor": valor,
+            "valor": item.valor_baixa if realizado else item.valor_liquido,
+            "valor_bruto": item.valor_decimal,
+            "valor_retido": item.valor_retido,
+            "valor_previsto": item.valor_liquido,
+            "valor_realizado": item.valor_baixa if realizado and not cancelado else Decimal("0"),
+            "valor_pendente": item.valor_liquido if not realizado and not cancelado else Decimal("0"),
             "previsto_em": previsto_em,
             "realizado_em": realizado_em,
             "referencia_em": realizado_em or previsto_em,
@@ -1719,14 +1779,14 @@ def _build_agro_conciliacao_item(item):
         item.status,
         item.data_vencimento,
         item.data_recebimento,
-        valor_total,
+        item.valor_baixa,
         valor_recebido,
     )
     display_status = _get_financeiro_agro_receber_display_status(
         status,
         item.data_vencimento,
         item.data_recebimento,
-        valor_total,
+        item.valor_baixa,
         valor_recebido,
     )
     cancelado = status == FinanceiroAgro.STATUS_CANCELADO
@@ -1748,11 +1808,13 @@ def _build_agro_conciliacao_item(item):
         "documento": contrato_label,
         "status": status,
         "display_status": display_status,
-        "valor": valor_total if realizado else valor_pendente,
-        "valor_previsto": Decimal("0") if cancelado else valor_total,
+        "valor": valor_recebido if realizado else valor_pendente,
+        "valor_previsto": item.valor_liquido,
+        "valor_retido": item.valor_retido,
         "valor_realizado": Decimal("0") if cancelado else valor_recebido,
         "valor_pendente": Decimal("0") if cancelado else valor_pendente,
         "valor_total_contrato": valor_total,
+        "recebimentos_por_data": {} if cancelado else item.recebimentos_por_data,
         "valor_recebido": valor_recebido,
         "previsto_em": previsto_em,
         "realizado_em": realizado_em,
@@ -1789,20 +1851,15 @@ def _build_agro_conciliacao_summary(lancamentos, bancos, banco_selecionado=None)
             saldo_previsto_cadastrado += FinanceiroAgro._decimal_or_zero(banco.saldo_previsto)
 
     for item in lancamentos:
-        valor = FinanceiroAgro._decimal_or_zero(item["valor"])
         if item["cancelado"]:
-            total_cancelado += valor
+            total_cancelado += item["valor"]
             continue
         if item["movimento"] == "ENTRADA":
-            if item["realizado"]:
-                total_entradas_realizadas += valor
-            else:
-                pendente_entrar += valor
+            total_entradas_realizadas += item["valor_realizado"]
+            pendente_entrar += item["valor_pendente"]
         else:
-            if item["realizado"]:
-                total_saidas_realizadas += valor
-            else:
-                pendente_sair += valor
+            total_saidas_realizadas += item["valor_realizado"]
+            pendente_sair += item["valor_pendente"]
 
     saldo_realizado = saldo_inicial + total_entradas_realizadas - total_saidas_realizadas
     saldo_previsto = saldo_realizado + pendente_entrar - pendente_sair
@@ -1825,18 +1882,9 @@ def _build_agro_conciliacao_summary(lancamentos, bancos, banco_selecionado=None)
     }
 
 
-def _apply_agro_finance_items_filters(items, *, q="", mes=None, ano=None, situacao="", origem_slug=""):
-    filtered = list(items or [])
-
-    if mes or ano:
-        period_filtered = []
-        for item in filtered:
-            if _matches_agro_conciliacao_period(item.get("realizado_em"), mes=mes, ano=ano):
-                period_filtered.append(item)
-                continue
-            if _matches_agro_conciliacao_period(item.get("previsto_em"), mes=mes, ano=ano):
-                period_filtered.append(item)
-        filtered = period_filtered
+def _apply_agro_finance_items_filters(items, *, q="", mes=None, ano=None, situacao="", origem_slug="",
+                                      data_inicio=None, data_fim=None):
+    filtered = _agro_finance_items_in_period(items or [], mes, ano, data_inicio, data_fim)
 
     if situacao:
         if situacao == "REALIZADO":
@@ -1911,22 +1959,6 @@ def _parse_agro_report_date(value):
         return None
 
 
-def _matches_agro_report_date_range(item, data_inicio=None, data_fim=None):
-    if not data_inicio and not data_fim:
-        return True
-
-    reference_dates = [item.get("realizado_em"), item.get("previsto_em")]
-    for reference_date in reference_dates:
-        if not reference_date:
-            continue
-        if data_inicio and reference_date < data_inicio:
-            continue
-        if data_fim and reference_date > data_fim:
-            continue
-        return True
-    return False
-
-
 def _get_agro_relatorio_contas_filters(args):
     q = (args.get("q") or "").strip()
     movimento = (args.get("movimento") or "").strip().upper()
@@ -1985,22 +2017,11 @@ def _build_agro_relatorio_contas_items(user, filters):
         saidas = build_financeiro_agro_saida_query(user, tipo_saida=filters["tipo_saida"]).all()
         lancamentos.extend(_build_agro_conciliacao_item(item) for item in saidas)
 
-    lancamentos = _apply_agro_finance_items_filters(
+    return _apply_agro_finance_items_filters(
         lancamentos,
-        q=filters["q"],
-        mes=filters["mes"],
-        ano=filters["ano"],
-        situacao=filters["situacao"],
+        q=filters["q"], mes=filters["mes"], ano=filters["ano"], situacao=filters["situacao"],
+        data_inicio=filters["data_inicio"], data_fim=filters["data_fim"],
     )
-    return [
-        item
-        for item in lancamentos
-        if _matches_agro_report_date_range(
-            item,
-            data_inicio=filters["data_inicio"],
-            data_fim=filters["data_fim"],
-        )
-    ]
 
 
 def _build_agro_relatorio_contas_summary(items):
@@ -2108,6 +2129,18 @@ def _validate_categoria_subcategoria(form, tipo_movimento, errors):
         errors["categoria"] = "Informe a categoria."
 
 
+def _validar_edicao_baixa_manual(lancamento, payload):
+    errors = payload["errors"]
+    versao = request.form.get("versao_lancamento")
+    if versao and lancamento.atualizado_em and versao != lancamento.atualizado_em.isoformat():
+        errors["versao_lancamento"] = "Outra pessoa atualizou este lançamento. Recarregue a página para conferir os valores."
+    if payload["status"] in {"PAGO", "RECEBIDO"} and not errors:
+        liquido = payload["valor"] - total_retido(payload["impostos"])
+        total = calcular_baixa(liquido, lancamento.desconto, lancamento.juros, lancamento.multa)
+        if total < 0 or total > LIMITE_MONETARIO:
+            errors["valor"] = "O valor com os impostos e os ajustes da baixa precisa estar entre zero e R$ 9.999.999.999,99."
+
+
 def _validate_financeiro_agro_entrada_form(form):
     errors = {}
     cliente = _get_cliente_agro(_normalize_optional_int(form["cliente_agro_id"]))
@@ -2117,7 +2150,7 @@ def _validate_financeiro_agro_entrada_form(form):
     data_emissao = _parse_iso_date(form["data_emissao"])
     data_vencimento = _parse_iso_date(form["data_vencimento"])
     data_recebimento = _parse_iso_date(form["data_recebimento"])
-    valor = parse_currency_br(form["valor"])
+    valor = valor_monetario(form["valor"])
     quantidade_parcelas = _parse_positive_int(form.get("quantidade_parcelas"))
 
     if not cliente_nome:
@@ -2145,7 +2178,7 @@ def _validate_financeiro_agro_entrada_form(form):
     if form["data_recebimento"] and data_recebimento is None:
         errors["data_recebimento"] = "Informe uma data valida."
 
-    if valor is None or not valor.is_finite() or valor <= 0 or valor > Decimal("9999999999.99"):
+    if valor is None or not valor.is_finite() or valor <= 0 or valor > LIMITE_MONETARIO:
         errors["valor"] = "Informe um valor monetario valido maior que zero."
 
     if form.get("modo_parcelamento", "dividir") not in {"dividir", "repetir"}:
@@ -2178,6 +2211,7 @@ def _validate_financeiro_agro_entrada_form(form):
         "data_vencimento": data_vencimento,
         "data_recebimento": data_recebimento,
         "valor": valor or Decimal("0"),
+        "impostos": preparar_impostos(form.get("impostos"), valor, errors),
         "quantidade_parcelas": quantidade_parcelas or 1,
         "modo_parcelamento": form.get("modo_parcelamento", "dividir"),
         "status": resolved_status,
@@ -2193,7 +2227,7 @@ def _validate_financeiro_agro_saida_form(form):
     data_emissao = _parse_iso_date(form["data_emissao"])
     data_vencimento = _parse_iso_date(form["data_vencimento"])
     data_pagamento = _parse_iso_date(form["data_pagamento"])
-    valor = parse_currency_br(form["valor"])
+    valor = valor_monetario(form["valor"])
     quantidade_parcelas = _parse_positive_int(form.get("quantidade_parcelas"))
 
     if fornecedor is None:
@@ -2224,7 +2258,7 @@ def _validate_financeiro_agro_saida_form(form):
     if form["data_pagamento"] and data_pagamento is None:
         errors["data_pagamento"] = "Informe uma data valida."
 
-    if valor is None or not valor.is_finite() or valor <= 0 or valor > Decimal("9999999999.99"):
+    if valor is None or not valor.is_finite() or valor <= 0 or valor > LIMITE_MONETARIO:
         errors["valor"] = "Informe um valor monetario valido maior que zero."
 
     if form.get("modo_parcelamento", "dividir") not in {"dividir", "repetir"}:
@@ -2259,6 +2293,7 @@ def _validate_financeiro_agro_saida_form(form):
         "data_vencimento": data_vencimento,
         "data_pagamento": data_pagamento,
         "valor": valor or Decimal("0"),
+        "impostos": preparar_impostos(form.get("impostos"), valor, errors),
         "quantidade_parcelas": quantidade_parcelas or 1,
         "modo_parcelamento": form.get("modo_parcelamento", "dividir"),
         "status": resolved_status,
@@ -2291,6 +2326,16 @@ def _split_agro_retroactive_dates_by_permission(user, date_values):
 def _add_agro_retroactive_blocked_errors(errors: dict, blocked_dates: dict):
     for field_name, field_value in (blocked_dates or {}).items():
         _add_agro_finance_lock_error(errors, field_name, field_value.year, field_value.month)
+
+
+def _validate_agro_retroactive_edit(errors, lancamento, dates, confirmation):
+    allowed, blocked = _split_agro_retroactive_dates_by_permission(current_user, dates)
+    _add_agro_retroactive_blocked_errors(errors, blocked)
+    if confirmation != "1":
+        for field_name, value in allowed.items():
+            if value != getattr(lancamento, field_name):
+                errors.setdefault(field_name, "Confirme o alerta de lancamento retroativo para continuar.")
+                break
 
 
 def _resolve_financeiro_agro_competencia(data_servico_executado, data_vencimento, data_recebimento):
@@ -2363,24 +2408,31 @@ def _validate_financeiro_agro_form(form, contratos, blocked_contrato_ids=None):
     if total_pulverizacao is None:
         total_pulverizacao = FinanceiroAgro.calcular_total_item(area_pulverizada_real_ha, valor_pulverizacao_ha)
 
-    valor_total_contrato = parse_currency_br(form["valor_total_contrato"])
+    valor_total_contrato = valor_monetario(form["valor_total_contrato"])
     if form["valor_total_contrato"] and valor_total_contrato is None:
         errors["valor_total_contrato"] = "Informe um valor monetario valido."
     if valor_total_contrato is None:
         valor_total_contrato = (total_mapeamento or Decimal("0")) + (total_pulverizacao or Decimal("0"))
 
-    valor_recebido = parse_currency_br(form["valor_recebido"])
+    if not valor_total_contrato.is_finite() or not 0 <= valor_total_contrato <= LIMITE_MONETARIO:
+        errors["valor_total_contrato"] = "Informe um valor bruto válido."
+        valor_total_contrato = Decimal("0")
+    impostos = preparar_impostos(form.get("impostos"), valor_total_contrato, errors)
+    liquido = valor_total_contrato - total_retido(impostos)
+    ajustes, total_ajustado = _parse_agro_baixa_ajustes(form, liquido, errors)
+    if any(ajustes.values()) and not data_recebimento:
+        errors["data_recebimento"] = "Informe a data do recebimento para registrar os ajustes."
+
+    valor_recebido = valor_monetario(form["valor_recebido"])
     if form["valor_recebido"] and valor_recebido is None:
         errors["valor_recebido"] = "Informe um valor monetario valido."
     if valor_recebido is None:
         valor_recebido = Decimal("0")
-    if valor_recebido < Decimal("0"):
-        errors["valor_recebido"] = "O valor recebido nao pode ser negativo."
-    if valor_total_contrato is not None and valor_recebido > valor_total_contrato:
-        errors["valor_recebido"] = "O valor recebido nao pode ser maior que o valor total do contrato."
+    if valor_recebido > total_ajustado:
+        errors["valor_recebido"] = "O valor recebido supera o total líquido com os ajustes."
     if valor_recebido > 0 and data_recebimento is None:
         errors["data_recebimento"] = "Informe a data do ultimo recebimento parcial ou final."
-    if data_recebimento and valor_recebido <= 0 and form["status"] != FinanceiroAgro.STATUS_CANCELADO:
+    if data_recebimento and valor_recebido <= 0 and total_ajustado > 0 and form["status"] != FinanceiroAgro.STATUS_CANCELADO:
         errors["valor_recebido"] = "Informe um valor recebido maior que zero para registrar a data de recebimento."
     if form["status"] == FinanceiroAgro.STATUS_CANCELADO and valor_recebido > 0:
         errors["valor_recebido"] = "Zere o valor recebido antes de cancelar o recebivel."
@@ -2409,6 +2461,8 @@ def _validate_financeiro_agro_form(form, contratos, blocked_contrato_ids=None):
         errors["status"] = "Selecione um status valido."
 
     numeric_fields = {
+        "impostos": impostos,
+        **ajustes,
         "area_mapeamento_ha": area_mapeamento_ha,
         "valor_mapeamento_ha": valor_mapeamento_ha,
         "total_mapeamento": total_mapeamento,
@@ -2431,7 +2485,7 @@ def _validate_financeiro_agro_form(form, contratos, blocked_contrato_ids=None):
         form["status"],
         data_vencimento,
         data_recebimento,
-        valor_total_contrato,
+        total_ajustado,
         valor_recebido,
     )
 
@@ -3757,6 +3811,14 @@ def _apply_ordem_servico_agro_form(ordem_servico, contrato, form, *, data_aplica
 
 
 def register_routes(bp):
+    @bp.errorhandler(SaldoBancarioForaDoLimite)
+    def saldo_bancario_fora_do_limite(error):
+        db.session.rollback()
+        flash(str(error), "warning")
+        if "GET" in request.url_rule.methods:
+            return redirect(request.full_path.rstrip("?"))
+        return redirect(url_for("main.agro_financeiro_listar"))
+
     @bp.route("/agro", endpoint="agro_root")
     @login_required
     def agro_root():
@@ -4162,15 +4224,7 @@ def register_routes(bp):
         if movimento in {"", "SAIDA"}:
             lancamentos.extend(_build_agro_conciliacao_item(item) for item in saidas_query.all())
 
-        if mes or ano:
-            filtered = []
-            for item in lancamentos:
-                if _matches_agro_conciliacao_period(item["realizado_em"], mes=mes, ano=ano):
-                    filtered.append(item)
-                    continue
-                if _matches_agro_conciliacao_period(item["previsto_em"], mes=mes, ano=ano):
-                    filtered.append(item)
-            lancamentos = filtered
+        lancamentos = _agro_finance_items_in_period(lancamentos, mes, ano)
 
         if conciliacao_status:
             if conciliacao_status == "REALIZADO":
@@ -5565,6 +5619,24 @@ def register_routes(bp):
             can_manage_competencias=can_manage_agro_finance_settings(current_user),
         )
 
+    @bp.get("/agro/financeiro/competencias/consultar", endpoint="agro_financeiro_competencias_consultar")
+    @login_required
+    def agro_financeiro_competencias_consultar():
+        _require_agro_finance_edit()
+        meses = request.args.getlist("mes")
+        if not 1 <= len(meses) <= 12:
+            abort(400)
+        liberadas = {}
+        for mes in set(meses):
+            try:
+                primeiro_dia = date.fromisoformat(f"{mes}-01")
+            except ValueError:
+                abort(400)
+            if primeiro_dia.isoformat()[:7] != mes:
+                abort(400)
+            liberadas[mes] = can_user_write_agro_finance_competencia(current_user, primeiro_dia.year, primeiro_dia.month)
+        return jsonify(hoje=date.today().isoformat(), competencias=liberadas)
+
     @bp.route("/agro/financeiro/configuracoes", methods=["GET"], endpoint="agro_financeiro_configuracoes")
     @login_required
     def agro_financeiro_configuracoes():
@@ -5593,14 +5665,14 @@ def register_routes(bp):
         ano = request.form.get("ano", type=int)
         mes = request.form.get("mes", type=int)
         acao = (request.form.get("acao") or "").strip().lower()
-        if not ano or not mes or mes < 1 or mes > 12:
-            flash("Competencia invalida para configuracao.", "warning")
+        if ano not in range(1, date.max.year + 1) or mes not in range(1, 13) or acao not in {"liberar", "bloquear"}:
+            flash("Informe uma competência e uma ação válidas.", "warning")
             return redirect(url_for("main.agro_financeiro_configuracoes", secao="competencias"))
 
         controle = get_agro_finance_competencia_controle(ano, mes)
         if controle is None:
             controle = FinanceiroAgroCompetenciaControle(
-                prefeitura_id=_active_agro_prefeitura_id(),
+                prefeitura_id=agro_finance_competencia_prefeitura_id(),
                 competencia_ano=ano,
                 competencia_mes=mes,
             )
@@ -5699,6 +5771,10 @@ def register_routes(bp):
                 total_pulverizacao=numeric_fields["total_pulverizacao"],
                 valor_total_contrato=numeric_fields["valor_total_contrato"],
                 valor_recebido=numeric_fields["valor_recebido"],
+                impostos=numeric_fields["impostos"],
+                desconto=numeric_fields["desconto"],
+                juros=numeric_fields["juros"],
+                multa=numeric_fields["multa"],
                 comissao_por_ha=numeric_fields["comissao_por_ha"],
                 valor_comissao=numeric_fields["valor_comissao"],
                 comissao_cooperativa_por_ha=numeric_fields["comissao_cooperativa_por_ha"],
@@ -5743,7 +5819,7 @@ def register_routes(bp):
         if redirect_response is not None:
             return redirect_response
 
-        lancamento = _get_financeiro_agro_or_404(lancamento_id)
+        lancamento = _get_financeiro_agro_or_404(lancamento_id, bloquear=request.method == "POST")
         redirect_response = _enforce_agro_finance_lock_or_redirect(
             lancamento.competencia_ano,
             lancamento.competencia_mes,
@@ -5760,7 +5836,7 @@ def register_routes(bp):
         errors = {}
 
         if request.method == "POST":
-            form = _normalize_financeiro_agro_form(request.form)
+            form = _normalize_financeiro_agro_form(request.form, lancamento)
             (
                 errors,
                 contrato,
@@ -5777,6 +5853,12 @@ def register_routes(bp):
                 contratos,
                 blocked_contrato_ids=contratos_recebidos_ids,
             )
+            if (data_recebimento and lancamento.data_recebimento and data_recebimento < lancamento.data_recebimento
+                    and numeric_fields["valor_recebido"] > lancamento.valor_recebido_decimal):
+                errors["data_recebimento"] = "Um novo recebimento precisa ocorrer a partir da data do último recebimento."
+            versao = request.form.get("versao_lancamento")
+            if versao and versao != lancamento.atualizado_em.isoformat():
+                errors["versao_lancamento"] = "O contrato foi atualizado. Reabra o lançamento antes de editar os valores."
             _sync_financeiro_agro_form_numbers(form, numeric_fields, resolved_status)
             competencia_field, competencia = _resolve_financeiro_agro_competencia(
                 data_servico_executado,
@@ -5819,7 +5901,6 @@ def register_routes(bp):
             lancamento.data_elaboracao_contrato = data_elaboracao_contrato
             lancamento.data_servico_executado = data_servico_executado
             lancamento.data_vencimento = data_vencimento
-            lancamento.data_recebimento = data_recebimento
             lancamento.area_mapeamento_ha = numeric_fields["area_mapeamento_ha"]
             lancamento.valor_mapeamento_ha = numeric_fields["valor_mapeamento_ha"]
             lancamento.total_mapeamento = numeric_fields["total_mapeamento"]
@@ -5828,7 +5909,11 @@ def register_routes(bp):
             lancamento.valor_pulverizacao_ha = numeric_fields["valor_pulverizacao_ha"]
             lancamento.total_pulverizacao = numeric_fields["total_pulverizacao"]
             lancamento.valor_total_contrato = numeric_fields["valor_total_contrato"]
-            lancamento.valor_recebido = numeric_fields["valor_recebido"]
+            lancamento.registrar_total_recebido(numeric_fields["valor_recebido"], data_recebimento)
+            lancamento.impostos = numeric_fields["impostos"]
+            lancamento.desconto = numeric_fields["desconto"]
+            lancamento.juros = numeric_fields["juros"]
+            lancamento.multa = numeric_fields["multa"]
             lancamento.comissao_por_ha = numeric_fields["comissao_por_ha"]
             lancamento.valor_comissao = numeric_fields["valor_comissao"]
             lancamento.comissao_cooperativa_por_ha = numeric_fields["comissao_cooperativa_por_ha"]
@@ -5841,6 +5926,9 @@ def register_routes(bp):
             return redirect(url_for("main.agro_financeiro_listar"))
 
         form = serialize_financeiro_agro_form(lancamento)
+        form["impostos"] = impostos_para_formulario(lancamento.impostos)
+        for campo in ("desconto", "juros", "multa"):
+            form[campo] = format_currency_br(getattr(lancamento, campo))
         return render_template(
             "agro_financeiro_form.html",
             **_build_financeiro_agro_form_context(
@@ -5853,64 +5941,81 @@ def register_routes(bp):
             ),
         )
 
-    @bp.route("/agro/financeiro/<int:lancamento_id>/receber", methods=["POST"], endpoint="agro_financeiro_receber_os_concluida")
+    @bp.route("/agro/financeiro/<int:lancamento_id>/receber", methods=["GET", "POST"], endpoint="agro_financeiro_receber_os_concluida")
     @login_required
     def agro_financeiro_receber_os_concluida(lancamento_id):
-        _require_agro_finance_edit()
-        redirect_response = _enforce_agro_caixa_open_or_redirect("Recebimento de OS concluida")
-        if redirect_response is not None:
-            return redirect_response
-
-        lancamento = _get_financeiro_agro_or_404(lancamento_id)
-        status_atual = _resolve_financeiro_agro_status(
-            lancamento.status,
-            lancamento.data_vencimento,
-            lancamento.data_recebimento,
-            lancamento.valor_total_contrato,
-            lancamento.valor_recebido,
-        )
-        if status_atual == FinanceiroAgro.STATUS_CANCELADO:
-            flash("Lancamentos cancelados nao podem ser recebidos por este atalho.", "warning")
-            return _redirect_back_to_agro("main.agro_contas_receber_listar")
-        if status_atual == FinanceiroAgro.STATUS_RECEBIDO:
-            flash("Esse recebivel ja esta marcado como recebido.", "info")
-            return _redirect_back_to_agro("main.agro_contas_receber_listar")
-
+        if request.method == "POST":
+            _require_agro_finance_edit()
+        else:
+            _require_agro_access()
+        lista = url_for("main.agro_contas_receber_listar")
+        lancamento = _get_financeiro_agro_or_404(lancamento_id, bloquear=request.method == "POST")
+        concluida = lancamento.status == FinanceiroAgro.STATUS_RECEBIDO
+        if lancamento.status == FinanceiroAgro.STATUS_CANCELADO or (concluida and request.method == "POST"):
+            flash("Esta conta já foi recebida ou cancelada.", "info")
+            return redirect(lista)
         ordem_servico = lancamento.ordem_servico or _get_latest_agro_ordem_servico(lancamento.contrato)
-        if ordem_servico is None or ordem_servico.status != OrdemServicoAgro.STATUS_CONCLUIDA:
-            flash("Esse recebivel so pode ser recebido por aqui quando a OS vinculada estiver concluida.", "warning")
-            return _redirect_back_to_agro("main.agro_contas_receber_listar")
+        if not concluida and (ordem_servico is None or ordem_servico.status != OrdemServicoAgro.STATUS_CONCLUIDA):
+            flash("A OS vinculada precisa estar concluída para usar este atalho.", "warning")
+            return redirect(lista)
 
-        hoje = datetime.now().date()
-        _competencia_field, competencia = _resolve_financeiro_agro_competencia(
-            lancamento.data_servico_executado or getattr(ordem_servico, "data_aplicacao", None),
-            lancamento.data_vencimento,
-            hoje,
+        saldo = lancamento.saldo_receber
+        form = {"data_baixa": date.today().isoformat()}
+        errors = {}
+        valor_baixa = saldo
+        if request.method == "POST":
+            bloqueio = _enforce_agro_caixa_open_or_redirect("Recebimento de OS concluída")
+            if bloqueio is not None:
+                return bloqueio
+            bloqueio = _enforce_agro_finance_lock_or_redirect(
+                lancamento.competencia_ano, lancamento.competencia_mes, "main.agro_contas_receber_listar"
+            )
+            if bloqueio is not None:
+                return bloqueio
+            form.update(request.form)
+            data_baixa = _parse_iso_date(form["data_baixa"])
+            if not data_baixa:
+                errors["data_baixa"] = "Informe uma data válida para o recebimento."
+            elif lancamento.data_recebimento and data_baixa < lancamento.data_recebimento:
+                errors["data_baixa"] = "A baixa final precisa ocorrer a partir da data do último recebimento."
+            elif not can_user_write_agro_finance_competencia(current_user, data_baixa.year, data_baixa.month):
+                _add_agro_finance_lock_error(errors, "data_baixa", data_baixa.year, data_baixa.month)
+            ajustes, valor_baixa = _parse_agro_baixa_ajustes(form, saldo, errors, lancamento)
+            acumulados = {
+                campo: (getattr(lancamento, campo) or 0) + valor for campo, valor in ajustes.items()
+            }
+            recebido = lancamento.valor_recebido_decimal + valor_baixa
+            if max(recebido, *acumulados.values()) > LIMITE_MONETARIO:
+                errors["valor_baixa"] = "O total acumulado ultrapassa o limite do lançamento."
+            if not errors:
+                lancamento.desconto = acumulados["desconto"]
+                lancamento.juros = acumulados["juros"]
+                lancamento.multa = acumulados["multa"]
+                lancamento.registrar_total_recebido(recebido, data_baixa, quitacao=True)
+                lancamento.competencia_ano = data_baixa.year
+                lancamento.competencia_mes = data_baixa.month
+                lancamento.status = FinanceiroAgro.STATUS_RECEBIDO
+                lancamento.ordem_servico_agro_id = ordem_servico.id
+                if not lancamento.data_servico_executado:
+                    lancamento.data_servico_executado = ordem_servico.data_aplicacao
+                db.session.flush()
+                recalculate_bancos_agro([lancamento.banco_agro_id])
+                db.session.commit()
+                flash("Recebimento do contrato registrado.", "success")
+                return redirect(lista)
+
+        return render_template(
+            "agro_financeiro_baixa.html", lancamento=lancamento, entrada=True, titulo="Receber contrato",
+            favorecido=lancamento.cliente_nome, lista_url=lista, concluida=concluida,
+            data_efetiva=lancamento.data_recebimento if concluida else None,
+            pode_baixar=has_permission(current_user, "financeiro.contas.operar", legacy=can_edit_agro_finance_panel(current_user)),
+            valor_original=lancamento.valor_decimal, valor_retido=lancamento.valor_retido,
+            valor_anterior=0 if concluida else lancamento.valor_recebido_decimal,
+            ajustes_anteriores=0 if concluida else calcular_baixa(Decimal("0"), lancamento.desconto, lancamento.juros, lancamento.multa),
+            valor_liquido=lancamento.valor_liquido if concluida else saldo,
+            valor_baixa=lancamento.valor_recebido_decimal if concluida else valor_baixa,
+            form=form, errors=errors,
         )
-        competencia_ano = getattr(competencia, "year", None)
-        competencia_mes = getattr(competencia, "month", None)
-        if not can_user_write_agro_finance_competencia(current_user, competencia_ano, competencia_mes):
-            flash(_agro_finance_lock_message(competencia_ano, competencia_mes), "warning")
-            return _redirect_back_to_agro("main.agro_contas_receber_listar")
-
-        banco_id = lancamento.banco_agro_id
-        valor_integral = FinanceiroAgro._decimal_or_zero(getattr(lancamento.contrato, "valor_total", None))
-        if valor_integral > 0:
-            lancamento.valor_total_contrato = valor_integral
-        lancamento.valor_recebido = lancamento.valor_total_contrato
-        if not lancamento.data_servico_executado:
-            lancamento.data_servico_executado = getattr(ordem_servico, "data_aplicacao", None)
-        lancamento.ordem_servico_agro_id = ordem_servico.id
-        lancamento.data_recebimento = hoje
-        lancamento.status = FinanceiroAgro.STATUS_RECEBIDO
-        lancamento.competencia_ano = competencia_ano
-        lancamento.competencia_mes = competencia_mes
-        db.session.flush()
-        recalculate_bancos_agro([banco_id])
-        db.session.commit()
-
-        flash("Recebimento da OS concluida registrado com o valor integral do contrato.", "success")
-        return _redirect_back_to_agro("main.agro_contas_receber_listar")
 
     @bp.route("/agro/financeiro/<int:lancamento_id>/deletar", methods=["POST"], endpoint="agro_financeiro_deletar")
     @login_required
@@ -5936,6 +6041,80 @@ def register_routes(bp):
 
         flash("Lancamento financeiro agro excluido com sucesso.", "success")
         return _redirect_back_to_agro("main.agro_financeiro_listar")
+
+    @bp.route("/agro/financeiro/entradas/<int:lancamento_id>/receber", methods=["GET", "POST"],
+              endpoint="agro_financeiro_entrada_receber")
+    @bp.route("/agro/financeiro/saidas/<int:lancamento_id>/pagar", methods=["GET", "POST"],
+              endpoint="agro_financeiro_saida_pagar")
+    @login_required
+    def agro_financeiro_baixar_manual(lancamento_id):
+        entrada = request.endpoint == "main.agro_financeiro_entrada_receber"
+        if request.method == "POST":
+            _require_agro_finance_edit()
+        else:
+            _require_agro_access()
+        model = FinanceiroAgroEntrada if entrada else FinanceiroAgroSaida
+        lista = "main.agro_contas_receber_listar" if entrada else "main.agro_contas_pagar_listar"
+        query = apply_prefeitura_scope(model.query, current_user, model.prefeitura_id).filter_by(id=lancamento_id)
+        if request.method == "POST":
+            query = query.populate_existing().with_for_update(of=model)
+        lancamento = query.first_or_404()
+        data_efetiva = lancamento.data_recebimento if entrada else lancamento.data_pagamento
+        if lancamento.status == model.STATUS_CANCELADO:
+            flash("Esta conta foi cancelada.", "warning")
+            return redirect(url_for(lista))
+        status_baixado = model.STATUS_RECEBIDO if entrada else model.STATUS_PAGO
+        concluida = data_efetiva is not None or lancamento.status == status_baixado
+        errors = {}
+        valor_baixa = lancamento.valor_baixa
+        form = {
+            campo: format_currency_br(getattr(lancamento, campo) or Decimal("0")).removeprefix("R$ ")
+            for campo in ("desconto", "juros", "multa")
+        }
+        form["data_baixa"] = (data_efetiva or date.today()).isoformat()
+        if request.method == "POST":
+            if concluida:
+                flash("A baixa desta conta já foi registrada.", "info")
+                return redirect(url_for(lista))
+            bloqueio = _enforce_agro_caixa_open_or_redirect("Recebimento" if entrada else "Pagamento")
+            if bloqueio is not None:
+                return bloqueio
+            bloqueio = _enforce_agro_finance_lock_or_redirect(lancamento.competencia_ano, lancamento.competencia_mes, lista)
+            if bloqueio is not None:
+                return bloqueio
+            form = request.form
+            data_baixa = _parse_iso_date(form.get("data_baixa"))
+            if data_baixa is None:
+                errors["data_baixa"] = "Informe uma data válida para a baixa."
+            elif not can_user_write_agro_finance_competencia(current_user, data_baixa.year, data_baixa.month):
+                _add_agro_finance_lock_error(errors, "data_baixa", data_baixa.year, data_baixa.month)
+            ajustes, valor_baixa = _parse_agro_baixa_ajustes(form, lancamento.valor_liquido, errors, lancamento)
+            if not errors:
+                lancamento.desconto = ajustes["desconto"]
+                lancamento.juros = ajustes["juros"]
+                lancamento.multa = ajustes["multa"]
+                if entrada:
+                    lancamento.data_recebimento = data_baixa
+                else:
+                    lancamento.data_pagamento = data_baixa
+                lancamento.status = status_baixado
+                lancamento.competencia_mes = data_baixa.month
+                lancamento.competencia_ano = data_baixa.year
+                db.session.flush()
+                recalculate_bancos_agro([lancamento.banco_agro_id])
+                db.session.commit()
+                flash("Recebimento registrado." if entrada else "Pagamento registrado.", "success")
+                return redirect(url_for(lista))
+
+        favorecido = lancamento.cliente_nome if entrada else (getattr(lancamento.fornecedor, "nome", None) or lancamento.favorecido)
+        return render_template(
+            "agro_financeiro_baixa.html", lancamento=lancamento,
+            titulo="Receber conta" if entrada else "Pagar conta", entrada=entrada, favorecido=favorecido,
+            lista_url=url_for(lista), data_efetiva=data_efetiva, concluida=concluida,
+            pode_baixar=has_permission(current_user, "financeiro.contas.operar", legacy=can_edit_agro_finance_panel(current_user)),
+            valor_original=lancamento.valor, valor_retido=lancamento.valor_retido, valor_liquido=lancamento.valor_liquido,
+            valor_baixa=valor_baixa, form=form, errors=errors,
+        )
 
     @bp.route("/agro/financeiro/entradas", methods=["GET"], endpoint="agro_financeiro_entrada_listar")
     @login_required
@@ -5982,11 +6161,7 @@ def register_routes(bp):
             payload = _validate_financeiro_agro_entrada_form(form)
             errors = payload["errors"]
             quantidade_parcelas = payload["quantidade_parcelas"]
-            vencimentos = (
-                _build_agro_installment_schedule(payload["data_vencimento"], quantidade_parcelas)
-                if payload["data_vencimento"] and not errors.get("data_vencimento")
-                else []
-            )
+            vencimentos = _build_agro_installment_schedule(payload["data_vencimento"], quantidade_parcelas, errors)
             if quantidade_parcelas == 1 and not can_user_write_agro_finance_competencia(current_user, payload["competencia"].year, payload["competencia"].month):
                 _add_agro_finance_lock_error(
                     errors,
@@ -6041,6 +6216,7 @@ def register_routes(bp):
                 form["subcategoria"],
             )
             valores_parcelas = _split_agro_installment_values(payload["valor"], quantidade_parcelas, payload["modo_parcelamento"])
+            tributos_parcelas = impostos_por_parcela(payload["impostos"], quantidade_parcelas, payload["modo_parcelamento"])
             grupo_lancamento = str(uuid.uuid4()) if quantidade_parcelas > 1 else None
 
             for parcela_numero, (data_vencimento, valor_parcela) in enumerate(zip(vencimentos, valores_parcelas), start=1):
@@ -6067,6 +6243,7 @@ def register_routes(bp):
                     parcela_numero=parcela_numero,
                     parcela_total=quantidade_parcelas,
                     valor=valor_parcela,
+                    impostos=tributos_parcelas[parcela_numero - 1],
                 )
                 db.session.add(lancamento)
             db.session.flush()
@@ -6099,9 +6276,12 @@ def register_routes(bp):
         if redirect_response is not None:
             return redirect_response
 
-        lancamento = apply_prefeitura_scope(FinanceiroAgroEntrada.query, current_user, FinanceiroAgroEntrada.prefeitura_id).filter(
+        query = apply_prefeitura_scope(FinanceiroAgroEntrada.query, current_user, FinanceiroAgroEntrada.prefeitura_id).filter(
             FinanceiroAgroEntrada.id == lancamento_id
-        ).first_or_404()
+        )
+        if request.method == "POST":
+            query = query.with_for_update(of=FinanceiroAgroEntrada).populate_existing()
+        lancamento = query.first_or_404()
         redirect_response = _enforce_agro_finance_lock_or_redirect(
             lancamento.competencia_ano,
             lancamento.competencia_mes,
@@ -6114,9 +6294,10 @@ def register_routes(bp):
         errors = {}
 
         if request.method == "POST":
-            form = _normalize_financeiro_agro_entrada_form(request.form)
+            form = _normalize_financeiro_agro_entrada_form(request.form, lancamento.impostos)
             payload = _validate_financeiro_agro_entrada_form(form)
             errors = payload["errors"]
+            _validar_edicao_baixa_manual(lancamento, payload)
             if not can_user_write_agro_finance_competencia(current_user, payload["competencia"].year, payload["competencia"].month):
                 _add_agro_finance_lock_error(
                     errors,
@@ -6124,17 +6305,10 @@ def register_routes(bp):
                     payload["competencia"].year,
                     payload["competencia"].month,
                 )
-            _add_agro_retroactive_blocked_errors(
-                errors,
-                _split_agro_retroactive_dates_by_permission(
-                    current_user,
-                    {
-                        "data_lancamento": payload["data_lancamento"],
-                        "data_emissao": payload["data_emissao"],
-                        "data_vencimento": payload["data_vencimento"],
-                        "data_recebimento": payload["data_recebimento"],
-                    }
-                )[1],
+            _validate_agro_retroactive_edit(
+                errors, lancamento,
+                {field: payload[field] for field in ("data_lancamento", "data_emissao", "data_vencimento", "data_recebimento")},
+                form["confirmar_lancamento_retroativo"],
             )
 
             if errors:
@@ -6167,6 +6341,9 @@ def register_routes(bp):
             lancamento.data_vencimento = payload["data_vencimento"]
             lancamento.data_recebimento = payload["data_recebimento"]
             lancamento.valor = payload["valor"]
+            lancamento.impostos = payload["impostos"]
+            if payload["status"] not in {"PAGO", "RECEBIDO"}:
+                lancamento.desconto = lancamento.juros = lancamento.multa = Decimal("0")
             db.session.flush()
             recalculate_bancos_agro(banco_ids)
             db.session.commit()
@@ -6188,6 +6365,7 @@ def register_routes(bp):
             "data_vencimento": lancamento.data_vencimento.isoformat() if lancamento.data_vencimento else "",
             "data_recebimento": lancamento.data_recebimento.isoformat() if lancamento.data_recebimento else "",
             "valor": format_currency_br(lancamento.valor),
+            "impostos": impostos_para_formulario(lancamento.impostos),
             "quantidade_parcelas": str(lancamento.parcela_total or 1),
             "status": lancamento.status or FinanceiroAgroEntrada.STATUS_PENDENTE,
             "observacoes": lancamento.observacoes or "",
@@ -6273,11 +6451,7 @@ def register_routes(bp):
             payload = _validate_financeiro_agro_saida_form(form)
             errors = payload["errors"]
             quantidade_parcelas = payload["quantidade_parcelas"]
-            vencimentos = (
-                _build_agro_installment_schedule(payload["data_vencimento"], quantidade_parcelas)
-                if payload["data_vencimento"] and not errors.get("data_vencimento")
-                else []
-            )
+            vencimentos = _build_agro_installment_schedule(payload["data_vencimento"], quantidade_parcelas, errors)
             if quantidade_parcelas == 1 and not can_user_write_agro_finance_competencia(current_user, payload["competencia"].year, payload["competencia"].month):
                 _add_agro_finance_lock_error(
                     errors,
@@ -6332,6 +6506,7 @@ def register_routes(bp):
                 form["subcategoria"],
             )
             valores_parcelas = _split_agro_installment_values(payload["valor"], quantidade_parcelas, payload["modo_parcelamento"])
+            tributos_parcelas = impostos_por_parcela(payload["impostos"], quantidade_parcelas, payload["modo_parcelamento"])
             grupo_lancamento = str(uuid.uuid4()) if quantidade_parcelas > 1 else None
 
             for parcela_numero, (data_vencimento, valor_parcela) in enumerate(zip(vencimentos, valores_parcelas), start=1):
@@ -6369,6 +6544,7 @@ def register_routes(bp):
                     parcela_numero=parcela_numero,
                     parcela_total=quantidade_parcelas,
                     valor=valor_parcela,
+                    impostos=tributos_parcelas[parcela_numero - 1],
                 )
                 db.session.add(lancamento)
             db.session.flush()
@@ -6401,9 +6577,12 @@ def register_routes(bp):
         if redirect_response is not None:
             return redirect_response
 
-        lancamento = apply_prefeitura_scope(FinanceiroAgroSaida.query, current_user, FinanceiroAgroSaida.prefeitura_id).filter(
+        query = apply_prefeitura_scope(FinanceiroAgroSaida.query, current_user, FinanceiroAgroSaida.prefeitura_id).filter(
             FinanceiroAgroSaida.id == lancamento_id
-        ).first_or_404()
+        )
+        if request.method == "POST":
+            query = query.with_for_update(of=FinanceiroAgroSaida).populate_existing()
+        lancamento = query.first_or_404()
         redirect_response = _enforce_agro_finance_lock_or_redirect(
             lancamento.competencia_ano,
             lancamento.competencia_mes,
@@ -6416,9 +6595,10 @@ def register_routes(bp):
         errors = {}
 
         if request.method == "POST":
-            form = _normalize_financeiro_agro_saida_form(request.form)
+            form = _normalize_financeiro_agro_saida_form(request.form, lancamento.impostos)
             payload = _validate_financeiro_agro_saida_form(form)
             errors = payload["errors"]
+            _validar_edicao_baixa_manual(lancamento, payload)
             if not can_user_write_agro_finance_competencia(current_user, payload["competencia"].year, payload["competencia"].month):
                 _add_agro_finance_lock_error(
                     errors,
@@ -6426,17 +6606,10 @@ def register_routes(bp):
                     payload["competencia"].year,
                     payload["competencia"].month,
                 )
-            _add_agro_retroactive_blocked_errors(
-                errors,
-                _split_agro_retroactive_dates_by_permission(
-                    current_user,
-                    {
-                        "data_lancamento": payload["data_lancamento"],
-                        "data_emissao": payload["data_emissao"],
-                        "data_vencimento": payload["data_vencimento"],
-                        "data_pagamento": payload["data_pagamento"],
-                    }
-                )[1],
+            _validate_agro_retroactive_edit(
+                errors, lancamento,
+                {field: payload[field] for field in ("data_lancamento", "data_emissao", "data_vencimento", "data_pagamento")},
+                form["confirmar_lancamento_retroativo"],
             )
 
             if errors:
@@ -6480,6 +6653,9 @@ def register_routes(bp):
             lancamento.data_vencimento = payload["data_vencimento"]
             lancamento.data_pagamento = payload["data_pagamento"]
             lancamento.valor = payload["valor"]
+            lancamento.impostos = payload["impostos"]
+            if payload["status"] not in {"PAGO", "RECEBIDO"}:
+                lancamento.desconto = lancamento.juros = lancamento.multa = Decimal("0")
             db.session.flush()
             recalculate_bancos_agro(banco_ids)
             db.session.commit()
@@ -6502,6 +6678,7 @@ def register_routes(bp):
             "data_vencimento": lancamento.data_vencimento.isoformat() if lancamento.data_vencimento else "",
             "data_pagamento": lancamento.data_pagamento.isoformat() if lancamento.data_pagamento else "",
             "valor": format_currency_br(lancamento.valor),
+            "impostos": impostos_para_formulario(lancamento.impostos),
             "quantidade_parcelas": str(lancamento.parcela_total or 1),
             "status": _resolve_financeiro_agro_saida_status(lancamento.status, lancamento.data_vencimento, lancamento.data_pagamento),
             "observacoes": lancamento.observacoes or "",
@@ -6625,7 +6802,7 @@ def register_routes(bp):
             flash("Informe um saldo válido, por exemplo: 1.280,00.", "warning")
             return redirect(destino)
         novo = parse_currency_br(texto)
-        if abs(novo) > Decimal("9999999999.99") or not motivo or len(motivo) > 1000:
+        if abs(novo) > LIMITE_MONETARIO or not motivo or len(motivo) > 1000:
             flash("Informe um saldo dentro do limite e um motivo com até 1.000 caracteres.", "warning")
             return redirect(destino)
         # Impede que uma tela antiga sobrescreva um ajuste feito por outra pessoa.
@@ -6637,7 +6814,7 @@ def register_routes(bp):
             return redirect(destino)
         report = build_agro_caixa_diario_report(current_user, data_caixa=caixa.data_caixa)
         fechamento = novo + report["total_entradas"] - report["total_saidas"]
-        if abs(fechamento) > Decimal("9999999999.99"):
+        if abs(fechamento) > LIMITE_MONETARIO:
             flash("O fechamento calculado ultrapassa o limite permitido. Confira o saldo informado.", "warning")
             return redirect(destino)
         db.session.add(FinanceiroAgroCaixaAjuste(

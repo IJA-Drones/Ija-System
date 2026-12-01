@@ -1,0 +1,34 @@
+<fieldset class="my-4" data-impostos data-campo-bruto="{{ imposto_campo_bruto|default('valor') }}">
+  <legend class="h5 text-primary fw-bold mb-2">Impostos e retenções</legend>
+  <input type="hidden" name="impostos_presentes" value="1">
+  <p class="small text-muted">Marque “Reter” nos impostos que devem ser deduzidos do valor bruto.</p>
+  <div class="row g-3">
+    {% for sigla in impostos_opcoes %}
+      {% set item = form.get('impostos', {}).get(sigla, {}) %}
+      {% set campo = 'imposto_' ~ sigla %}
+      <div class="col-12 col-sm-6 col-lg-4" data-imposto>
+        <label for="{{ campo }}" class="form-label small fw-bold">{{ sigla }}</label>
+        <div class="input-group">
+          <span class="input-group-text">R$</span>
+          <input class="form-control {% if errors.get(campo) %}is-invalid{% endif %}" type="text" inputmode="decimal"
+                 name="{{ campo }}" id="{{ campo }}" value="{{ item.get('valor', '')|replace('R$ ', '') }}"
+                 placeholder="0,00" aria-label="Valor de {{ sigla }}"
+                 {% if errors.get(campo) %}aria-invalid="true" aria-describedby="{{ campo }}_erro"{% endif %}>
+          <label class="input-group-text" for="reter_{{ sigla }}">
+            <input type="checkbox" class="form-check-input mt-0 me-2" id="reter_{{ sigla }}"
+                   name="reter_{{ sigla }}" value="1" aria-label="Reter {{ sigla }}" {% if item.get('reter') %}checked{% endif %}> Reter
+          </label>
+        </div>
+        {% if errors.get(campo) %}<div id="{{ campo }}_erro" class="invalid-feedback d-block">{{ errors[campo] }}</div>{% endif %}
+      </div>
+    {% endfor %}
+  </div>
+  {% if errors.get('impostos') %}<div class="invalid-feedback d-block">{{ errors.impostos }}</div>{% endif %}
+  <p class="small text-muted mt-2 mb-0" data-imposto-parcelamento hidden></p>
+  <dl class="row mt-3 mb-0" aria-live="polite">
+    <div class="col"><dt class="small text-muted">Valor bruto</dt><dd data-imposto-bruto>—</dd></div>
+    <div class="col"><dt class="small text-muted">Total retido</dt><dd data-imposto-retido>—</dd></div>
+    <div class="col"><dt class="small text-muted">Valor líquido</dt><dd class="fw-bold" data-imposto-liquido>—</dd></div>
+  </dl>
+</fieldset>
+<script defer src="{{ url_for('static', filename='js/agro-impostos.js') }}"></script>

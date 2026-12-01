@@ -25,6 +25,10 @@
   <div class="card info status-primary shadow-sm rounded-4 border-0">
     <div class="card-body p-4">
       <form method="post" novalidate data-ti-allowed="{{ 'true' if (central_ti_url_allowed(request.full_path, 'POST') if central_ti_url_allowed is defined else true) else 'false' }}">
+        {% if modo == 'editar' %}
+          <input type="hidden" name="versao_lancamento" value="{{ request.form.get('versao_lancamento', lancamento.atualizado_em.isoformat()) }}">
+          {% if errors.get('versao_lancamento') %}<div class="alert alert-warning">{{ errors.versao_lancamento }}</div>{% endif %}
+        {% endif %}
         <div class="d-flex align-items-center mb-3">
           <i class="bi bi-link-45deg text-primary me-2 fs-5"></i>
           <h5 class="m-0 text-primary fw-bold">Origem do lancamento</h5>
@@ -198,6 +202,24 @@
           </div>
         </div>
 
+        {% set imposto_campo_bruto = 'valor_total_contrato' %}
+        {% include '_agro_impostos.html' %}
+        <fieldset class="mb-4">
+          <legend class="h5 text-primary fw-bold">Ajustes do recebimento</legend>
+          <p class="small text-muted">Para recebimentos parciais, informe os ajustes acumulados até o último recebimento.</p>
+          <div class="row g-3">
+            {% for campo, nome in [('desconto', 'Desconto'), ('juros', 'Juros'), ('multa', 'Multa')] %}
+              <div class="col-sm-4">
+                <label for="ajuste-{{ campo }}" class="form-label">{{ nome }} (R$)</label>
+                <input id="ajuste-{{ campo }}" class="form-control{% if errors.get(campo) %} is-invalid{% endif %}" type="text" inputmode="decimal"
+                       name="{{ campo }}" value="{{ form.get(campo, '') }}" placeholder="0,00">
+                {% if errors.get(campo) %}<div class="invalid-feedback">{{ errors[campo] }}</div>{% endif %}
+              </div>
+            {% endfor %}
+          </div>
+          {% if errors.get('valor_baixa') %}<div class="text-danger small mt-2">{{ errors.valor_baixa }}</div>{% endif %}
+        </fieldset>
+
         <hr class="text-muted opacity-25 my-4">
 
         <div class="d-flex align-items-center mb-3">
@@ -359,12 +381,20 @@
           : decimalFormatter.format(numeric);
       }
 
+      function valorEmReais(nome) {
+        const texto = getInput(nome).value.trim().replace(/^R\$\s*/, "");
+        if (/^\d{1,3}(?:\.\d{3})+$/.test(texto)) return Number(texto.replace(/\./g, ""));
+        return parseNumber(texto);
+      }
+
+      let liquidoCentavos = null;
       function recalculateOpenBalance() {
-        const totalContrato = parseNumber(getInput("valor_total_contrato")?.value);
-        const valorRecebido = parseNumber(getInput("valor_recebido")?.value);
+        const liquido = liquidoCentavos === null ? valorEmReais("valor_total_contrato") : liquidoCentavos / 100;
+        const total = liquido - valorEmReais("desconto") + valorEmReais("juros") + valorEmReais("multa");
+        const valorRecebido = valorEmReais("valor_recebido");
         const saldoInput = getInput("saldo_em_aberto");
         if (!saldoInput) return;
-        saldoInput.value = currencyFormatter.format(Math.max(totalContrato - valorRecebido, 0));
+        saldoInput.value = Number.isFinite(total) ? currencyFormatter.format(Math.max(total - valorRecebido, 0)) : "—";
       }
 
       function recalculateFinancialFields() {
@@ -388,6 +418,7 @@
         setFormattedValue("total_mapeamento", totalMapeamento);
         setFormattedValue("total_pulverizacao", totalPulverizacao);
         setFormattedValue("valor_total_contrato", totalContrato);
+        getInput("valor_total_contrato").dispatchEvent(new Event("input", {bubbles: true}));
         setFormattedValue("valor_comissao", totalComissao);
         setFormattedValue("valor_comissao_cooperativa", totalComissaoCooperativa);
         recalculateOpenBalance();
@@ -424,7 +455,12 @@
         input.addEventListener("change", recalculateFinancialFields);
       });
 
-      ["valor_total_contrato", "valor_recebido"].forEach((fieldName) => {
+      contractEl.form.addEventListener("impostos-atualizados", (event) => {
+        liquidoCentavos = event.detail.liquidoCentavos;
+        recalculateOpenBalance();
+      });
+
+      ["valor_total_contrato", "valor_recebido", "desconto", "juros", "multa"].forEach((fieldName) => {
         const input = getInput(fieldName);
         if (!input) return;
         input.addEventListener("input", recalculateOpenBalance);
@@ -437,7 +473,7 @@
         applyPreset(contractId);
       });
 
-      if ("{{ modo }}" === "novo" && contractEl.value) {
+      if ({{ (modo == "novo" and not errors)|tojson }} && contractEl.value) {
         applyPreset(contractEl.value);
       }
 

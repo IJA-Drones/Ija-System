@@ -209,14 +209,19 @@ def apply_prefeitura_scope(query, user, column):
     # A company opened through Central Financeiro owns an isolated municipal
     # tenant. This request-local scope takes precedence over a global finance
     # user's usual unrestricted Agro scope and keeps different browser tabs safe.
-    try:
-        from flask import g, has_request_context
-        empresa = getattr(g, "financeiro_empresa", None) if has_request_context() else None
-        financeiro_prefeitura_id = empresa.get("prefeitura_id") if empresa else None
-    except (RuntimeError, AttributeError):
-        financeiro_prefeitura_id = None
-    if financeiro_prefeitura_id is not None:
-        return query.filter(column == financeiro_prefeitura_id)
+    from flask import g, has_request_context
+    empresa = getattr(g, "financeiro_empresa", None) if has_request_context() else None
+    if empresa and empresa.get("prefeitura_id") is not None:
+        return query.filter(column == empresa["prefeitura_id"])
+    if empresa and empresa.get("slug") == "ija":
+        # IJA includes its legacy municipal records, but other companies own their
+        # assigned tenants even when the current finance role has global access.
+        from app.models import FinanceiroEmpresaPerfil
+        outros = select(FinanceiroEmpresaPerfil.prefeitura_id).where(
+            FinanceiroEmpresaPerfil.empresa_slug != "ija",
+            FinanceiroEmpresaPerfil.prefeitura_id.isnot(None),
+        )
+        query = query.filter(column.is_(None) | column.not_in(outros))
 
     role = normalize_role(getattr(user, "tipo_usuario", None)) if user is not None else None
     if role in GLOBAL_ADMIN_USER_TYPES:
@@ -287,6 +292,8 @@ def apply_prefeitura_scope(query, user, column):
             )
             inherited_team = inherited_team | (model.equipe_id.is_(None) & inherited_drone)
         return query.filter((column == prefeitura_id) | (column.is_(None) & inherited_team))
+    if empresa and empresa.get("slug") == "ija":
+        return query.filter(column == empresa.get("prefeitura_ija_do_usuario", prefeitura_id))
     return query.filter(column == prefeitura_id)
 
 

@@ -209,9 +209,15 @@
                 </td>
                 <td class="fw-semibold text-success">
                   {{ item.valor|currencybr }}
+                  {% if item.realizado and not item.cancelado %}
+                    {% set consulta_url = item.quick_receive_url if item.origem_slug == 'recebivel' else url_for('main.agro_financeiro_entrada_receber', lancamento_id=item.id) %}
+                    <a class="d-block small fw-normal" href="{{ consulta_url }}">Ver baixa</a>
+                  {% endif %}
                   {% if item.origem_slug == 'recebivel' %}
                     <div class="text-muted small">Total: {{ item.valor_total_contrato|currencybr }}</div>
-                    <div class="text-muted small">Ja recebido: {{ item.valor_recebido|currencybr }}</div>
+                    <div class="text-muted small">Recebido {{ item.valor_recebido|currencybr }}</div>
+                  {% elif item.valor_retido or item.valor != item.valor_bruto %}
+                    <div class="text-muted small">Bruto {{ item.valor_bruto|currencybr }}</div>
                   {% endif %}
                 </td>
                 <td>
@@ -234,13 +240,16 @@
                 {% if is_editable %}
                   <td>
                     <div class="d-flex flex-wrap gap-2">
-                      {% if item.can_quick_receive %}
-                        <form method="POST" action="{{ item.quick_receive_url }}" class="m-0" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(item.quick_receive_url, 'POST') if central_ti_url_allowed is defined else true) else 'false' }}">
-                          <button type="submit" class="btn btn-sm btn-outline-success shadow-sm d-inline-flex align-items-center gap-1" onclick="return confirm('Confirmar o recebimento desta OS concluida com o valor integral do contrato?');">
-                            <i class="bi bi-cash-coin"></i>
-                            <span>Receber</span>
-                          </button>
-                        </form>
+                      {% if item.origem_slug == 'entrada' and not item.realizado and not item.cancelado %}
+                        {% set baixa_url = url_for('main.agro_financeiro_entrada_receber', lancamento_id=item.id) %}
+                        {% if central_ti_url_allowed is not defined or central_ti_url_allowed(baixa_url, 'POST') %}
+                          <a href="{{ baixa_url }}" class="btn btn-primary btn-sm">Receber</a>
+                        {% endif %}
+                      {% endif %}
+                      {% if item.can_quick_receive and (central_ti_url_allowed is not defined or central_ti_url_allowed(item.quick_receive_url, 'POST')) %}
+                        <a href="{{ item.quick_receive_url }}" class="btn btn-sm btn-outline-success">
+                          <i class="bi bi-cash-coin"></i> Receber
+                        </a>
                       {% endif %}
                       <a href="{{ item.edit_url }}" class="btn btn-sm btn-success text-white shadow-sm d-inline-flex align-items-center gap-1" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(item.edit_url) if central_ti_url_allowed is defined else true) else 'false' }}">
                         <i class="bi bi-pencil-square"></i>

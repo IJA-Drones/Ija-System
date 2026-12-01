@@ -138,7 +138,11 @@
                   <div class="text-muted small">Prevista: {{ item.data_vencimento.strftime('%d/%m/%Y') if item.data_vencimento else '-' }}</div>
                   <div class="text-muted small">Pagamento: {{ item.data_pagamento.strftime('%d/%m/%Y') if item.data_pagamento else '-' }}</div>
                 </td>
-                <td class="fw-semibold text-danger">{{ item.valor|currencybr }}</td>
+                <td class="fw-semibold text-danger">{{ (item.valor_baixa if item.status == 'PAGO' else item.valor_liquido)|currencybr }}
+                  {% if item.valor_retido or item.desconto or item.juros or item.multa %}
+                    <div class="small text-muted">Bruto {{ item.valor|currencybr }}</div>
+                  {% endif %}
+                </td>
                 <td>
                   {% if item.status_resolvido == 'CANCELADO' %}
                     <span class="badge bg-secondary-subtle text-secondary border border-secondary-subtle">CANCELADO</span>

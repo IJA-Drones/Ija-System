@@ -20,7 +20,7 @@
 
   <div class="card info status-primary shadow-sm rounded-4 border-0">
     <div class="card-body p-4">
-      <form method="post" novalidate id="agroSaidaManualForm" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(request.full_path, 'POST') if central_ti_url_allowed is defined else true) else 'false' }}">
+      <form method="post" novalidate class="form-no-loading" data-competencias-url="{{ url_for('main.agro_financeiro_competencias_consultar') }}" data-modo="{{ modo }}" id="agroSaidaManualForm" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(request.full_path, 'POST') if central_ti_url_allowed is defined else true) else 'false' }}">
         <input type="hidden" name="confirmar_lancamento_retroativo" id="confirmar_lancamento_retroativo" value="{{ form.get('confirmar_lancamento_retroativo', '') }}">
 
         {% if modo == 'editar' and lancamento and lancamento.parcela_total > 1 %}
@@ -132,6 +132,14 @@
           </div>
         </div>
 
+        {% include '_agro_impostos.html' %}
+        {% if modo == 'editar' and lancamento %}
+          <input type="hidden" name="versao_lancamento" value="{{ form.get('versao_lancamento') or (lancamento.atualizado_em.isoformat() if lancamento.atualizado_em else '') }}">
+          {% if errors.get('versao_lancamento') %}
+            <p class="text-danger">{{ errors.versao_lancamento }} <a href="{{ request.full_path }}">Recarregar lançamento</a></p>
+          {% endif %}
+        {% endif %}
+
         <hr class="text-muted opacity-25 my-4">
 
         <div class="d-flex align-items-center mb-3">
@@ -157,23 +165,28 @@
 
           <div class="col-md-3">
             <label class="form-label fw-bold small text-muted">Data do lançamento</label>
-            <input type="date" name="data_lancamento" value="{{ form.get('data_lancamento', '') }}" class="form-control {% if errors.get('data_lancamento') %}is-invalid{% endif %}">
+            <input type="date" name="data_lancamento" {% if lancamento %}data-original="{{ lancamento.data_lancamento or '' }}" {% endif %}value="{{ form.get('data_lancamento', '') }}" class="form-control {% if errors.get('data_lancamento') %}is-invalid{% endif %}">
             {% if errors.get('data_lancamento') %}<div class="invalid-feedback">{{ errors.get('data_lancamento') }}</div>{% endif %}
           </div>
           <div class="col-md-3">
             <label class="form-label fw-bold small text-muted">Data de emissão</label>
-            <input type="date" name="data_emissao" value="{{ form.get('data_emissao', '') }}" class="form-control {% if errors.get('data_emissao') %}is-invalid{% endif %}">
+            <input type="date" name="data_emissao" {% if lancamento %}data-original="{{ lancamento.data_emissao or '' }}" {% endif %}value="{{ form.get('data_emissao', '') }}" class="form-control {% if errors.get('data_emissao') %}is-invalid{% endif %}">
             {% if errors.get('data_emissao') %}<div class="invalid-feedback">{{ errors.get('data_emissao') }}</div>{% endif %}
           </div>
           <div class="col-md-3">
             <label class="form-label fw-bold small text-muted">Data prevista *</label>
-            <input type="date" name="data_vencimento" value="{{ form.get('data_vencimento', '') }}" class="form-control {% if errors.get('data_vencimento') %}is-invalid{% endif %}">
+            <input type="date" name="data_vencimento" {% if lancamento %}data-original="{{ lancamento.data_vencimento or '' }}" {% endif %}value="{{ form.get('data_vencimento', '') }}" class="form-control {% if errors.get('data_vencimento') %}is-invalid{% endif %}">
             {% if errors.get('data_vencimento') %}<div class="invalid-feedback">{{ errors.get('data_vencimento') }}</div>{% endif %}
           </div>
           <div class="col-md-3">
             <label class="form-label fw-bold small text-muted">Data do pagamento</label>
-            <input type="date" name="data_pagamento" value="{{ form.get('data_pagamento', '') }}" class="form-control {% if errors.get('data_pagamento') %}is-invalid{% endif %}">
+            <input type="date" name="data_pagamento" {% if lancamento %}data-original="{{ lancamento.data_pagamento or '' }}" {% endif %}value="{{ form.get('data_pagamento', '') }}" class="form-control {% if errors.get('data_pagamento') %}is-invalid{% endif %}">
             {% if errors.get('data_pagamento') %}<div class="invalid-feedback">{{ errors.get('data_pagamento') }}</div>{% endif %}
+            {% if lancamento and (lancamento.desconto or lancamento.juros or lancamento.multa) %}
+              <small class="text-muted d-block mt-2">Baixa com desconto de {{ lancamento.desconto|currencybr }}, juros de {{ lancamento.juros|currencybr }} e multa de {{ lancamento.multa|currencybr }}. Reabrir ou cancelar o lançamento remove esses ajustes.</small>
+            {% else %}
+              <small class="text-muted d-block mt-2">Para aplicar desconto, juros ou multa, deixe a data em branco e registre a baixa em Contas a pagar.</small>
+            {% endif %}
           </div>
         </div>
 
@@ -222,6 +235,7 @@
 {% endblock %}
 
 {% block scripts %}
+  <script src="{{ url_for('static', filename='js/agro-competencias.js') }}" defer></script>
   {% if modo == 'novo' %}<script src="{{ url_for('static', filename='js/agro-parcelamento.js', v='20261118-1') }}" defer></script>{% endif %}
   {{ super() }}
   <script id="agro-subcategoria-options" type="application/json">{{ subcategoria_options|tojson }}</script>
@@ -323,50 +337,8 @@
       const parcelasEl = document.getElementById("quantidade_parcelas");
       const statusEl = formEl ? formEl.querySelector('select[name="status"]') : null;
       const pagamentoEl = formEl ? formEl.querySelector('input[name="data_pagamento"]') : null;
-      const dateFields = formEl ? Array.from(formEl.querySelectorAll('input[type="date"]')) : [];
-      const confirmationEl = document.getElementById("confirmar_lancamento_retroativo");
-      const isCreateMode = {{ (modo == 'novo')|tojson }};
-      const retroactiveAlertContext = {{ retroactive_alert_context|tojson }};
-      const initialDateValues = new Map(dateFields.map((field) => [field.name, (field.value || "").trim()]));
-
       if (formEl) {
         formEl.addEventListener("submit", () => syncSubcategoryFromSearch(true));
-      }
-
-      function isoToday() {
-        const now = new Date();
-        const year = now.getFullYear();
-        const month = String(now.getMonth() + 1).padStart(2, "0");
-        const day = String(now.getDate()).padStart(2, "0");
-        return `${year}-${month}-${day}`;
-      }
-
-      function getFieldLabel(field) {
-        const labelEl = field.closest(".col-md-3, .col-md-4, .col-md-6, .col-12")?.querySelector("label");
-        return labelEl ? labelEl.textContent.replace("*", "").trim() : "Data";
-      }
-
-      function getCompetenciaKey(dateValue) {
-        const [year, month] = (dateValue || "").split("-");
-        if (!year || !month) return "";
-        return `${year}-${month}`;
-      }
-
-      function getCompetenciaLabel(dateValue) {
-        const [year, month] = (dateValue || "").split("-");
-        if (!year || !month) return "";
-        return `${month}/${year}`;
-      }
-
-      function isPastDate(dateValue) {
-        return Boolean(dateValue) && dateValue < isoToday();
-      }
-
-      function isCompetenciaLiberada(dateValue) {
-        if (retroactiveAlertContext.allow_all_past_competencias) {
-          return true;
-        }
-        return retroactiveAlertContext.liberated_competencias.includes(getCompetenciaKey(dateValue));
       }
 
       function syncInstallmentMode() {
@@ -385,100 +357,9 @@
         pagamentoEl.disabled = isInstallment;
       }
 
-      if (formEl && dateFields.length) {
-        if (parcelasEl) {
-          parcelasEl.addEventListener("input", () => {
-            if (confirmationEl) {
-              confirmationEl.value = "";
-            }
-            syncInstallmentMode();
-          });
-          syncInstallmentMode();
-        }
-
-        dateFields.forEach((field) => {
-          field.addEventListener("input", () => {
-            if (confirmationEl) {
-              confirmationEl.value = "";
-            }
-          });
-        });
-
-        formEl.addEventListener("submit", async (event) => {
-          if (confirmationEl && confirmationEl.value === "1") {
-            return;
-          }
-
-          const retroactiveFields = dateFields.filter((field) => {
-            const selectedDate = (field.value || "").trim();
-            const initialValue = initialDateValues.get(field.name) || "";
-            return isPastDate(selectedDate) && (isCreateMode || selectedDate !== initialValue);
-          });
-
-          if (!retroactiveFields.length) {
-            if (confirmationEl) {
-              confirmationEl.value = "";
-            }
-            return;
-          }
-
-          event.preventDefault();
-
-          const blockedFields = retroactiveFields.filter((field) => !isCompetenciaLiberada((field.value || "").trim()));
-          if (blockedFields.length) {
-            const blockedHtml = blockedFields
-              .map((field) => {
-                const selectedDate = field.value.trim().split("-").reverse().join("/");
-                return `<li><b>${getFieldLabel(field)}</b>: ${selectedDate} <span class="text-muted">(competência ${getCompetenciaLabel(field.value.trim())})</span></li>`;
-              })
-              .join("");
-
-            await Swal.fire({
-              icon: "error",
-              title: "Data bloqueada",
-              html:
-                "As datas abaixo estão em competência passada e ainda não foram liberadas para lançamento:<br><br>" +
-                `<ul class="text-start mb-3">${blockedHtml}</ul>` +
-                "<strong>Libere a competência nas configurações do financeiro ou revise as datas.</strong>",
-              confirmButtonColor: "#dc3545",
-              confirmButtonText: "Entendi",
-            });
-
-            blockedFields[0].focus();
-            return;
-          }
-          const retroHtml = retroactiveFields
-            .map((field) => {
-              const selectedDate = field.value.trim().split("-").reverse().join("/");
-              return `<li><b>${getFieldLabel(field)}</b>: ${selectedDate}</li>`;
-            })
-            .join("");
-
-          const result = await Swal.fire({
-            icon: "warning",
-            title: "Lançamento retroativo detectado",
-            html:
-              "As datas abaixo estão em período passado:<br><br>" +
-              `<ul class="text-start mb-3">${retroHtml}</ul>` +
-              "<strong>Deseja confirmar o cadastro por sua conta e risco?</strong>",
-            showCancelButton: true,
-            confirmButtonColor: "#dc3545",
-            cancelButtonColor: "#6c757d",
-            confirmButtonText: "Sim, desejo continuar",
-            cancelButtonText: "Não, vou revisar",
-            reverseButtons: true,
-          });
-
-          if (result.isConfirmed) {
-            if (confirmationEl) {
-              confirmationEl.value = "1";
-            }
-            formEl.submit();
-            return;
-          }
-
-          retroactiveFields[0].focus();
-        });
+      if (parcelasEl) {
+        parcelasEl.addEventListener("input", syncInstallmentMode);
+        syncInstallmentMode();
       }
     })();
   </script>
