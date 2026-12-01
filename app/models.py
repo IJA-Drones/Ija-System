@@ -1116,6 +1116,28 @@ class OsAnaliseLarvascan(db.Model):
     criado_em = db.Column(db.DateTime(timezone=True), nullable=False, server_default=db.func.now())
 
 
+class LarvascanExemploTreino(db.Model):
+    __tablename__ = "larvascan_exemplos_treino"
+    __table_args__ = (
+        db.Index("ix_larvascan_exemplos_treino_ordem", "ordem_servico_id"),
+        db.CheckConstraint("tempo_ms >= 0", name="ck_larvascan_exemplos_treino_tempo"),
+    )
+
+    id = db.Column(db.String(36), primary_key=True)
+    ordem_servico_id = db.Column(db.Integer, db.ForeignKey("ordens_servico.id", ondelete="CASCADE"))
+    usuario_id = db.Column(db.Integer, db.ForeignKey("usuarios.id", ondelete="SET NULL"))
+    fonte = db.Column(db.String(24), nullable=False)
+    referencia = db.Column(db.String(64))
+    tempo_ms = db.Column(db.Integer)
+    grupo = db.Column(db.String(80), nullable=False)
+    larvas_avaliaveis = db.Column(db.Boolean, nullable=False)
+    largura = db.Column(db.Integer, nullable=False)
+    altura = db.Column(db.Integer, nullable=False)
+    caixas = db.Column(db.JSON, nullable=False)
+    jpeg = db.Column(db.LargeBinary, nullable=False)
+    criado_em = db.Column(db.DateTime(timezone=True), nullable=False, server_default=db.func.now())
+
+
 class OrdemServicoEquipeUvis(db.Model):
     __tablename__ = "ordens_servico_equipe_uvis"
 

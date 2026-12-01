@@ -767,6 +767,12 @@
   "main.larvascan_save": {
     "POST": "prefeitura.relatorios.editar"
   },
+  "main.larvascan_review_local": {
+    "POST": "prefeitura.relatorios.editar"
+  },
+  "main.larvascan_review_os": {
+    "POST": "prefeitura.relatorios.editar"
+  },
   "main.exportar_relatorio_pdf": {
     "GET": "prefeitura.relatorios.exportar"
   },

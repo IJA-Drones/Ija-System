@@ -11,3 +11,56 @@
   color: inherit;
   border-color: var(--bs-border-color);
 }
+
+.larvascan-media-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: .625rem;
+  background: var(--color-accent-soft);
+  color: var(--color-primary-dark);
+}
+
+.larvascan-dropzone {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: .5rem;
+  min-height: 13rem;
+  padding: 1rem;
+  border: 2px dashed var(--bs-border-color);
+  border-radius: .75rem;
+  background: var(--color-bg-body);
+  color: var(--color-text-main);
+  text-align: center;
+}
+
+.larvascan-dropzone.is-dragging {
+  border-color: var(--color-primary);
+  background: var(--color-accent-soft);
+}
+
+.larvascan-file-label { min-width: 0; }
+.larvascan-live-panel {
+  padding: .75rem;
+  border: 1px solid var(--bs-border-color);
+  border-radius: .625rem;
+  background: var(--color-bg-body);
+}
+
+.larvascan-review-dialog {
+  position: fixed;
+  inset: 0;
+  width: min(56rem, calc(100% - 1.5rem));
+  max-height: calc(100% - 1.5rem);
+  margin: auto;
+  overflow: auto;
+  color: var(--color-text-main);
+  background: var(--color-bg-surface);
+}
+.larvascan-review-dialog::backdrop { background: rgba(0, 0, 0, .58); }
+.larvascan-review-dialog:not([open]) { display: none; }
+.larvascan-review-frame { overflow: auto; max-height: 50vh; background: #101a22; }
+.larvascan-review-frame canvas { display: block; width: 100%; max-width: none; height: auto; touch-action: none; cursor: crosshair; }

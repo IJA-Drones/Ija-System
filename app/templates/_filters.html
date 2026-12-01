@@ -39,3 +39,13 @@
     {% endif %}
   </div>
 {%- endmacro %}
+
+{% macro render_larva_visualizada_select(field_id, selected, select_class='form-select', label_class='form-label') -%}
+  <label for="{{ field_id }}" class="{{ label_class }}">Larva visualizada</label>
+  <select id="{{ field_id }}" name="larva_visualizada" class="{{ select_class }}">
+    <option value=""{% if not selected %} selected{% endif %}>Todas</option>
+    <option value="SIM"{% if selected == 'SIM' %} selected{% endif %}>Sim</option>
+    <option value="NAO"{% if selected == 'NAO' %} selected{% endif %}>Não</option>
+    <option value="NAO_INFORMADO"{% if selected == 'NAO_INFORMADO' %} selected{% endif %}>Não informado</option>
+  </select>
+{%- endmacro %}

@@ -8,6 +8,8 @@ from app import db
 from app.models import Equipe, OrdemServico, Prefeitura, Solicitacao, Usuario
 from app.modules.relatorios.exporters import _build_pdf_export_data, _pdf_solicitacoes_status_label
 from app.modules.relatorios.service import (
+    build_coleta_imagens_uvis_ids_com_registro,
+    build_relatorio_coleta_imagens_export_data,
     build_relatorio_os_export_data,
     build_relatorios_coleta_imagens_context,
     build_relatorios_os_context,
@@ -293,3 +295,29 @@ def test_relatorios_coleta_imagens_filters_by_team():
 
         db.session.remove()
         db.drop_all()
+
+
+def test_coleta_imagens_filters_rows_pagination_and_exports_by_pilot_answer():
+    app = _make_app()
+    with app.app_context():
+        db.create_all()
+        admin, equipe_norte, equipe_sul = _seed_relatorio_rows()
+        norte = OrdemServico.query.filter_by(equipe_id=equipe_norte.id).one()
+        sul = OrdemServico.query.filter_by(equipe_id=equipe_sul.id).one()
+        sul.larva_visualizada = " não "
+        db.session.flush()
+
+        for answer, order in (("SIM", norte), ("NAO", sul)):
+            args = MultiDict({"larva_visualizada": answer})
+            report = build_relatorios_coleta_imagens_context(admin, args)
+            export = build_relatorio_coleta_imagens_export_data(admin, args)
+            for data in (report, export):
+                assert data["total_levantamentos"] == 1
+                assert [row["solicitacao_id"] for row in data["levantamentos"]] == [order.solicitacao_id]
+                assert data["pagination_args"]["larva_visualizada"] == answer
+                assert data["filtros_exportacao"]["larva_visualizada"] == answer
+            assert build_coleta_imagens_uvis_ids_com_registro(admin, args) == [order.solicitacao.usuario_id]
+
+        sul.larva_visualizada = "Selecione..."
+        report = build_relatorios_coleta_imagens_context(admin, MultiDict({"larva_visualizada": "NAO_INFORMADO"}))
+        assert [row["solicitacao_id"] for row in report["levantamentos"]] == [sul.solicitacao_id]

@@ -13,10 +13,13 @@ from sqlalchemy.exc import IntegrityError
 from app.extensions import db
 from app.models import OrdemServico, OsAnaliseLarvascan, Solicitacao, Usuario
 from app.modules.gestao_ti.permissions import route_access, ui_url_allowed
+from app.modules.larvascan.training import (
+    CLASSES, LOCAL_SOURCES, MAX_REVIEW_BODY, export_reviews, frame_time, read_json_object, store_review,
+)
 from app.modules.piloto_os.service import build_os_media_context
 from app.modules.relatorios.service import can_access_relatorio_coleta_imagens
 from app.shared.access import is_dev_user
-from app.shared.query_filters import parse_search_id
+from app.shared.query_filters import larva_answer_clause, normalize_larva_filter, parse_search_id
 from app.shared.retorno_ciclo import apply_retorno_ciclo_access_scope, get_accessible_solicitacao_for_retorno_ciclo
 
 
@@ -31,9 +34,8 @@ MODEL_FILES = {
 RUNTIME_FILES = {f"vendor/{name}" for name in (
     "ort.wasm.min.mjs", "ort-wasm-simd-threaded.mjs", "ort-wasm-simd-threaded.wasm",
 )}
-ASSETS = MODEL_FILES | RUNTIME_FILES | {"detector-worker.js", "live.js", "workspace.js"}
+ASSETS = MODEL_FILES | RUNTIME_FILES | {"detector-worker.js", "live.js", "workspace.js", "review.js"}
 MIME_TYPES = {".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm"}
-CLASSES = {"agua_visivel", "possivel_acumulo", "larva"}
 
 
 def _require_access():
@@ -56,7 +58,7 @@ def _order(os_id):
     return order
 
 
-def _recent_orders():
+def _recent_orders(larva_filter):
     has_video = func.trim(func.coalesce(OrdemServico.video, "")) != ""
     has_photo = or_(func.trim(func.coalesce(OrdemServico.imagem_principal, "")) != "",
                     func.trim(func.coalesce(OrdemServico.outras_imagens, "")).notin_(("", "[]", "null")))
@@ -65,6 +67,8 @@ def _recent_orders():
              .join(OrdemServico, OrdemServico.solicitacao_id == Solicitacao.id)
              .outerjoin(Usuario, Usuario.id == Solicitacao.usuario_id)
              .filter(or_(has_video, has_photo)))
+    if larva_filter:
+        query = query.filter(larva_answer_clause(OrdemServico.larva_visualizada, larva_filter))
     return (apply_retorno_ciclo_access_scope(query, current_user)
             .order_by(Solicitacao.data_agendamento.desc(), Solicitacao.id.desc()).limit(12).all())
 
@@ -100,11 +104,7 @@ def _number(value):
 def _evidence(payload, source):
     if payload.get("modelos") != VERSIONS or payload.get("referencia") != source["referencia"]:
         abort(409, description="A mídia ou os modelos mudaram. Reabra a análise.")
-    time = payload.get("tempo_ms")
-    if (source["tipo"] == "foto" and time is not None) or (
-        source["tipo"] != "foto" and (type(time) is not int or not 0 <= time <= 86_400_000)
-    ):
-        abort(400, description="Tempo do quadro inválido.")
+    time = frame_time(payload, source["tipo"])
     search = payload.get("busca_larvas")
     boxes = payload.get("marcacoes")
     if type(search) is not bool or not isinstance(boxes, list) or len(boxes) > 64:
@@ -135,6 +135,10 @@ def _summary(record):
 
 
 def register_routes(bp):
+    @bp.record_once
+    def register_export(state):
+        state.app.cli.add_command(export_reviews)
+
     @bp.app_template_global()
     def larvascan_sidebar_url():
         if not is_dev_user(current_user):
@@ -147,6 +151,7 @@ def register_routes(bp):
     def central():
         _require_access()
         search = request.args.get("os_id", "").strip()
+        larva_filter = normalize_larva_filter(request.args.get("larva_visualizada"), strict=False)
         error = None
         if search:
             try:
@@ -155,11 +160,23 @@ def register_routes(bp):
                 os_id = None
             if os_id is None or not 0 < os_id <= 2_147_483_647:
                 error = "Informe um número de OS válido."
-            elif _find_order(os_id):
-                return redirect(url_for("main.larvascan_os", os_id=os_id))
             else:
-                error = "Ordem de serviço indisponível para análise."
-        return render_template("larvascan_central.html", orders=_recent_orders(), search=search[:20], error=error)
+                order = _find_order(os_id)
+                if order:
+                    larva_answer = normalize_larva_filter(order.larva_visualizada, strict=False) or "NAO_INFORMADO"
+                    if not larva_filter or larva_answer == larva_filter:
+                        return redirect(url_for("main.larvascan_os", os_id=os_id))
+                    error = "A OS não corresponde ao filtro de larva visualizada."
+                else:
+                    error = "Ordem de serviço indisponível para análise."
+        return render_template(
+            "larvascan_central.html",
+            orders=_recent_orders(larva_filter),
+            search=search[:20],
+            larva_visualizada_selecionada=larva_filter,
+            review_url=_review_url("larvascan_review_local"),
+            error=error,
+        )
 
     @bp.get("/relatorios-coleta-imagens/os/<int:os_id>/larvascan", endpoint="larvascan_os")
     @login_required
@@ -171,7 +188,21 @@ def register_routes(bp):
         return render_template("larvascan_os.html", os_id=os_id, sources=sources, versions=VERSIONS,
                                history=[_summary(item) for item in records if item.fonte in sources],
                                central_url=url_for("main.larvascan_central"),
+                               review_url=_review_url("larvascan_review_os", os_id=os_id),
                                can_save=ui_url_allowed(current_user, url_for("main.larvascan_save", os_id=os_id), "POST"))
+
+    @bp.post("/larvascan/treino/revisoes", endpoint="larvascan_review_local")
+    @login_required
+    def review_local():
+        _require_access()
+        sources = {name: {"tipo": kind, "referencia": None} for name, kind in LOCAL_SOURCES.items()}
+        return store_review(read_json_object(MAX_REVIEW_BODY), None, sources)
+
+    @bp.post("/relatorios-coleta-imagens/os/<int:os_id>/larvascan/treino/revisoes", endpoint="larvascan_review_os")
+    @login_required
+    def review_os(os_id):
+        order = _order(os_id)
+        return store_review(read_json_object(MAX_REVIEW_BODY), order, _sources(order))
 
     @bp.get("/relatorios-coleta-imagens/larvascan/modelos", endpoint="larvascan_status")
     @login_required
@@ -199,20 +230,7 @@ def register_routes(bp):
     @login_required
     def save(os_id):
         order = _order(os_id)
-        if not request.is_json:
-            abort(415, description="Envie as marcações em JSON.")
-        limit = 32_768
-        if request.content_length is not None and request.content_length > limit:
-            abort(413)
-        body = request.stream.read(limit + 1)
-        if len(body) > limit:
-            abort(413)
-        try:
-            payload = json.loads(body)
-        except (ValueError, UnicodeError):
-            abort(400, description="JSON inválido.")
-        if not isinstance(payload, dict):
-            abort(400, description="Envie as marcações do quadro.")
+        payload = read_json_object(32_768)
         try:
             identifier = str(UUID(payload.get("id") or ""))
         except (AttributeError, ValueError, TypeError):
@@ -236,3 +254,8 @@ def register_routes(bp):
                 abort(409, description="Identificador da análise já em uso.")
             return jsonify(_summary(existing))
         return jsonify(_summary(row)), 201
+
+
+def _review_url(endpoint, **params):
+    url = url_for(f"main.{endpoint}", **params)
+    return url if ui_url_allowed(current_user, url, "POST") else None

@@ -1,4 +1,5 @@
 import { createLiveMonitor } from './live.js';
+import { bindTrainingReview } from './review.js';
 
 const element = (name) => document.getElementById(name);
 const config = JSON.parse(element('larvascan-config').textContent);
@@ -7,17 +8,47 @@ const photo = element('larvascan-photo');
 const stage = element('larvascan-stage');
 const sources = element('larvascan-source');
 const cameraButton = element('larvascan-camera');
+const cameraLabel = cameraButton.querySelector('span') || cameraButton;
 const cameraPicker = element('larvascan-camera-device');
 const mediaMessage = element('larvascan-media-message');
 const saveButton = element('larvascan-save');
 const saveStatus = element('larvascan-save-status');
 const history = element('larvascan-history');
+const dropzone = element('larvascan-dropzone');
+const fileDetails = element('larvascan-file-details');
+const fileInfo = element('larvascan-file-info');
 const monitor = createLiveMonitor(video, config);
+const number = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 });
+const seconds = new Intl.NumberFormat('pt-BR', { minimumIntegerDigits: 2, maximumFractionDigits: 1 });
 let stream;
+let objectUrl;
 let mediaGeneration = 0;
 let saving = null;
 
-function selectSource(record = null) {
+if (config.reviewUrl) {
+  bindTrainingReview({
+    url: config.reviewUrl,
+    group: config.reviewGroup,
+    onError: message => { mediaMessage.textContent = message; },
+    getFrame() {
+      const isPhoto = !photo.hidden;
+      const media = isPhoto ? photo : video;
+      const width = isPhoto ? photo.naturalWidth : video.videoWidth;
+      const height = isPhoto ? photo.naturalHeight : video.videoHeight;
+      if (stage.hidden || !width || !height || (!isPhoto && (video.seeking || video.readyState < 2))) return null;
+      if (!isPhoto) video.pause();
+      const saved = monitor.reviewFrame();
+      // Em vídeo, só reaproveita propostas do mesmo quadro exibido na revisão.
+      const time = isPhoto ? null : Math.round(video.currentTime * 1000);
+      const proposals = saved && saved.tempo_ms === time ? saved.marcacoes : [];
+      const source = sources ? sources.value : isPhoto ? 'foto_local' : video.srcObject ? 'camera' : 'video_local';
+      return { media, width, height, proposals, fonte: source, tempo_ms: time,
+        referencia: sources ? config.fontes[source].referencia : null };
+    },
+  });
+}
+
+function clearMedia() {
   mediaGeneration++;
   monitor.reset();
   stream?.getTracks().forEach(track => track.stop());
@@ -25,17 +56,31 @@ function selectSource(record = null) {
   video.pause();
   video.onloadedmetadata = null;
   video.onseeked = null;
+  video.hidden = true;
   video.srcObject = null;
   video.removeAttribute('src');
   video.load();
   photo.onload = null;
+  photo.hidden = true;
   photo.removeAttribute('src');
+  stage.hidden = true;
+  if (objectUrl) {
+    URL.revokeObjectURL(objectUrl);
+    objectUrl = null;
+  }
   cameraPicker.hidden = true;
   cameraButton.disabled = false;
-  cameraButton.textContent = 'Abrir câmera';
+  cameraLabel.textContent = 'Abrir câmera';
   mediaMessage.textContent = '';
-  saveStatus.textContent = '';
+  if (saveStatus) saveStatus.textContent = '';
+  if (dropzone) {
+    dropzone.hidden = false;
+    fileDetails.hidden = true;
+  }
+}
 
+function selectSource(record = null) {
+  clearMedia();
   const selected = config.fontes[sources.value];
   cameraButton.hidden = selected.tipo !== 'camera';
   video.hidden = selected.tipo !== 'video';
@@ -64,8 +109,51 @@ function selectSource(record = null) {
   }
 }
 
+function showLocalPreview(name, info) {
+  dropzone.hidden = true;
+  stage.hidden = false;
+  fileDetails.hidden = false;
+  element('larvascan-file-name').textContent = name;
+  fileInfo.textContent = info;
+}
+
+function loadLocalFile(file) {
+  if (!file) return;
+  const isVideo = file.type.startsWith('video/') || /\.(mp4|mov|webm|m4v)$/i.test(file.name);
+  const isPhoto = /^image\/(jpeg|png|webp|hei[cf])$/.test(file.type) || /\.(jpe?g|png|webp|hei[cf])$/i.test(file.name);
+  if (!isVideo && !isPhoto) {
+    mediaMessage.textContent = 'Selecione uma foto JPG, PNG ou WebP ou um vídeo MP4, MOV ou WebM.';
+    return;
+  }
+
+  clearMedia();
+  objectUrl = URL.createObjectURL(file);
+  const megabytes = file.size / 1024 ** 2;
+  const size = megabytes >= .1 ? `${number.format(megabytes)} MB` : `${number.format(file.size / 1024)} KB`;
+  showLocalPreview(file.name, size);
+  if (isVideo) {
+    video.controls = true;
+    video.hidden = false;
+    video.onloadedmetadata = () => {
+      const time = Math.floor(video.duration * 10) / 10;
+      const minutes = String(Math.floor(time / 60)).padStart(2, '0');
+      const duration = Number.isFinite(time) ? `${minutes}:${seconds.format(time % 60)} · ` : '';
+      fileInfo.textContent = `${duration}${video.videoWidth} × ${video.videoHeight} · ${size}`;
+      monitor.show(video);
+    };
+    video.src = objectUrl;
+  } else {
+    photo.hidden = false;
+    photo.onload = () => {
+      fileInfo.textContent = `${photo.naturalWidth} × ${photo.naturalHeight} · ${size}`;
+      monitor.show(photo);
+    };
+    photo.src = objectUrl;
+  }
+}
+
 async function openCamera(deviceId) {
-  selectSource();
+  clearMedia();
   const current = mediaGeneration;
   cameraButton.disabled = true;
   if (!navigator.mediaDevices?.getUserMedia) {
@@ -88,13 +176,14 @@ async function openCamera(deviceId) {
     stage.hidden = false;
     await video.play();
     if (current !== mediaGeneration) return;
-    cameraButton.disabled = false;
-    cameraButton.textContent = 'Desligar câmera';
-    monitor.show();
     const track = stream.getVideoTracks()[0];
+    if (dropzone) showLocalPreview(track.label || 'Câmera ao vivo', 'Transmissão local');
+    cameraButton.disabled = false;
+    cameraLabel.textContent = 'Desligar câmera';
+    monitor.show();
     track.addEventListener('ended', () => {
       if (current !== mediaGeneration) return;
-      selectSource();
+      clearMedia();
       mediaMessage.textContent = 'A câmera foi desconectada.';
     }, { once: true });
     const cameras = (await navigator.mediaDevices.enumerateDevices().catch(() => []))
@@ -105,7 +194,7 @@ async function openCamera(deviceId) {
     cameraPicker.hidden = cameras.length < 2;
   } catch (error) {
     if (current !== mediaGeneration) return;
-    selectSource();
+    clearMedia();
     if (error.name === 'NotAllowedError') mediaMessage.textContent = 'Autorize o acesso à câmera no navegador.';
     else if (error.name === 'NotFoundError') mediaMessage.textContent = 'Nenhuma câmera foi encontrada.';
     else mediaMessage.textContent = 'Não foi possível abrir a câmera.';
@@ -194,18 +283,61 @@ async function saveFrame() {
 video.addEventListener('error', () => {
   if (video.hidden) return;
   const code = video.error?.code;
+  if (dropzone) clearMedia();
   mediaMessage.textContent = code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED || code === MediaError.MEDIA_ERR_DECODE
-    ? 'Este navegador não conseguiu reproduzir o vídeo da OS. Use um navegador compatível com o arquivo ou uma versão MP4 com H.264.'
-    : 'Não foi possível carregar o vídeo desta OS.';
+    ? 'Este navegador não conseguiu reproduzir o vídeo. Use um navegador compatível com o arquivo ou uma versão MP4 com H.264.'
+    : 'Não foi possível carregar o vídeo.';
 });
-photo.addEventListener('error', () => { if (!photo.hidden) mediaMessage.textContent = 'Não foi possível abrir a foto desta OS.'; });
-sources.addEventListener('change', () => selectSource());
+photo.addEventListener('error', () => {
+  if (photo.hidden) return;
+  if (dropzone) clearMedia();
+  mediaMessage.textContent = 'Não foi possível abrir a foto.';
+});
 cameraButton.addEventListener('click', () => {
-  if (stream) selectSource();
+  if (stream) clearMedia();
   else void openCamera();
 });
 cameraPicker.addEventListener('change', () => { if (cameraPicker.value) void openCamera(cameraPicker.value); });
 saveButton?.addEventListener('click', () => void saveFrame());
-window.addEventListener('pagehide', () => { if (stream) selectSource(); });
-selectSource();
-showHistory();
+window.addEventListener('pagehide', () => { if (stream || dropzone) clearMedia(); });
+
+if (sources) {
+  sources.addEventListener('change', () => selectSource());
+  selectSource();
+  showHistory();
+} else {
+  const pick = element('larvascan-pick');
+  const fileInput = element('larvascan-file');
+  const captureInput = element('larvascan-capture');
+  pick.addEventListener('click', () => fileInput.click());
+  element('larvascan-capture-button').addEventListener('click', () => captureInput.click());
+  for (const input of [fileInput, captureInput]) {
+    input.addEventListener('change', () => {
+      const file = input.files[0];
+      input.value = '';
+      loadLocalFile(file);
+    });
+  }
+
+  window.addEventListener('dragover', event => {
+    if (!event.dataTransfer?.types.includes('Files')) return;
+    event.preventDefault();
+    if (dropzone.contains(event.target)) dropzone.classList.add('is-dragging');
+  });
+  dropzone.addEventListener('dragleave', event => {
+    if (!dropzone.contains(event.relatedTarget)) dropzone.classList.remove('is-dragging');
+  });
+  window.addEventListener('drop', event => {
+    const files = event.dataTransfer?.files;
+    if (!files?.length) return;
+    event.preventDefault();
+    dropzone.classList.remove('is-dragging');
+    if (!dropzone.contains(event.target)) return;
+    if (files.length > 1) mediaMessage.textContent = 'Selecione um arquivo por análise.';
+    else loadLocalFile(files[0]);
+  });
+  element('larvascan-file-remove').addEventListener('click', () => {
+    clearMedia();
+    pick.focus();
+  });
+}

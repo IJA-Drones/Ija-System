@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_filters.html" import render_filter_card %}
+{% from "_filters.html" import render_filter_card, render_larva_visualizada_select %}
 {% from "_pagination.html" import render_pagination %}
 {% from "_multi_select_chips.html" import render_chip_select_values, render_chip_select_pairs %}
 {% from "_result_summary.html" import render_result_summary %}
@@ -155,6 +155,10 @@
             <div class="col-md-6 col-xl-2">
               <label class="small text-muted">Foco</label>
               {{ render_chip_select_values('foco', focos_disponiveis, foco_values_selecionados, 'Adicionar foco') }}
+            </div>
+
+            <div class="col-md-6 col-xl-2">
+              {{ render_larva_visualizada_select('coleta-larva-visualizada', larva_visualizada_selecionada, 'form-select form-select-sm', 'small text-muted') }}
             </div>
 
             <div class="col-md-6 col-xl-2">
