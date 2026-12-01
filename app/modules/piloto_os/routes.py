@@ -26,6 +26,7 @@ from werkzeug.utils import secure_filename
 
 from app.extensions import db
 from app.models import OrdemServico, Solicitacao
+from app.modules.piloto_checklists.lembretes import lembrete_pendente_na_home
 from app.modules.piloto_os.dosagem import build_piloto_dosagem_context, salvar_piloto_dosagem_planejada
 from app.modules.piloto_os.exporters import build_admin_os_excel_v2_export, build_admin_os_pdf_v2_export
 from app.modules.piloto_os.service import (
@@ -1292,6 +1293,14 @@ def register_routes(bp):
     def piloto_os():
         _require_piloto()
 
+        lembrete_checklist = None
+        if normalize_role(current_user.tipo_usuario) == "piloto":
+            try:
+                lembrete_checklist = lembrete_pendente_na_home(current_user.id)
+            except SQLAlchemyError:
+                db.session.rollback()
+                current_app.logger.exception("Falha ao sincronizar o lembrete semanal do piloto.")
+
         google_maps_key = (
             os.getenv("KEY_API_GOOGLE_MAPS")
             or current_app.config.get("GOOGLE_MAPS_API_KEY", "")
@@ -1308,6 +1317,7 @@ def register_routes(bp):
 
         return render_template(
             "piloto_os.html",
+            lembrete_checklist=lembrete_checklist,
             pedidos=context["pedidos"],
             anexos_por_os=context["anexos_por_os"],
             paginacao=context["paginacao"],

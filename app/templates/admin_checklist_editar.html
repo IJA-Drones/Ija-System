@@ -52,12 +52,13 @@
         <div class="row g-3">
           {% for field, label in bool_labels %}
           {% set value = form_data.get(field, '1' if checklist[field] else '0') %}
+          {% set opcao_ok, opcao_falha = (opcoes_por_campo|default({})).get(field, ('Funcional', 'Defeituoso')) %}
           <div class="col-sm-6 col-lg-4{% if field in campos_urgentes %} checklist-campo-critico{% endif %}">
             <label class="form-label" for="{{ field }}">{{ label }}</label>
             {% if field in campos_urgentes %}<span class="badge text-bg-danger checklist-urgencia">URGÊNCIA</span>{% endif %}
             <select class="form-select" id="{{ field }}" name="{{ field }}" required>
-              <option value="1" {% if value == '1' %}selected{% endif %}>Funcional</option>
-              <option value="0" {% if value == '0' %}selected{% endif %}>Defeituoso</option>
+              <option value="1" {% if value == '1' %}selected{% endif %}>{{ opcao_ok }}</option>
+              <option value="0" {% if value == '0' %}selected{% endif %}>{{ opcao_falha }}</option>
             </select>
           </div>
           {% endfor %}

@@ -8,7 +8,8 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import dropbox
-from apscheduler.schedulers.background import BackgroundScheduler
+
+from app.extensions import scheduler
 
 
 TIMEZONE = "America/Sao_Paulo"
@@ -17,7 +18,6 @@ DROPBOX_UPLOAD_CHUNK_SIZE = 8 * 1024 * 1024
 # Preserve the historical local backup folder under app/backup.
 BACKUP_DIR = Path(__file__).resolve().parents[2] / "backup"
 
-scheduler = BackgroundScheduler(timezone=TIMEZONE)
 _scheduler_started = False
 _backup_state = {
     "running": False,

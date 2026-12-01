@@ -16,7 +16,7 @@ from app.modules.piloto_checklists.service import (
     sincronizar_pendencias_registro,
 )
 from app.shared.access import apply_prefeitura_scope, is_admin_global_user, is_veiculos_supervisor
-from app.shared.checklist_veiculo import CAMPOS_URGENTES_VEICULO
+from app.shared.checklist_veiculo import CAMPOS_URGENTES_VEICULO, OPCOES_POR_CAMPO_VEICULO
 from app.shared.query_filters import id_search_clause
 
 
@@ -90,6 +90,7 @@ def build_admin_checklist_edit_context(user, tipo, checklist_id):
         "checklist": checklist,
         "registro": normalize(checklist),
         "bool_labels": bool_labels,
+        "opcoes_por_campo": OPCOES_POR_CAMPO_VEICULO if tipo == "veiculo" else {},
         "campos_urgentes": CAMPOS_URGENTES_VEICULO if tipo == "veiculo" else (),
         "text_labels": text_labels,
         "semana_inicio": inicio - timedelta(days=inicio.weekday()),
@@ -106,7 +107,8 @@ def update_admin_checklist(user, tipo, checklist_id, form_data):
             updates[field] = None
         elif field in form_data:
             if form_data[field] not in {"0", "1"}:
-                raise ValueError(f"Selecione Funcional ou Defeituoso para {label}.")
+                opcao_ok, opcao_falha = OPCOES_POR_CAMPO_VEICULO.get(field, ("Funcional", "Defeituoso"))
+                raise ValueError(f"Selecione {opcao_ok} ou {opcao_falha} para {label}.")
             updates[field] = form_data[field] == "1"
 
     numeric_fields = [("km_leitura", "Quilometragem", float)] if tipo == "veiculo" else [
