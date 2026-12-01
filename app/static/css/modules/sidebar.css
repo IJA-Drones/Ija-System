@@ -205,6 +205,20 @@ body.sidebar-collapsed .app-sidebar .nav-link span {
   display: none;
 }
 
+body.sidebar-collapsed .app-sidebar .sidebar-notificacoes {
+  position: relative;
+  justify-content: center;
+}
+
+body.sidebar-collapsed .app-sidebar .sidebar-notificacoes .badge {
+  display: inline-block;
+  position: absolute;
+  top: 0;
+  right: 0;
+  padding: 0.2rem 0.35rem;
+  font-size: 0.65rem;
+}
+
 body.sidebar-collapsed .app-sidebar .feedback-placeholder-note {
   display: none;
 }

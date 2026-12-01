@@ -2,9 +2,10 @@
 
 {% macro bool_choice(name, label, group_field_id, ok_label='FUNCIONAL', bad_label='DEFEITUOSO') %}
 <div class="check-row-container">
-  <div class="check-row shadow-sm">
+  <div class="check-row shadow-sm{% if name in campos_urgentes %} checklist-campo-critico{% endif %}">
     <div class="check-row-title">
       <span class="fw-bold text-dark-blue">{{ label }}</span>
+      {% if name in campos_urgentes %}<span class="badge text-bg-danger checklist-urgencia">URGÊNCIA</span>{% endif %}
     </div>
     <div class="btn-group btn-group-sm check-toggle" role="group" aria-label="{{ label }}">
       <input

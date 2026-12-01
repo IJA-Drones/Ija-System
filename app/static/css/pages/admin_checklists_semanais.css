@@ -18,6 +18,29 @@
     margin-left: auto;
   }
 
+  .checklist-filter-form {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+  }
+
+  .checklist-filter-form > div {
+    flex: 1 1 10rem;
+    min-width: 0;
+  }
+
+  .checklist-filter-form .checklist-filter-search {
+    flex: 2 1 14rem;
+  }
+
+  .checklist-filter-form .checklist-filter-situacao {
+    flex-basis: 12rem;
+  }
+
+  .checklist-filter-form .checklist-filter-actions {
+    flex: 0 0 auto;
+  }
+
   .checklist-admin-table-wrap .table {
     margin-bottom: 0;
   }
@@ -48,6 +71,10 @@
   }
 
   @media (max-width: 768px) {
+    .checklist-filter-form .checklist-filter-actions {
+      flex-basis: 100%;
+    }
+
     .checklist-admin-page {
       padding-left: 0.75rem;
       padding-right: 0.75rem;

@@ -4,6 +4,7 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from flask_login import UserMixin
+from sqlalchemy.ext.hybrid import hybrid_property
 
 
 class LoginBloqueio(db.Model):
@@ -1150,6 +1151,8 @@ class OrdemServicoEquipeUvis(db.Model):
 class Notificacao(db.Model):
     __tablename__ = "notificacoes"
 
+    TITULO_URGENCIA_CHECKLIST = "URGÊNCIA no checklist"
+
     id = db.Column(db.Integer, primary_key=True)
 
     usuario_id = db.Column(
@@ -1177,6 +1180,14 @@ class Notificacao(db.Model):
     apagada_em = db.Column(db.DateTime, index=True)
 
     __table_args__ = (db.UniqueConstraint("usuario_id", "checklist_veiculo_id", name="uq_notificacao_usuario_checklist_veiculo"),)
+
+    @hybrid_property
+    def urgencia_checklist(self):
+        return self.checklist_veiculo_id is not None and self.titulo.startswith(self.TITULO_URGENCIA_CHECKLIST)
+
+    @urgencia_checklist.expression
+    def urgencia_checklist(cls):
+        return cls.checklist_veiculo_id.isnot(None) & cls.titulo.startswith(cls.TITULO_URGENCIA_CHECKLIST)
 
 
 # -------------------------------------------------------------
@@ -3280,6 +3291,7 @@ class LimpezaVeiculoAlertaCiencia(db.Model):
 
 class ChecklistSemanalVeiculo(db.Model):
     __tablename__ = "checklists_semanais_veiculo"
+    __table_args__ = (db.Index("ix_checklist_veiculo_ultimo_registro", "veiculo_id", "data_registro", "id"),)
 
     id = db.Column(db.Integer, primary_key=True)
     

@@ -47,11 +47,11 @@
             <div class="me-3">
               <div class="d-flex align-items-center mb-1">
                 <i
-                  class="bi {% if is_alerta_automatico %}bi-exclamation-triangle-fill text-warning{% else %}bi-calendar-event-fill text-primary{% endif %} me-2"
+                  class="bi {% if n.urgencia_checklist %}bi-exclamation-triangle-fill text-danger{% elif is_alerta_automatico %}bi-exclamation-triangle-fill text-warning{% else %}bi-calendar-event-fill text-primary{% endif %} me-2"
                   style="font-size: 1.1rem"
                 ></i>
 
-                <div class="fw-bold {% if not n.lida_em %}text-dark{% else %}text-muted{% endif %}">
+                <div class="fw-bold {% if n.urgencia_checklist %}text-danger{% elif not n.lida_em %}text-dark{% else %}text-muted{% endif %}">
                   {{ n.titulo }}
                   {% if is_alerta_automatico %}
                   <span class="badge bg-warning text-dark ms-2">Automático</span>

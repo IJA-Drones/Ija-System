@@ -675,6 +675,20 @@ body.sidebar-collapsed .app-sidebar .nav-link span {
   display: none;
 }
 
+body.sidebar-collapsed .app-sidebar .sidebar-notificacoes {
+  position: relative;
+  justify-content: center;
+}
+
+body.sidebar-collapsed .app-sidebar .sidebar-notificacoes .badge {
+  display: inline-block;
+  position: absolute;
+  top: 0;
+  right: 0;
+  padding: 0.2rem 0.35rem;
+  font-size: 0.65rem;
+}
+
 body.sidebar-collapsed .app-sidebar .feedback-placeholder-note {
   display: none;
 }
@@ -1359,6 +1373,15 @@ label,
   font-size: 0.8rem;
   padding: 0.35rem 0.65rem;
 }
+
+.checklist-campo-critico .checklist-urgencia {
+  display: none;
+}
+
+.checklist-campo-critico:has([value="0"]:checked) .checklist-urgencia {
+  display: inline-block;
+}
+
 /* bundle-source-end: app/static/css/components/forms.css */
 
 /* bundle-source: app/static/css/components/chip-multi-select.css */

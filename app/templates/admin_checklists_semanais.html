@@ -11,6 +11,8 @@
 {% block content %}
 {% set checklist_list_url = lista_url or url_for('main.admin_checklists_semanais') %}
 {% set checklist_home_url = central_url or url_for('main.veiculos_menu') %}
+{% set tem_filtros = filters.q or filters.data_inicio or filters.data_fim or filters.situacao %}
+{% set filtros_abertos = not checklist_agro or tem_filtros %}
 <div class="container-fluid py-4 checklist-admin-page">
   <div class="dashboard-header mb-4">
     <div style="margin-right: auto !important;">
@@ -46,13 +48,21 @@
         <h3 class="fw-bold mb-0 text-dark">{{ totais.drone }}</h3>
       </div>
     </div>
-    <div class="col-6 col-md-3">
+    {% if not checklist_agro %}
+    <div class="col-6 col-md">
+      <div class="card border-0 shadow-sm rounded-4 p-3 h-100 border-start border-danger border-4 bg-white">
+        <small class="text-muted fw-bold text-uppercase" style="font-size: 0.65rem;">Semanas com urgência</small>
+        <h3 class="fw-bold mb-0 text-danger">{{ totais.urgencias }}</h3>
+      </div>
+    </div>
+    {% endif %}
+    <div class="col-6 col-md">
       <div class="card border-0 shadow-sm rounded-4 p-3 h-100 border-start border-warning border-4 bg-white">
-        <small class="text-muted fw-bold text-uppercase" style="font-size: 0.65rem;">Semanas com Pendencia</small>
+        <small class="text-muted fw-bold text-uppercase" style="font-size: 0.65rem;">Semanas com pendência</small>
         <h3 class="fw-bold mb-0 text-warning">{{ totais.pendencias }}</h3>
       </div>
     </div>
-    <div class="col-12 col-md-3">
+    <div class="{{ 'col-12' if checklist_agro else 'col-6' }} col-md">
       <div class="card border-0 shadow-sm rounded-4 p-3 h-100 border-start border-success border-4 bg-white">
         <small class="text-muted fw-bold text-uppercase" style="font-size: 0.65rem;">Semana Atual</small>
         <h3 class="fw-bold mb-0 text-success">{{ totais.semana_atual }}</h3>
@@ -60,7 +70,17 @@
     </div>
   </div>
 
-  {% if totais.pendencias > 0 %}
+  {% if totais.urgencias %}
+  <div class="alert alert-danger border-0 shadow-sm rounded-4 d-flex align-items-center gap-2 mb-4" role="alert">
+    <i class="bi bi-exclamation-triangle-fill"></i>
+    <div>
+      <strong>URGÊNCIA</strong> em {{ totais.urgencias }} {{ 'semana' if totais.urgencias == 1 else 'semanas' }}. Abra o checklist para identificar os itens do veículo que precisam de correção.
+      {% if not checklist_agro and urgencias_url and filters.situacao != 'urgencia' %}
+        <a href="{{ urgencias_url }}" class="alert-link text-nowrap text-decoration-underline" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(urgencias_url, 'GET') if central_ti_url_allowed is defined else true) else 'false' }}">Ver urgências</a>
+      {% endif %}
+    </div>
+  </div>
+  {% elif totais.pendencias > 0 %}
   <div class="alert alert-warning border-0 shadow-sm rounded-4 d-flex align-items-center gap-2 mb-4" role="alert">
     <i class="bi bi-exclamation-triangle-fill"></i>
     <div>
@@ -70,42 +90,51 @@
   {% endif %}
 
   <div class="card shadow-sm rounded-4 mb-4 border-0">
-    <div class="card-header border-0 p-3 d-flex justify-content-between align-items-center cursor-pointer"
-         data-bs-toggle="collapse" data-bs-target="#collapseFiltrosChecklistAdmin" style="cursor: pointer; background: none;">
-      <div class="d-flex align-items-center gap-2">
+    <button type="button" class="card-header border-0 p-3 d-flex justify-content-between align-items-center bg-transparent"
+            data-bs-toggle="collapse" data-bs-target="#collapseFiltrosChecklistAdmin"
+            aria-expanded="{{ 'true' if filtros_abertos else 'false' }}" aria-controls="collapseFiltrosChecklistAdmin">
+      <span class="d-flex align-items-center gap-2">
         <i class="bi bi-funnel-fill text-primary"></i>
         <span class="text-dark fw-bold">Filtros de Busca</span>
-      </div>
+      </span>
       <i class="bi bi-chevron-down text-muted"></i>
-    </div>
+    </button>
 
-    <div class="collapse {% if filters.q or filters.data_inicio or filters.data_fim %}show{% endif %}" id="collapseFiltrosChecklistAdmin">
+    <div class="collapse {% if filtros_abertos %}show{% endif %}" id="collapseFiltrosChecklistAdmin">
       <div class="card-body pt-0 pb-4">
-        <form method="GET" class="row g-2 align-items-end" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(request.full_path, 'GET') if central_ti_url_allowed is defined else true) else 'false' }}">
-          <div class="col-md-6">
-            <label class="small text-muted" for="checklist-search">{{ 'Piloto, equipe, placa, modelo, código ou série' if checklist_agro else 'Piloto, placa, modelo, renomacao ou serie:' }}</label>
-            <input type="text" id="checklist-search" name="q" value="{{ filters.q or '' }}" class="form-control" placeholder="{{ 'Ex.: Piloto Teste, Veículo Teste' if checklist_agro else 'Ex.: Piloto Exemplo, PLOA, placa, serie...' }}">
+        <form method="GET" class="{{ 'row g-2' if checklist_agro else 'checklist-filter-form' }} align-items-end" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(request.full_path, 'GET') if central_ti_url_allowed is defined else true) else 'false' }}">
+          <div class="{{ 'col-md-6' if checklist_agro else 'checklist-filter-search' }}">
+            <label class="small text-muted" for="checklist-search">{{ 'Piloto, equipe, placa, modelo, código ou série' if checklist_agro else 'Piloto, equipe ou equipamento' }}</label>
+            <input type="text" id="checklist-search" name="q" value="{{ filters.q or '' }}" class="form-control" placeholder="{{ 'Ex.: Piloto Teste, Veículo Teste' if checklist_agro else 'Placa, modelo, renomação, série ou ID' }}">
           </div>
-          <div class="col-md-2">
-            <label class="small text-muted">Data inicial:</label>
-            <input type="date" name="data_inicio" value="{{ filters.data_inicio or '' }}" class="form-control">
+          {% if not checklist_agro %}
+          <div class="checklist-filter-situacao">
+            <label class="small text-muted" for="checklist-situacao">Situação</label>
+            <select id="checklist-situacao" name="situacao" class="form-select">
+              {% for valor, rotulo in situacoes_checklist %}
+              <option value="{{ valor }}"{% if valor == (filters.situacao or '') %} selected{% endif %}>{{ rotulo }}</option>
+              {% endfor %}
+            </select>
           </div>
-          <div class="col-md-2">
-            <label class="small text-muted">Data final:</label>
-            <input type="date" name="data_fim" value="{{ filters.data_fim or '' }}" class="form-control">
+          {% endif %}
+          <div{% if checklist_agro %} class="col-md-2"{% endif %}>
+            <label class="small text-muted" for="checklist-data-inicio">Data inicial</label>
+            <input type="date" id="checklist-data-inicio" name="data_inicio" value="{{ filters.data_inicio or '' }}" class="form-control">
           </div>
-          <div class="col-md-2 d-flex gap-2">
+          <div{% if checklist_agro %} class="col-md-2"{% endif %}>
+            <label class="small text-muted" for="checklist-data-fim">Data final</label>
+            <input type="date" id="checklist-data-fim" name="data_fim" value="{{ filters.data_fim or '' }}" class="form-control">
+          </div>
+          <div class="{{ 'col-md-auto' if checklist_agro else 'checklist-filter-actions' }} d-flex gap-2">
             <button class="btn btn-success w-100" type="submit">
               <i class="bi bi-search"></i> Filtrar
             </button>
-          </div>
-          {% if filters.q or filters.data_inicio or filters.data_fim %}
-          <div class="col-md-2 d-flex gap-2">
+            {% if tem_filtros %}
             <a href="{{ checklist_list_url }}" class="btn btn-outline-secondary w-100" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(checklist_list_url, 'GET') if central_ti_url_allowed is defined else true) else 'false' }}">
               <i class="bi bi-x-lg"></i> Limpar
             </a>
+            {% endif %}
           </div>
-          {% endif %}
         </form>
       </div>
     </div>
@@ -144,17 +173,21 @@
                 <div class="small text-muted">{{ grupo.itens_ok }}/{{ grupo.itens_total }} itens ok</div>
               </td>
               <td data-label="Status">
-                <span class="badge rounded-pill px-3 {{ 'badge-soft-success' if grupo.falhas == 0 else 'badge-soft-warning' }}">
+                <span class="badge rounded-pill px-3 {{ 'text-bg-danger' if grupo.urgencias else ('badge-soft-warning' if grupo.falhas else 'badge-soft-success') }}">
                   {{ grupo.status_label }}
                 </span>
-                {% if grupo.falhas > 0 %}
+                {% if grupo.urgencias and grupo.falhas > grupo.urgencias %}
+                {% set comuns = grupo.falhas - grupo.urgencias %}
+                <span class="badge rounded-pill px-3 badge-soft-warning">{{ comuns }} {{ 'pendência' if comuns == 1 else 'pendências' }}</span>
+                {% endif %}
+                {% if grupo.falhas and not grupo.urgencias %}
                 <div class="row-alert">
                   <i class="bi bi-exclamation-circle-fill me-1"></i> Alerta de pendência
                 </div>
                 {% endif %}
               </td>
               <td class="pe-4" data-label="Detalhes">
-                {% set detail_url = grupo.detalhe_url or url_for('main.admin_checklist_semanal_detalhe_actor', actor_type=grupo.actor_type, actor_id=grupo.actor_id, semana_inicio=grupo.semana_inicio.isoformat()) %}
+                {% set detail_url = grupo.detalhe_url or url_for('main.admin_checklist_semanal_detalhe_actor', actor_type=grupo.actor_type, actor_id=grupo.actor_id, semana_inicio=grupo.semana_inicio.isoformat(), **filters) %}
                 <a class="btn btn-sm btn-outline-primary rounded-pill px-3"
                    href="{{ detail_url }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(detail_url, 'GET') if central_ti_url_allowed is defined else true) else 'false' }}">
                   <i class="bi bi-card-list me-1"></i> Ver checklist

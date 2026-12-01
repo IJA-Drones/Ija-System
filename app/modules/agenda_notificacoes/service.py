@@ -14,7 +14,7 @@ from openpyxl.utils import get_column_letter
 from sqlalchemy.orm import joinedload
 
 from app.extensions import db
-from app.models import Baterias, ChecklistSemanalVeiculo, Drones, Equipe, EquipePiloto, Notificacao, Solicitacao, Usuario, Veiculos
+from app.models import Baterias, Drones, Equipe, EquipePiloto, Notificacao, Solicitacao, Usuario, Veiculos
 from app.shared.access import (
     VEICULOS_SUPERVISOR_USER_TYPES,
     apply_prefeitura_scope,
@@ -815,9 +815,11 @@ def sincronizar_notificacoes_automaticas(user):
         return []
 
     from app.modules.equipamentos.preventivas_notificacoes import sync_preventive_notifications, visible_preventive_plans
+    from app.modules.equipamentos.checklist_recuperacao import recover_vehicle_checklist_alerts
 
     planos = visible_preventive_plans(user)
     plano_ids = [plano.id for plano in planos]
+    recover_vehicle_checklist_alerts(user)
     sync_preventive_notifications(user, planos)
 
     if can_view_all_notifications(user):
@@ -1126,16 +1128,13 @@ def _build_veiculo_review_label(veiculo):
 
 
 def _visible_notification_query(user, plano_ids):
-    from app.modules.equipamentos.checklist_notificacoes import receives_checklist_alerts, visible_vehicle_checklists
+    from app.modules.equipamentos.checklist_notificacoes import visible_checklist_notifications
 
     own = Notificacao.usuario_id == user.id
     regular = Notificacao.preventiva_plano_id.is_(None) & Notificacao.checklist_veiculo_id.is_(None)
     preventive = own & Notificacao.preventiva_plano_id.in_(plano_ids)
     visible = (regular if can_view_all_notifications(user) else own & regular) | preventive
-    if receives_checklist_alerts(user):
-        checklist_ids = visible_vehicle_checklists(user).with_entities(ChecklistSemanalVeiculo.id)
-        visible = visible | (own & Notificacao.checklist_veiculo_id.in_(checklist_ids))
-    return Notificacao.query.filter(visible)
+    return Notificacao.query.filter(visible | visible_checklist_notifications(user))
 
 
 def get_notificacao_or_404(user, notif_id):
@@ -1147,10 +1146,11 @@ def get_notificacao_or_404(user, notif_id):
 
 def list_notificacoes(user):
     plano_ids = sincronizar_notificacoes_automaticas(user)
+    urgencia_nao_lida = Notificacao.urgencia_checklist & Notificacao.lida_em.is_(None)
     return (
         _visible_notification_query(user, plano_ids)
         .filter(Notificacao.apagada_em.is_(None))
-        .order_by(Notificacao.criada_em.desc())
+        .order_by(urgencia_nao_lida.desc(), Notificacao.criada_em.desc(), Notificacao.id.desc())
         .all()
     )
 
