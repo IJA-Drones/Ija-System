@@ -1,5 +1,4 @@
 import { createLiveMonitor } from './live.js';
-import { bindTrainingReview } from './review.js';
 
 const element = (name) => document.getElementById(name);
 const config = JSON.parse(element('larvascan-config').textContent);
@@ -25,26 +24,35 @@ let objectUrl;
 let mediaGeneration = 0;
 let saving = null;
 
-if (config.reviewUrl) {
-  bindTrainingReview({
-    url: config.reviewUrl,
-    group: config.reviewGroup,
-    onError: message => { mediaMessage.textContent = message; },
-    getFrame() {
-      const isPhoto = !photo.hidden;
-      const media = isPhoto ? photo : video;
-      const width = isPhoto ? photo.naturalWidth : video.videoWidth;
-      const height = isPhoto ? photo.naturalHeight : video.videoHeight;
-      if (stage.hidden || !width || !height || (!isPhoto && (video.seeking || video.readyState < 2))) return null;
-      if (!isPhoto) video.pause();
-      const saved = monitor.reviewFrame();
-      // Em vídeo, só reaproveita propostas do mesmo quadro exibido na revisão.
-      const time = isPhoto ? null : Math.round(video.currentTime * 1000);
-      const proposals = saved && saved.tempo_ms === time ? saved.marcacoes : [];
-      const source = sources ? sources.value : isPhoto ? 'foto_local' : video.srcObject ? 'camera' : 'video_local';
-      return { media, width, height, proposals, fonte: source, tempo_ms: time,
-        referencia: sources ? config.fontes[source].referencia : null };
-    },
+function getReviewFrame() {
+  const isPhoto = !photo.hidden;
+  const media = isPhoto ? photo : video;
+  const width = isPhoto ? photo.naturalWidth : video.videoWidth;
+  const height = isPhoto ? photo.naturalHeight : video.videoHeight;
+  if (stage.hidden || !width || !height || (!isPhoto && (video.seeking || video.readyState < 2))) return null;
+  if (!isPhoto) video.pause();
+  const saved = monitor.reviewFrame();
+  // Em vídeo, só reaproveita propostas do mesmo quadro exibido na revisão.
+  const time = isPhoto ? null : Math.round(video.currentTime * 1000);
+  const proposals = saved && saved.tempo_ms === time ? saved.marcacoes : [];
+  const source = sources ? sources.value : isPhoto ? 'foto_local' : video.srcObject ? 'camera' : 'video_local';
+  return { media, width, height, proposals, fonte: source, tempo_ms: time,
+    referencia: sources ? config.fontes[source].referencia : null };
+}
+
+const reviewButton = element('larvascan-review');
+if (config.reviewUrl && reviewButton) {
+  reviewButton.disabled = true;
+  import('./review.js').then(({ bindTrainingReview }) => {
+    bindTrainingReview({
+      url: config.reviewUrl,
+      group: config.reviewGroup,
+      onError: message => { mediaMessage.textContent = message; },
+      getFrame: getReviewFrame,
+    });
+    reviewButton.disabled = false;
+  }).catch(() => {
+    reviewButton.title = 'Não foi possível carregar a revisão. Recarregue a página para tentar novamente.';
   });
 }
 

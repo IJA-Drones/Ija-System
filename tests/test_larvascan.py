@@ -13,6 +13,7 @@ from app import create_app
 from app.extensions import db
 from app.models import Equipe, LarvascanExemploTreino, OrdemServico, OsAnaliseLarvascan, Prefeitura, Solicitacao, Usuario
 from app.modules.larvascan.routes import MODEL_FILES, VERSIONS
+from app.modules.larvascan import routes as larvascan_routes
 from config import Config
 
 
@@ -178,6 +179,22 @@ def test_save_is_scoped_idempotent_and_keeps_field_verdict(application):
         assert record.ordem_servico_id == 105 and record.usuario_id == 106
         assert record.marcacoes == payload["marcacoes"]
         assert db.session.get(OrdemServico, 105).larva_visualizada is None
+
+
+def test_older_worker_can_render_templates_without_review_configuration(application, monkeypatch):
+    render = larvascan_routes.render_template
+
+    def render_without_review_url(template, **context):
+        context.pop("review_url", None)
+        return render(template, **context)
+
+    monkeypatch.setattr(larvascan_routes, "render_template", render_without_review_url)
+    dev = _browser(application, 106)
+    for path in (CENTRAL, PAGE):
+        response = dev.get(path)
+        assert response.status_code == 200
+        assert b'"reviewUrl": null' in response.data
+        assert b'id="larvascan-review"' not in response.data
 
 
 def test_review_persists_corrected_boxes_and_exports_visibility_separately(application, tmp_path):

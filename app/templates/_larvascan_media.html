@@ -44,7 +44,7 @@
       fontes=sources, modelos=versions, historico=history,
       statusUrl=url_for('main.larvascan_status'),
       workerUrl=url_for('main.larvascan_asset', asset='detector-worker.js'),
-      saveUrl=save_url, reviewUrl=review_url, reviewGroup=group
+      saveUrl=save_url, reviewUrl=review_url|default(none), reviewGroup=group
   ) | tojson }}</script>
   <script type="module" src="{{ url_for('main.larvascan_asset', asset='workspace.js') }}"></script>
 {%- endmacro %}
