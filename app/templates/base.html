@@ -610,11 +610,13 @@
           </li>
           {% endif %}
 
-          {% if (is_admin_panel_user or current_user.tipo_usuario == 'manutencao') and not is_agro_context %}
+          {% if (is_admin_panel_user or current_user.tipo_usuario|trim|lower == 'manutencao') and not is_agro_context %}
           <li class="nav-item">
+            {% set notificacoes_label %}Notificações{% if notif_count %} ({{ notif_count }} {{ 'não lida' if notif_count == 1 else 'não lidas' }}){% endif %}{% endset %}
             <a
-              class="nav-link {% if request.endpoint == 'main.notificacoes' %}active{% endif %}"
+              class="nav-link sidebar-notificacoes {% if request.endpoint == 'main.notificacoes' %}active{% endif %}"
               href="{{ url_for('main.notificacoes') }}"
+              title="{{ notificacoes_label }}" aria-label="{{ notificacoes_label }}"
              data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.notificacoes')) if central_ti_url_allowed is defined else true) else 'false' }}">
               <i class="bi bi-bell-fill me-2"></i><span>Notificações</span>
               {% if notif_count and notif_count > 0 %}

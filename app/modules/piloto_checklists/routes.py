@@ -37,12 +37,15 @@ def register_routes(bp):
         if request.method == "POST":
             try:
                 result = save_piloto_checklist(current_user, request.form)
-                if result["pendencias_semanais"]:
+                if result["urgencias_semanais"]:
+                    flash("Checklist salvo com URGÊNCIA · " + " | ".join(result["urgencias_semanais"]), "danger")
+                elif result["pendencias_semanais"]:
                     flash(
-                        "Checklist salvo com pendencias: " + " | ".join(result["pendencias_semanais"]),
+                        "Checklist salvo com pendências: " + " | ".join(result["pendencias_semanais"]),
                         "warning",
                     )
-                flash("Checklist semanal salvo com sucesso.", "success")
+                else:
+                    flash("Checklist semanal salvo com sucesso.", "success")
                 return redirect(
                     url_for(
                         "main.piloto_checklist_semanal",

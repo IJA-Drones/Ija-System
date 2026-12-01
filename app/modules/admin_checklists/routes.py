@@ -13,6 +13,23 @@ from app.modules.admin_checklists.service import (
 from app.shared.access import VEICULOS_SUPERVISOR_USER_TYPES, is_admin_global_user, normalize_role
 
 
+SITUACOES_CHECKLIST = {
+    "": "Todas as situações",
+    "urgencia": "Com urgência",
+    "pendencia": "Com pendência comum",
+    "conforme": "Conformes",
+}
+
+
+def _filtros_lista():
+    filtros = {}
+    for campo in ("q", "data_inicio", "data_fim", "situacao"):
+        valor = request.args.get(campo, "").strip()
+        if valor and (campo != "situacao" or valor in SITUACOES_CHECKLIST):
+            filtros[campo] = valor
+    return filtros
+
+
 def _admin_only():
     if not route_access(current_user, is_admin_global_user(current_user) or normalize_role(getattr(current_user, 'tipo_usuario', None)) in VEICULOS_SUPERVISOR_USER_TYPES):
         abort(403)
@@ -24,27 +41,17 @@ def register_routes(bp):
     def admin_checklists_semanais():
         _admin_only()
 
-        q = (request.args.get("q") or "").strip()
-        data_inicio = (request.args.get("data_inicio") or "").strip()
-        data_fim = (request.args.get("data_fim") or "").strip()
-
-        grupos = build_admin_checklists_weekly_groups(
-            q=q,
-            data_inicio=data_inicio,
-            data_fim=data_fim,
-            user=current_user,
-        )
+        filtros = _filtros_lista()
+        grupos = build_admin_checklists_weekly_groups(user=current_user, **filtros)
         totais = build_admin_checklists_totals(grupos)
 
         return render_template(
             "admin_checklists_semanais.html",
             grupos=grupos,
             totais=totais,
-            filters={
-                "q": q,
-                "data_inicio": data_inicio,
-                "data_fim": data_fim,
-            },
+            filters=filtros,
+            situacoes_checklist=SITUACOES_CHECKLIST.items(),
+            urgencias_url=url_for("main.admin_checklists_semanais", **(filtros | {"situacao": "urgencia"})),
         )
 
     @bp.route(
@@ -79,11 +86,13 @@ def register_routes(bp):
         except LookupError:
             abort(404)
 
+        filtros = _filtros_lista()
         voltar_url = url_for(
             "main.admin_checklist_semanal_detalhe_actor",
             actor_type=context["actor_type"], actor_id=context["actor_id"],
             semana_inicio=context["semana_inicio"].isoformat(),
-        ) if context["actor_id"] else url_for("main.admin_checklists_semanais")
+            **filtros,
+        ) if context["actor_id"] else url_for("main.admin_checklists_semanais", **filtros)
         status = 200
         if request.method == "POST":
             try:
@@ -128,6 +137,7 @@ def _render_admin_checklist_detail(actor_type, actor_id, semana_inicio):
     if not detail:
         abort(404)
 
+    filtros = _filtros_lista()
     return render_template(
         "admin_checklist_semanal_detalhe.html",
         piloto_id=detail["piloto_id"],
@@ -141,4 +151,6 @@ def _render_admin_checklist_detail(actor_type, actor_id, semana_inicio):
         veiculos=detail["veiculos"],
         drones=detail["drones"],
         totais=detail["totais"],
+        filtros_lista=filtros,
+        lista_url=url_for("main.admin_checklists_semanais", **filtros),
     )

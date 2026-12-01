@@ -1,10 +1,13 @@
+import re
 import unittest
 from datetime import datetime
+from html import unescape
 from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
-from flask import Blueprint, Flask, g
+from flask import Blueprint, Flask, g, template_rendered
 from flask_login import LoginManager
 from jinja2 import ChoiceLoader, DictLoader
 from werkzeug.datastructures import FileStorage, MultiDict
@@ -467,6 +470,85 @@ class SupervisorVeiculosTests(unittest.TestCase):
         html = self.client.get("/admin/checklists/semanais").get_data(as_text=True)
         self.assertNotIn("Piloto 0", html)
         self.assertNotIn("Piloto 2", html)
+
+    @patch.object(admin_checklists, "agora_brasilia_naive", return_value=datetime(2026, 8, 6, 12))
+    def test_weekly_checklist_situation_filters_scoped_groups_and_totals(self, _clock):
+        self._login_as(self.supervisor)
+        self.veiculos[0].numero_serie = "FROTA-TESTE-001"
+        for vehicle, day, defects in (
+            (self.veiculos[0], 3, {"pneus": False}),
+            (self.veiculos[1], 3, {"estepe": False}),
+            (self.veiculos[0], 10, {"macaco": False}),
+            (self.veiculos[1], 10, {}),
+            (self.veiculos[2], 3, {"pneus": False}),
+        ):
+            db.session.add(ChecklistSemanalVeiculo(
+                veiculo_id=vehicle.id, equipe_id=vehicle.equipe_id, km_leitura=1000,
+                data_registro=datetime(2026, 8, day, 12), **defects,
+            ))
+        db.session.add(ChecklistSemanalDrone(
+            drone_id=self.drones[0].id, equipe_id=self.norte.id, cameras=False,
+            data_registro=datetime(2026, 8, 4, 23, 59, 59, 999999),
+        ))
+        db.session.commit()
+
+        mixed = (self.norte.id, "2026-08-03")
+        urgent = (self.sul.id, "2026-08-03")
+        pending = (self.norte.id, "2026-08-10")
+        clean = (self.sul.id, "2026-08-10")
+        first_week = {"data_inicio": "2026-08-03", "data_fim": "2026-08-09"}
+        totals_fields = ("veiculo", "drone", "urgencias", "pendencias")
+        for filters, groups, totals in (
+            ({"situacao": ""}, [mixed, urgent, pending, clean], (4, 1, 2, 2)),
+            ({"situacao": "urgencia"}, [mixed, urgent], (2, 1, 2, 1)),
+            ({"situacao": "pendencia"}, [mixed, pending], (2, 1, 1, 2)),
+            ({"situacao": "conforme"}, [clean], (1, 0, 0, 0)),
+            ({"situacao": "urgencia", "q": "Equipe Norte", **first_week}, [mixed], (1, 1, 1, 1)),
+            ({"situacao": "urgencia", "q": self.veiculos[0].numero_serie}, [mixed], (1, 0, 1, 0)),
+            ({"situacao": "pendencia", "q": self.veiculos[0].renomacao}, [pending], (1, 0, 0, 1)),
+            ({"situacao": "pendencia", "q": self.veiculos[0].placa, **first_week}, [], (0, 0, 0, 0)),
+            ({"situacao": "pendencia", "data_inicio": "2026-08-04", "data_fim": "2026-08-04"},
+             [mixed], (0, 1, 0, 1)),
+        ):
+            with self.subTest(filters=filters):
+                rendered = {}
+
+                def capture(sender, template, context, **kwargs):
+                    rendered.update(context)
+
+                with template_rendered.connected_to(capture, self.app):
+                    response = self.client.get("/admin/checklists/semanais", query_string=filters)
+                self.assertEqual(response.status_code, 200)
+                self.assertIn(f'<option value="{filters["situacao"]}" selected>', response.text)
+                self.assertCountEqual(groups, [
+                    (group["actor_id"], group["semana_inicio"].isoformat()) for group in rendered["grupos"]
+                ])
+                self.assertEqual(rendered["totais"]["geral"], len(groups))
+                self.assertEqual(rendered["totais"]["semana_atual"], sum(week == "2026-08-03" for _, week in groups))
+                self.assertEqual(tuple(rendered["totais"][field] for field in totals_fields), totals)
+
+    def test_return_from_checklist_detail_preserves_situation_search_and_period(self):
+        _, _, vehicle, _ = self._pilot_records()
+        vehicle.pneus = False
+        db.session.commit()
+        listing = "/admin/checklists/semanais"
+        search = {"q": vehicle.veiculo.placa, "data_inicio": "2026-08-03", "data_fim": "2026-08-09"}
+        response = self.client.get(listing, query_string=search)
+        shortcut = re.search(r'<a\b[^>]*\bhref="([^"]+)"[^>]*>\s*Ver urgências\s*</a>', response.text)
+        self.assertIsNotNone(shortcut)
+        urgent_list = unescape(shortcut[1])
+        expected_query = {key: [value] for key, value in (search | {"situacao": "urgencia"}).items()}
+        self.assertEqual(urlsplit(urgent_list).path, listing)
+        self.assertEqual(parse_qs(urlsplit(urgent_list).query), expected_query)
+
+        response = self.client.get(urgent_list)
+        detail_path = f"{listing}/piloto/{vehicle.piloto_id}/2026-08-03"
+        link = re.search(r'href="(' + re.escape(detail_path) + r'[^"]*)"', response.text)
+        self.assertIsNotNone(link)
+        detail = self.client.get(unescape(link[1]))
+        self.assertEqual(detail.status_code, 200)
+        back_links = [urlsplit(unescape(href)) for href in re.findall(r'href="([^"]+)"', detail.text)]
+        self.assertIn(expected_query, [parse_qs(url.query) for url in back_links if url.path == listing])
 
     def test_pilot_and_viewer_cannot_use_supervisor_corrections(self):
         log, _, checklist, _ = self._pilot_records()

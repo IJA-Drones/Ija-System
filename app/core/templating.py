@@ -7,6 +7,8 @@ from werkzeug.routing import BuildError
 from app import db
 from app.models import Notificacao
 from app.modules.agenda_notificacoes.service import can_view_all_notifications
+from app.modules.equipamentos.checklist_notificacoes import visible_checklist_notifications
+from app.modules.equipamentos.checklist_recuperacao import missing_unread_count_expression
 from app.modules.veiculos.service import count_limpeza_alertas_admin, count_limpeza_alertas_operacionais
 from app.modules.feedback.service import (
     FEEDBACK_NOTIFICATIONS_ENABLED,
@@ -43,9 +45,12 @@ def register_template_helpers(bp):
         focus_catalog = build_focus_catalog()
         if current_user.is_authenticated and not (is_financeiro_endpoint(request.endpoint) or getattr(g, "financeiro_empresa", None) is not None or is_agro_finance_user(current_user)):
             try:
-                query = db.session.query(db.func.count(Notificacao.id)).filter(
+                query = db.session.query(
+                    db.func.count(Notificacao.id) + missing_unread_count_expression(current_user)
+                ).filter(
                     Notificacao.lida_em.is_(None),
                     Notificacao.apagada_em.is_(None),
+                    Notificacao.checklist_veiculo_id.is_(None) | visible_checklist_notifications(current_user),
                 )
 
                 if not can_view_all_notifications(current_user):

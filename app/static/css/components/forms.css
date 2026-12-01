@@ -68,3 +68,11 @@ label,
   font-size: 0.8rem;
   padding: 0.35rem 0.65rem;
 }
+
+.checklist-campo-critico .checklist-urgencia {
+  display: none;
+}
+
+.checklist-campo-critico:has([value="0"]:checked) .checklist-urgencia {
+  display: inline-block;
+}

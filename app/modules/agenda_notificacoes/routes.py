@@ -85,8 +85,13 @@ def register_routes(bp):
     @login_required
     def ler_notificacao(notif_id):
         notificacao = get_notificacao_or_404(current_user, notif_id)
+        link = notificacao.link
+        if notificacao.checklist_veiculo_id is not None:
+            from app.modules.equipamentos.checklist_notificacoes import current_checklist_alert_link
+
+            link = current_checklist_alert_link(current_user, notificacao.checklist_veiculo_id)
         mark_notificacao_as_read(notificacao)
-        return redirect(notificacao.link or url_for("main.notificacoes"))
+        return redirect(link or url_for("main.notificacoes"))
 
     @bp.route("/notificacoes", endpoint="notificacoes")
     @login_required
