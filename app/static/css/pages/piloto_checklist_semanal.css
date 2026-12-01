@@ -150,6 +150,10 @@
     border: 1px solid rgba(0, 0, 0, 0.05);
   }
 
+  .checklist-campo-critico:has([name="agua_radiador"]) {
+    flex-wrap: wrap;
+  }
+
   .check-row-title {
     min-width: 0;
     font-size: 0.75rem;

@@ -13,3 +13,9 @@ class HealthcheckFilterLogger(Logger):
 
 
 logger_class = HealthcheckFilterLogger
+
+
+def post_worker_init(worker):
+    from app.modules.piloto_checklists.lembretes import agendar_lembretes_checklist
+
+    agendar_lembretes_checklist(worker.wsgi)

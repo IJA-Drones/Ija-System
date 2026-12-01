@@ -22,6 +22,7 @@ from app.shared.access import (
     apply_solicitacao_prefeitura_scope,
     apply_solicitacao_regiao_scope,
     is_veiculos_supervisor,
+    normalize_role,
 )
 
 
@@ -816,10 +817,13 @@ def sincronizar_notificacoes_automaticas(user):
 
     from app.modules.equipamentos.preventivas_notificacoes import sync_preventive_notifications, visible_preventive_plans
     from app.modules.equipamentos.checklist_recuperacao import recover_vehicle_checklist_alerts
+    from app.modules.piloto_checklists.lembretes import sincronizar_lembretes_checklist
 
     planos = visible_preventive_plans(user)
     plano_ids = [plano.id for plano in planos]
     recover_vehicle_checklist_alerts(user)
+    if normalize_role(user.tipo_usuario) == Usuario.TIPO_PILOTO:
+        sincronizar_lembretes_checklist(usuario_id=user.id)
     sync_preventive_notifications(user, planos)
 
     if can_view_all_notifications(user):
@@ -1134,7 +1138,10 @@ def _visible_notification_query(user, plano_ids):
     regular = Notificacao.preventiva_plano_id.is_(None) & Notificacao.checklist_veiculo_id.is_(None)
     preventive = own & Notificacao.preventiva_plano_id.in_(plano_ids)
     visible = (regular if can_view_all_notifications(user) else own & regular) | preventive
-    return Notificacao.query.filter(visible | visible_checklist_notifications(user))
+    query = Notificacao.query.filter(visible | visible_checklist_notifications(user))
+    if normalize_role(user.tipo_usuario) != Usuario.TIPO_PILOTO:
+        query = query.filter(Notificacao.semana_lembrete_checklist.is_(None))
+    return query
 
 
 def get_notificacao_or_404(user, notif_id):

@@ -1,6 +1,6 @@
 import click
 
-from app.modules.gestao_ti.permissions import route_access
+from app.modules.gestao_ti.permissions import can_access_endpoint, route_access
 from flask import abort, current_app, jsonify, redirect, render_template, request, send_file, url_for
 from flask_login import current_user, login_required
 
@@ -90,6 +90,9 @@ def register_routes(bp):
             from app.modules.equipamentos.checklist_notificacoes import current_checklist_alert_link
 
             link = current_checklist_alert_link(current_user, notificacao.checklist_veiculo_id)
+        elif notificacao.semana_lembrete_checklist is not None:
+            endpoint = "main.piloto_checklist_semanal"
+            link = url_for(endpoint) if can_access_endpoint(current_user, endpoint) else None
         mark_notificacao_as_read(notificacao)
         return redirect(link or url_for("main.notificacoes"))
 

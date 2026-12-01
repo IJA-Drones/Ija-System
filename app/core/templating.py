@@ -17,7 +17,7 @@ from app.modules.feedback.service import (
 )
 from app.modules.denuncias.service import can_access_denuncias, count_denuncias_alerta
 from app.modules.agro.service import can_access_agro_panel
-from app.shared.access import is_admin_global_user, is_agro_finance_user, is_covisa_user, is_dev_user, is_veiculos_supervisor
+from app.shared.access import is_admin_global_user, is_agro_finance_user, is_covisa_user, is_dev_user, is_veiculos_supervisor, normalize_role
 from app.shared.formatters import format_currency_br, format_phone_br
 from app.shared.financeiro_navigation import is_financeiro_endpoint
 from app.shared.solicitacao_focos import build_focus_catalog
@@ -55,6 +55,8 @@ def register_template_helpers(bp):
 
                 if not can_view_all_notifications(current_user):
                     query = query.filter(Notificacao.usuario_id == current_user.id)
+                if normalize_role(current_user.tipo_usuario) != "piloto":
+                    query = query.filter(Notificacao.semana_lembrete_checklist.is_(None))
 
                 support_snapshot = {"count": 0, "latest_id": 0}
                 if FEEDBACK_NOTIFICATIONS_ENABLED and can_access_feedback(current_user):

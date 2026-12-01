@@ -19,7 +19,11 @@ from app.models import (
 from app.modules.agenda_notificacoes import agora_brasilia_naive, criar_notificacao
 from app.modules.equipamentos.checklist_notificacoes import sync_vehicle_checklist_alerts
 from app.shared.access import is_veiculos_supervisor, apply_prefeitura_scope
-from app.shared.checklist_veiculo import CAMPOS_URGENTES_VEICULO
+from app.shared.checklist_veiculo import (
+    CAMPOS_URGENTES_VEICULO,
+    OPCOES_POR_CAMPO_VEICULO,
+    ROTULO_ARREFECIMENTO,
+)
 from app.shared.vehicle_supervisor import get_supervisor_equipe, supervisor_equipment_query
 
 
@@ -32,7 +36,7 @@ CHECKLIST_VEICULO_BOOL_LABELS = [
     ("piscaalerta_funcionando", "Pisca-alerta"),
     ("luz_painel", "Luz do painel"),
     ("limpador_parabrisa", "Limpador de parabrisa"),
-    ("agua_radiador", "Água do radiador"),
+    ("agua_radiador", ROTULO_ARREFECIMENTO),
     ("fluido_freio", "Fluido de freio"),
     ("oleo_motor", "Óleo do motor"),
     ("embreagem", "Embreagem"),
@@ -167,6 +171,8 @@ def build_piloto_checklist_context(user, args):
     return {
         "equipe": state["equipe"],
         "campos_urgentes": CAMPOS_URGENTES_VEICULO,
+        "rotulo_arrefecimento": ROTULO_ARREFECIMENTO,
+        "opcoes_arrefecimento": OPCOES_POR_CAMPO_VEICULO["agua_radiador"],
         "piloto_nome": state["piloto_nome"],
         "papel_equipe": state["papel_equipe"],
         "veiculos_equipe": state["veiculos_equipe"],
@@ -631,11 +637,15 @@ def itens_status_checklist(checklist, labels, campos_urgentes=()):
         if field == "tanque" and not _drone_has_tanque(checklist.drone):
             continue
         resposta = getattr(checklist, field)
-        itens.append({
+        item = {
             "label": label,
             "ok": bool(resposta),
             "urgente": resposta is False and field in campos_urgentes,
-        })
+        }
+        if field in OPCOES_POR_CAMPO_VEICULO and resposta is not None:
+            opcao_ok, opcao_falha = OPCOES_POR_CAMPO_VEICULO[field]
+            item["resposta_label"] = opcao_ok if resposta else opcao_falha
+        itens.append(item)
     return itens
 
 

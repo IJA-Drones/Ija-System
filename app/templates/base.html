@@ -610,7 +610,7 @@
           </li>
           {% endif %}
 
-          {% if (is_admin_panel_user or current_user.tipo_usuario|trim|lower == 'manutencao') and not is_agro_context %}
+          {% if (is_admin_panel_user or current_user.tipo_usuario|trim|lower in ['manutencao', 'piloto']) and not is_agro_context %}
           <li class="nav-item">
             {% set notificacoes_label %}Notificações{% if notif_count %} ({{ notif_count }} {{ 'não lida' if notif_count == 1 else 'não lidas' }}){% endif %}{% endset %}
             <a

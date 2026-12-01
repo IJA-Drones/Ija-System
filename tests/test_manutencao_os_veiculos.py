@@ -229,6 +229,48 @@ class VehicleMaintenanceTests(unittest.TestCase):
             self.assertIn("urgência", page.text.lower())
             self.assertIn("alert-danger", page.text)
 
+    def test_coolant_level_labels_and_alert_delivery_on_weekly_checklist_submission(self):
+        self.users["equipe_oceano"] = self.checklist_user
+        self.login("equipe_oceano")
+        path = "/piloto/checklists/semanais"
+        page = self.client.get(path)
+        self.assertEqual(page.status_code, 200)
+        item = "Nível do líquido de arrefecimento (com o motor frio)"
+        self.assertIn(f">{item}<", page.text)
+        self.assertIn(f'aria-label="{item}"', page.text)
+        for radio, value, label in (("ok", "1", "Nível normal"), ("na", "0", "Nível baixo")):
+            self.assertRegex(page.text, rf'name="agua_radiador"\s+id="agua_radiador_{radio}"\s+value="{value}"')
+            self.assertIn(f'for="agua_radiador_{radio}">{label}</label>', page.text)
+
+        data = {"veiculo_id": self.vehicle.id, "assinatura_piloto": "assinatura de teste"}
+        low = self.client.post(path, data={
+            **data, "agua_radiador": "0", "condicao_itens_manutencao": "Abaixo do mínimo",
+        })
+        self.assertEqual(low.status_code, 302)
+        checklist = ChecklistSemanalVeiculo.query.one()
+        self.assertIs(checklist.agua_radiador, False)
+        alerts = Notificacao.query.filter_by(checklist_veiculo_id=checklist.id, apagada_em=None)
+        self.assertCountEqual([n.usuario_id for n in alerts], [self.users["dev"].id, self.user.id])
+        for alert in alerts:
+            self.assertTrue(alert.urgencia_checklist)
+            self.assertIn(item, alert.mensagem)
+
+        self.login("admin")
+        edit = self.client.get(f"/admin/checklists/veiculo/{checklist.id}/editar")
+        self.assertIn(f'for="agua_radiador">{item}</label>', edit.text)
+        self.assertIn('value="0" selected>Nível baixo</option>', edit.text)
+        week = checklist.data_registro.date() - timedelta(days=checklist.data_registro.weekday())
+        detail_path = f"/admin/checklists/semanais/equipe/{self.team.id}/{week.isoformat()}"
+        self.assertIn(f"{item} · Nível baixo · URGÊNCIA", self.client.get(detail_path).text)
+
+        self.login("equipe_oceano")
+        normal = self.client.post(path, data={**data, "agua_radiador": "1"})
+        self.assertEqual(normal.status_code, 302)
+        self.assertIs(ChecklistSemanalVeiculo.query.one().agua_radiador, True)
+        self.assertEqual(alerts.count(), 0)
+        self.login("admin")
+        self.assertIn(f"{item} · Nível normal", self.client.get(detail_path).text)
+
     def test_maintenance_with_checklist_consultation_can_open_urgent_alert(self):
         self.configure(["prefeitura.checklists.consultar"])
         checklist = self.save_weekly_checklist(luz_painel="0")

@@ -92,7 +92,7 @@
                               {% for item in registro.detalhes_itens %}
                                 <span class="status-chip {{ 'text-bg-danger' if item.urgente else ('status-chip-ok' if item.ok else 'status-chip-bad') }}">
                                   <i class="bi {{ 'bi-check-circle-fill' if item.ok else 'bi-exclamation-circle-fill' }}"></i>
-                                  {{ item.label }}{% if item.urgente %} · URGÊNCIA{% endif %}
+                                  {{ item.label }}{% if item.resposta_label %} · {{ item.resposta_label }}{% endif %}{% if item.urgente %} · URGÊNCIA{% endif %}
                                 </span>
                               {% endfor %}
                             </div>

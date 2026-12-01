@@ -1168,6 +1168,7 @@ class Notificacao(db.Model):
     preventiva_plano_id = db.Column(db.Integer, db.ForeignKey("preventiva_planos.id", ondelete="CASCADE"), index=True)
     chave_preventiva = db.Column(db.String(100), unique=True, index=True)
     checklist_veiculo_id = db.Column(db.Integer, db.ForeignKey("checklists_semanais_veiculo.id", ondelete="CASCADE"), index=True)
+    semana_lembrete_checklist = db.Column(db.Date)
 
     criada_em = db.Column(
         db.DateTime,
@@ -1179,7 +1180,10 @@ class Notificacao(db.Model):
     lida_em = db.Column(db.DateTime, index=True)
     apagada_em = db.Column(db.DateTime, index=True)
 
-    __table_args__ = (db.UniqueConstraint("usuario_id", "checklist_veiculo_id", name="uq_notificacao_usuario_checklist_veiculo"),)
+    __table_args__ = (
+        db.UniqueConstraint("usuario_id", "checklist_veiculo_id", name="uq_notificacao_usuario_checklist_veiculo"),
+        db.Index("uq_notificacao_lembrete_checklist_semanal", "usuario_id", "semana_lembrete_checklist", unique=True),
+    )
 
     @hybrid_property
     def urgencia_checklist(self):

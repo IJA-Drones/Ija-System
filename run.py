@@ -28,10 +28,14 @@ app = create_app()
 
 
 if __name__ == "__main__":
+    from app.modules.piloto_checklists.lembretes import agendar_lembretes_checklist
+
     if os.getenv("IJA_CREATE_ALL") == "1":
         with app.app_context():
             db.create_all()
 
     debug = _env_flag("FLASK_DEBUG", default=True)
     use_reloader = _env_flag("FLASK_USE_RELOADER", default=False)
+    if not use_reloader or os.environ.get("WERKZEUG_RUN_MAIN") == "true":
+        agendar_lembretes_checklist(app)
     app.run(host="0.0.0.0", port=5001, debug=debug, use_reloader=use_reloader)

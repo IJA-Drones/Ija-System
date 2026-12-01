@@ -130,7 +130,7 @@
       <div class="topic-divider">Itens de manutencao preventiva</div>
       <div class="check-grid">
         {{ bool_choice('limpador_parabrisa', 'Limpador parabrisa', 'group_manutencao') }}
-        {{ bool_choice('agua_radiador', 'Agua do radiador', 'group_manutencao') }}
+        {{ bool_choice('agua_radiador', rotulo_arrefecimento, 'group_manutencao', *opcoes_arrefecimento) }}
         {{ bool_choice('fluido_freio', 'Fluido de freio', 'group_manutencao') }}
         {{ bool_choice('oleo_motor', 'Oleo do motor', 'group_manutencao') }}
       </div>
