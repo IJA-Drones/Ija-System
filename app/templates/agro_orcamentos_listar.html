@@ -383,7 +383,7 @@
 
               <dl class="agro-detail-list agro-detail-list-inline">
                 <div>
-                  <dt>Preço base</dt>
+                  <dt>Total do orçamento</dt>
                   <dd>{{ orcamento.valor_total_calculado|currencybr or "-" }}</dd>
                 </div>
                 <div>
@@ -397,6 +397,17 @@
                 <div>
                   <dt>Pulverização adicional / ha</dt>
                   <dd>{{ orcamento.preco_pulverizacao_adicional|currencybr if orcamento.inclui_pulverizacao_adicional else "-" }}</dd>
+                </div>
+                <div>
+                  <dt>Deslocamento</dt>
+                  <dd>
+                    {% if orcamento.deslocamento_habilitado %}
+                      {{ orcamento.deslocamento_valor_km|currencybr }}/km × {{ orcamento.deslocamento_km|string|replace('.', ',') }} km =
+                    {% else %}
+                      Sem cobrança ·
+                    {% endif %}
+                    {{ orcamento.deslocamento_total|currencybr }}
+                  </dd>
                 </div>
               </dl>
             </section>

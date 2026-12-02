@@ -1,6 +1,9 @@
 import time
+from decimal import Decimal
+from io import BytesIO
 
 import pytest
+from pypdf import PdfReader
 from sqlalchemy.exc import IntegrityError
 from werkzeug.exceptions import InternalServerError
 
@@ -63,6 +66,50 @@ def client(app):
         session.update(_user_id="1", _fresh=True)
         session[SESSION_KEY] = {"csrf": "test-token", "created_at": now, "last_activity": now}
     return client
+
+
+def test_deslocamento_do_orcamento_no_pdf_e_no_total_do_contrato(app, client):
+    form = {
+        "cliente_nome": "Cliente teste", "nome_fazenda": "Fazenda teste",
+        "servico": "Pulverização", "area_ha": "58,86", "preco_pulverizacao": "160,00",
+        "inicio_aplicacao_prevista": "2026-12-07", "fim_aplicacao_prevista": "2026-12-11",
+        "cep": "01000-000", "logradouro": "Rua teste", "numero": "10", "bairro": "Centro",
+        "cidade": "São Paulo", "uf": "SP", "deslocamento_habilitado": "SIM",
+        "deslocamento_valor_km": "3,25", "deslocamento_km": "42,50",
+        "deslocamento_total": "999,00", "valor_total_calculado": "0,01",
+    }
+    assert client.post("/agro/orcamentos/cadastrar", data=form).status_code == 302
+    with app.app_context():
+        orcamento = OrcamentoAgro.query.order_by(OrcamentoAgro.id.desc()).first()
+        url = f"/agro/orcamentos/{orcamento.id}"
+        assert orcamento.deslocamento_total == Decimal("138.13")
+        assert orcamento.preco_base == orcamento.valor_total_calculado == Decimal("9555.73")
+
+    def ler_proposta():
+        response = client.get(f"{url}/pdf")
+        assert response.mimetype == "application/pdf"
+        texto = " ".join(pagina.extract_text() for pagina in PdfReader(BytesIO(response.data)).pages)
+        return " ".join(texto.split()).split("Observação comercial", 1)
+
+    composicao, observacoes = ler_proposta()
+    assert "Deslocamento" in composicao
+    assert "R$ 3,25 por km x 42,5 km = R$ 138,13" in composicao
+    assert "R$ 9.555,73" in composicao and "Deslocamento;" in observacoes
+    contrato = client.get(f"{url}/contrato").get_data(as_text=True)
+    assert 'name="valor_total" value="R$ 9.555,73"' in contrato
+
+    invalido = {**form, "deslocamento_valor_km": "-1,50", "deslocamento_km": ""}
+    resposta = client.post(f"{url}/editar", data=invalido)
+    assert resposta.status_code == 200
+    assert "Informe um valor por km" in resposta.get_data(as_text=True)
+    assert "Informe a distância em km" in resposta.get_data(as_text=True)
+    with app.app_context():
+        assert db.session.get(OrcamentoAgro, orcamento.id).deslocamento_total == Decimal("138.13")
+
+    assert client.post(f"{url}/editar", data={**form, "deslocamento_habilitado": "NAO"}).status_code == 302
+    composicao, observacoes = ler_proposta()
+    assert "Deslocamento" in composicao and "Sem cobrança" in composicao and "R$ 0,00" in composicao
+    assert "R$ 9.417,60" in composicao and "Deslocamento" not in observacoes
 
 
 @pytest.mark.parametrize(("budget_id", "team_id"), [(1, None), (2, 1)])

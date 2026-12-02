@@ -56,7 +56,7 @@ from app.modules.agro.finance_tax_form import (
     impostos_por_parcela,
     preparar_impostos,
 )
-from app.shared.finance_values import IMPOSTOS, LIMITE_MONETARIO, calcular_baixa, total_retido, valor_monetario
+from app.shared.finance_values import IMPOSTOS, LIMITE_MONETARIO, calcular_baixa, decimal_br, total_retido, valor_monetario
 from app.modules.agro.service import (
     SaldoBancarioForaDoLimite,
     agro_bool_label,
@@ -1411,6 +1411,10 @@ def _normalize_orcamento_form(form_source):
         "preco_mapeamento": (form_source.get("preco_mapeamento") or "").strip(),
         "preco_pulverizacao": (form_source.get("preco_pulverizacao") or "").strip(),
         "preco_pulverizacao_adicional": (form_source.get("preco_pulverizacao_adicional") or "").strip(),
+        "deslocamento_habilitado": (form_source.get("deslocamento_habilitado") or "NAO").strip().upper(),
+        "deslocamento_valor_km": (form_source.get("deslocamento_valor_km") or "").strip(),
+        "deslocamento_km": (form_source.get("deslocamento_km") or "").strip(),
+        "deslocamento_total": format_currency_br(0),
         "valor_total_calculado": (form_source.get("valor_total_calculado") or "").strip(),
         "cep": format_cep(form_source.get("cep") or ""),
         "logradouro": (form_source.get("logradouro") or "").strip(),
@@ -2946,6 +2950,19 @@ def _validate_orcamento_form(form):
     if preco_pulverizacao_adicional is None or not pulverizacao_adicional_ativa:
         preco_pulverizacao_adicional = Decimal("0")
 
+    deslocamento_habilitado = form["deslocamento_habilitado"] == "SIM"
+    deslocamento_valor_km = deslocamento_km = Decimal("0")
+    if deslocamento_habilitado:
+        deslocamento_valor_km = valor_monetario(form["deslocamento_valor_km"])
+        deslocamento_km = decimal_br(form["deslocamento_km"])
+        if not deslocamento_valor_km or deslocamento_valor_km > LIMITE_MONETARIO:
+            errors["deslocamento_valor_km"] = "Informe um valor por km maior que zero, com até duas casas decimais."
+            deslocamento_valor_km = Decimal("0")
+        if not deslocamento_km or deslocamento_km > LIMITE_MONETARIO:
+            errors["deslocamento_km"] = "Informe a distância em km maior que zero, com até duas casas decimais."
+            deslocamento_km = Decimal("0")
+    deslocamento_total = OrcamentoAgro.calcular_valor_item(deslocamento_km, deslocamento_valor_km)
+    form["deslocamento_total"] = format_currency_br(deslocamento_total)
     valor_total_calculado = OrcamentoAgro.calcular_valor_total(
         area_ha,
         preco_pulverizacao,
@@ -2953,6 +2970,7 @@ def _validate_orcamento_form(form):
         mapeamento_ativo=mapeamento_ativo,
         preco_pulverizacao_adicional=preco_pulverizacao_adicional,
         pulverizacao_adicional_ativa=pulverizacao_adicional_ativa,
+        deslocamento_total=deslocamento_total,
     )
 
     if (
@@ -2960,9 +2978,11 @@ def _validate_orcamento_form(form):
         and area_ha > 0
         and "preco_mapeamento" not in errors
         and "preco_pulverizacao" not in errors
-        and valor_total_calculado <= 0
+        and valor_total_calculado <= deslocamento_total
     ):
         errors["valor_total_calculado"] = "Informe valores por hectare maiores que zero para calcular o orcamento."
+    elif valor_total_calculado > LIMITE_MONETARIO:
+        errors["valor_total_calculado"] = "O valor total do orçamento ultrapassa R$ 9.999.999.999,99."
 
     if len(form["cultura"]) > 100:
         errors["cultura"] = "Cultura deve ter no maximo 100 caracteres."
@@ -2996,6 +3016,9 @@ def _validate_orcamento_form(form):
         preco_mapeamento,
         preco_pulverizacao,
         preco_pulverizacao_adicional,
+        deslocamento_habilitado,
+        deslocamento_valor_km,
+        deslocamento_km,
         mapeamento_ativo,
         possui_produto_aplicado,
         inicio_aplicacao_prevista,
@@ -3045,7 +3068,7 @@ def _normalize_contrato_form(form_source):
     }
 
 
-def _validate_contrato_form(form):
+def _validate_contrato_form(form, *, deslocamento_total):
     errors = {}
 
     for field, label in (
@@ -3112,7 +3135,7 @@ def _validate_contrato_form(form):
         + (valor_pulverizacao_adicional_ha or 0)
     )
     if valor_total is None and area_contratada_decimal is not None and valores_por_ha > 0:
-        valor_total = area_contratada_decimal * valores_por_ha
+        valor_total = area_contratada_decimal * valores_por_ha + deslocamento_total
 
     if form["valor_total"] and valor_total is None:
         errors["valor_total"] = "Informe um valor monetario valido. Ex.: 1500,00"
@@ -4750,6 +4773,9 @@ def register_routes(bp):
                 preco_mapeamento,
                 preco_pulverizacao,
                 preco_pulverizacao_adicional,
+                deslocamento_habilitado,
+                deslocamento_valor_km,
+                deslocamento_km,
                 mapeamento_ativo,
                 possui_produto_aplicado,
                 inicio_aplicacao_prevista,
@@ -4791,6 +4817,9 @@ def register_routes(bp):
                 preco_mapeamento=preco_mapeamento,
                 preco_pulverizacao=preco_pulverizacao,
                 preco_pulverizacao_adicional=preco_pulverizacao_adicional,
+                deslocamento_habilitado=deslocamento_habilitado,
+                deslocamento_valor_km=deslocamento_valor_km,
+                deslocamento_km=deslocamento_km,
                 possui_produto_aplicado=possui_produto_aplicado,
                 produto_aplicado_receituario=form["produto_aplicado_receituario"] or None,
                 inicio_aplicacao_prevista=inicio_aplicacao_prevista,
@@ -4871,6 +4900,9 @@ def register_routes(bp):
                 preco_mapeamento,
                 preco_pulverizacao,
                 preco_pulverizacao_adicional,
+                deslocamento_habilitado,
+                deslocamento_valor_km,
+                deslocamento_km,
                 mapeamento_ativo,
                 possui_produto_aplicado,
                 inicio_aplicacao_prevista,
@@ -4914,6 +4946,9 @@ def register_routes(bp):
             orcamento.preco_mapeamento = preco_mapeamento
             orcamento.preco_pulverizacao = preco_pulverizacao
             orcamento.preco_pulverizacao_adicional = preco_pulverizacao_adicional
+            orcamento.deslocamento_habilitado = deslocamento_habilitado
+            orcamento.deslocamento_valor_km = deslocamento_valor_km
+            orcamento.deslocamento_km = deslocamento_km
             orcamento.possui_produto_aplicado = possui_produto_aplicado
             orcamento.produto_aplicado_receituario = form["produto_aplicado_receituario"] or None
             orcamento.inicio_aplicacao_prevista = inicio_aplicacao_prevista
@@ -4976,6 +5011,10 @@ def register_routes(bp):
             "preco_mapeamento": format_currency_br(orcamento.preco_mapeamento),
             "preco_pulverizacao": format_currency_br(orcamento.preco_pulverizacao),
             "preco_pulverizacao_adicional": format_currency_br(orcamento.preco_pulverizacao_adicional),
+            "deslocamento_habilitado": "SIM" if orcamento.deslocamento_habilitado else "NAO",
+            "deslocamento_valor_km": format_currency_br(orcamento.deslocamento_valor_km) if orcamento.deslocamento_habilitado else "",
+            "deslocamento_km": _format_decimal_br_value(orcamento.deslocamento_km) if orcamento.deslocamento_habilitado else "",
+            "deslocamento_total": format_currency_br(orcamento.deslocamento_total),
             "valor_total_calculado": format_currency_br(orcamento.valor_total_calculado),
             "cep": format_cep(orcamento.cep or ""),
             "logradouro": orcamento.logradouro or "",
@@ -5244,7 +5283,7 @@ def register_routes(bp):
                 prazo_inicio_dias,
                 prazo_pagamento_dias,
                 data_assinatura,
-            ) = _validate_contrato_form(form)
+            ) = _validate_contrato_form(form, deslocamento_total=orcamento.deslocamento_total)
 
             if errors:
                 flash("Corrija os campos destacados do contrato agro.", "warning")

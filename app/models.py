@@ -1340,6 +1340,9 @@ class OrcamentoAgro(db.Model):
     preco_mapeamento = db.Column("preco_monitoramento", db.Numeric(12, 2), nullable=False, default=0)
     preco_pulverizacao = db.Column(db.Numeric(12, 2), nullable=False, default=0)
     preco_pulverizacao_adicional = db.Column(db.Numeric(12, 2), nullable=False, default=0)
+    deslocamento_habilitado = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
+    deslocamento_valor_km = db.Column(db.Numeric(12, 2), nullable=False, default=0, server_default="0")
+    deslocamento_km = db.Column(db.Numeric(12, 2), nullable=False, default=0, server_default="0")
     drone_agro_id = db.Column(db.Integer, db.ForeignKey("equipamentos_agro.id"), nullable=True, index=True)
     drone_mapeamento_agro_id = db.Column(db.Integer, db.ForeignKey("equipamentos_agro.id"), nullable=True, index=True)
     drone_tipo = db.Column(db.String(50))
@@ -1431,8 +1434,9 @@ class OrcamentoAgro(db.Model):
         mapeamento_ativo=False,
         preco_pulverizacao_adicional=0,
         pulverizacao_adicional_ativa=False,
+        deslocamento_total=0,
     ):
-        total = cls.calcular_valor_item(area_ha, preco_pulverizacao)
+        total = cls.calcular_valor_item(area_ha, preco_pulverizacao) + deslocamento_total
         if mapeamento_ativo:
             total += cls.calcular_valor_item(area_ha, preco_mapeamento)
         if pulverizacao_adicional_ativa:
@@ -1503,6 +1507,12 @@ class OrcamentoAgro(db.Model):
         return self.calcular_valor_item(self.area_ha, self.preco_pulverizacao_adicional)
 
     @property
+    def deslocamento_total(self):
+        if not self.deslocamento_habilitado:
+            return Decimal("0.00")
+        return self.calcular_valor_item(self.deslocamento_km, self.deslocamento_valor_km)
+
+    @property
     def valor_total_calculado(self):
         return self.calcular_valor_total(
             self.area_ha,
@@ -1513,6 +1523,7 @@ class OrcamentoAgro(db.Model):
                 self.preco_pulverizacao_adicional if self.inclui_pulverizacao_adicional else 0
             ),
             pulverizacao_adicional_ativa=self.inclui_pulverizacao_adicional,
+            deslocamento_total=self.deslocamento_total,
         )
 
 
