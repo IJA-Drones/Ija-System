@@ -259,9 +259,9 @@
 
           <div class="col-md-2">
             <label class="form-label fw-bold small text-muted">Valor total *</label>
-            <input type="text" name="valor_total" value="{{ form.get('valor_total', '') }}" class="form-control {% if errors.get('valor_total') %}is-invalid{% endif %}" placeholder="R$ 0,00" required>
+            <input type="text" name="valor_total" value="{{ form.get('valor_total', '') }}" data-deslocamento="{{ orcamento.deslocamento_total }}" class="form-control {% if errors.get('valor_total') %}is-invalid{% endif %}" placeholder="R$ 0,00" required>
             {% if errors.get('valor_total') %}<div class="invalid-feedback">{{ errors.get('valor_total') }}</div>{% endif %}
-            <div class="form-text">Preenchido automaticamente por área x valores por ha.</div>
+            <div class="form-text">Preenchido automaticamente por área × valores por ha{% if orcamento.deslocamento_habilitado %}, mais {{ orcamento.deslocamento_total|currencybr }} de deslocamento{% endif %}.</div>
           </div>
         </div>
 
@@ -387,7 +387,7 @@
       return;
     }
 
-    const total = area * (valorMap + valorPulv + valorPulvAdicional);
+    const total = area * (valorMap + valorPulv + valorPulvAdicional) + Number(totalInput.dataset.deslocamento);
     totalInput.value = total.toLocaleString("pt-BR", {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
@@ -408,8 +408,6 @@
     if (!isVisible) {
       valorAdicionalInput.value = "";
     }
-
-    calculateValorTotal();
   }
 
   document.querySelectorAll('input[name="contratante_cep"], input[name="propriedade_cep"]').forEach((input) => {
@@ -418,7 +416,10 @@
     });
   });
 
-  document.getElementById("cultura_alternativa")?.addEventListener("input", syncPulverizacaoAdicionalVisibility);
+  document.getElementById("cultura_alternativa")?.addEventListener("input", () => {
+    syncPulverizacaoAdicionalVisibility();
+    calculateValorTotal();
+  });
 
   document.querySelectorAll('input[name="valor_total"], input[name="valor_mapeamento_ha"], input[name="valor_pulverizacao_ha"], input[name="valor_pulverizacao_adicional_ha"]').forEach((input) => {
     input.addEventListener("input", (event) => {
@@ -437,6 +438,5 @@
   }
 
   syncPulverizacaoAdicionalVisibility();
-  calculateValorTotal();
 </script>
 {% endblock %}

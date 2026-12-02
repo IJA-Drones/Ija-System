@@ -6,17 +6,22 @@ IMPOSTOS = ("PIS", "COFINS", "CSLL", "IR", "ISS", "INSS")
 
 
 LIMITE_MONETARIO = Decimal("9999999999.99")
-_MOEDA_BR = re.compile(r"(?:[0-9]+|[0-9]{1,3}(?:\.[0-9]{3})+)(?:,[0-9]{1,2})?")
+_DECIMAL_BR = re.compile(r"(?:[0-9]+|[0-9]{1,3}(?:\.[0-9]{3})+)(?:,[0-9]{1,2})?")
+
+
+def decimal_br(texto):
+    """Quantidade não negativa com até duas casas decimais."""
+    texto = (texto or "").strip()
+    if re.fullmatch(r"[0-9]+\.[0-9]{1,2}", texto):
+        return Decimal(texto)
+    if _DECIMAL_BR.fullmatch(texto):
+        return Decimal(texto.replace(".", "").replace(",", "."))
+    return None
 
 
 def valor_monetario(texto):
     """Valores não negativos em reais, com até duas casas decimais."""
-    texto = (texto or "").strip().removeprefix("R$").strip()
-    if re.fullmatch(r"[0-9]+\.[0-9]{1,2}", texto):
-        return Decimal(texto)
-    if _MOEDA_BR.fullmatch(texto):
-        return Decimal(texto.replace(".", "").replace(",", "."))
-    return None
+    return decimal_br((texto or "").strip().removeprefix("R$"))
 
 
 def total_retido(impostos):

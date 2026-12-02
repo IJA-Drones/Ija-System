@@ -393,6 +393,16 @@ def _build_service_line_items(orcamento):
     if not line_items:
         line_items.append(("Serviço contratado", orcamento.servico or "Não informado"))
 
+    if orcamento.deslocamento_habilitado:
+        distancia = _format_decimal_report(orcamento.deslocamento_km, "km")
+        deslocamento = (
+            f"{_money(orcamento.deslocamento_valor_km)} por km x "
+            f"{distancia} = {_money(orcamento.deslocamento_total)}"
+        )
+    else:
+        deslocamento = "Sem cobrança (R$ 0,00)"
+    line_items.append(("Deslocamento", deslocamento))
+
     return line_items
 
 
@@ -400,7 +410,7 @@ def _service_breakdown_table(line_items, total_value, item_label_style, item_val
     rows = [[_paragraph(label, item_label_style), _paragraph(value, item_value_style)] for label, value in line_items]
     rows.append([_paragraph("Total da proposta", total_label_style), _paragraph(_money(total_value), total_value_style)])
 
-    table = Table(rows, colWidths=[112 * mm, 53 * mm])
+    table = Table(rows, colWidths=[77 * mm, 88 * mm])
     total_row = len(rows) - 1
     table.setStyle(
         TableStyle(
@@ -773,6 +783,8 @@ def build_orcamento_agro_pdf(orcamento):
         "- Aplicação;",
         "- Relatório final de pulverização",
     ]
+    if orcamento.deslocamento_habilitado:
+        included_services.insert(0, "- Deslocamento;")
     included_deadlines = [
         "- Agendamento Pulverização;",
         "- Envio do relatório de pulverização (Até 30 dias úteis);",

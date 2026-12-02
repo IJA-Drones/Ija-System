@@ -256,8 +256,48 @@
             {% endif %}
           </div>
 
+          {% set cobrar_deslocamento = form.get('deslocamento_habilitado') == 'SIM' %}
+          <div class="col-12">
+            <div class="form-check form-switch">
+              <input type="checkbox" role="switch" id="deslocamento_habilitado" name="deslocamento_habilitado"
+                     value="SIM" class="form-check-input" {% if cobrar_deslocamento %}checked{% endif %}>
+              <label for="deslocamento_habilitado" class="form-check-label fw-bold">Cobrar deslocamento</label>
+            </div>
+          </div>
           <div class="col-md-4">
-            <label class="form-label fw-bold small text-muted">
+            <label for="deslocamento_valor_km" class="form-label fw-bold small text-muted">
+              <i class="bi bi-cash me-1 text-primary"></i> Valor por km (R$)
+            </label>
+            <input type="text" inputmode="decimal" id="deslocamento_valor_km" name="deslocamento_valor_km"
+                   class="form-control {% if errors.get('deslocamento_valor_km') %}is-invalid{% endif %}"
+                   value="{{ form.get('deslocamento_valor_km', '') }}" placeholder="Ex.: 2,50"
+                   {{ 'required' if cobrar_deslocamento else 'disabled' }}>
+            {% if errors.get('deslocamento_valor_km') %}
+              <div class="invalid-feedback">{{ errors.deslocamento_valor_km }}</div>
+            {% endif %}
+          </div>
+          <div class="col-md-4">
+            <label for="deslocamento_km" class="form-label fw-bold small text-muted">
+              <i class="bi bi-signpost me-1 text-primary"></i> Km rodados
+            </label>
+            <input type="text" inputmode="decimal" id="deslocamento_km" name="deslocamento_km"
+                   class="form-control {% if errors.get('deslocamento_km') %}is-invalid{% endif %}"
+                   value="{{ form.get('deslocamento_km', '') }}" placeholder="Ex.: 120,50"
+                   {{ 'required' if cobrar_deslocamento else 'disabled' }}>
+            {% if errors.get('deslocamento_km') %}
+              <div class="invalid-feedback">{{ errors.deslocamento_km }}</div>
+            {% endif %}
+          </div>
+          <div class="col-md-4">
+            <label for="deslocamento_total" class="form-label fw-bold small text-muted">
+              <i class="bi bi-calculator me-1 text-primary"></i> Total do deslocamento
+            </label>
+            <input type="text" id="deslocamento_total" class="form-control" readonly
+                   value="{{ form.get('deslocamento_total') or 'R$ 0,00' }}">
+          </div>
+
+          <div class="col-md-4">
+            <label for="valor_total_calculado" class="form-label fw-bold small text-muted">
               <i class="bi bi-calculator-fill me-1 text-primary"></i> Total calculado
             </label>
             <input
@@ -633,6 +673,12 @@
 <script>
   const dronesAgroMeta = {{ drones_agro_meta|tojson }};
   const dronesMapeamentoAgroMeta = {{ drones_mapeamento_agro_meta|tojson }};
+  const cobrarDeslocamento = document.getElementById("deslocamento_habilitado");
+  const precoKmInput = document.getElementById("deslocamento_valor_km");
+  const kmInput = document.getElementById("deslocamento_km");
+  const totalDeslocamentoInput = document.getElementById("deslocamento_total");
+  const moedaBr = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
+  const limiteCentavosOrcamento = 999_999_999_999;
 
   function onlyDigits(value) {
     return (value || "").replace(/\D/g, "");
@@ -694,6 +740,51 @@
     return servico === "Mapeamento" || servico === "Mapeamento e pulverização";
   }
 
+  function parseValorDeslocamento(value) {
+    const text = value.trim();
+    let normalized = text;
+    if (!/^\d+\.\d{1,2}$/.test(text)) {
+      if (!/^(?:\d+|\d{1,3}(?:\.\d{3})+)(?:,\d{1,2})?$/.test(text)) return null;
+      normalized = text.replace(/\./g, "").replace(",", ".");
+    }
+    const number = Number(normalized);
+    return number > 0 && number <= limiteCentavosOrcamento / 100 ? number : null;
+  }
+
+  function calcularCentavosItem(quantidade, preco) {
+    const centesimos = Math.round(quantidade * 100);
+    const centavos = Math.round(preco * 100);
+    return Math.round(centesimos * centavos / 100);
+  }
+
+  function atualizarTotalDeslocamento() {
+    if (!cobrarDeslocamento.checked) {
+      totalDeslocamentoInput.value = moedaBr.format(0);
+      return 0;
+    }
+    const km = parseValorDeslocamento(kmInput.value);
+    const precoKm = parseValorDeslocamento(precoKmInput.value.trim().replace(/^R\$\s*/, ""));
+    if (km === null || precoKm === null) {
+      totalDeslocamentoInput.value = "";
+      return null;
+    }
+    const centavos = calcularCentavosItem(km, precoKm);
+    if (centavos > limiteCentavosOrcamento) {
+      totalDeslocamentoInput.value = "";
+      return null;
+    }
+    totalDeslocamentoInput.value = moedaBr.format(centavos / 100);
+    return centavos;
+  }
+
+  function atualizarCamposDeslocamento() {
+    for (const campo of [precoKmInput, kmInput]) {
+      campo.disabled = !cobrarDeslocamento.checked;
+      campo.required = cobrarDeslocamento.checked;
+    }
+    calculateValorTotal();
+  }
+
   function orcamentoServicoIncluiPulverizacao() {
     return true;
   }
@@ -743,16 +834,20 @@
       ? (parseDecimalBr(pulverizacaoAdicionalInput.value) || 0)
       : 0;
 
-    if (area === null || area <= 0 || (valorMap <= 0 && valorPulv <= 0 && valorPulvAdicional <= 0)) {
+    const deslocamentoCentavos = atualizarTotalDeslocamento();
+    const temPrecoServico = valorMap > 0 || valorPulv > 0 || valorPulvAdicional > 0;
+    if (deslocamentoCentavos === null || area === null || area <= 0 || !temPrecoServico) {
       totalInput.value = "";
       return;
     }
 
-    const total = area * (valorMap + valorPulv + valorPulvAdicional);
-    totalInput.value = total.toLocaleString("pt-BR", {
+    const servicosCentavos = [valorMap, valorPulv, valorPulvAdicional]
+      .reduce((soma, preco) => soma + calcularCentavosItem(area, preco), 0);
+    const totalCentavos = servicosCentavos + deslocamentoCentavos;
+    totalInput.value = totalCentavos <= limiteCentavosOrcamento ? (totalCentavos / 100).toLocaleString("pt-BR", {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
-    });
+    }) : "";
   }
 
   function syncDronePreview() {
@@ -941,6 +1036,9 @@
   document.getElementById("inicio_aplicacao_prevista")?.addEventListener("change", calculateApplicationDays);
   document.getElementById("fim_aplicacao_prevista")?.addEventListener("change", calculateApplicationDays);
   document.getElementById("area_ha")?.addEventListener("input", calculateValorTotal);
+  cobrarDeslocamento.addEventListener("change", atualizarCamposDeslocamento);
+  precoKmInput.addEventListener("input", calculateValorTotal);
+  kmInput.addEventListener("input", calculateValorTotal);
 
   ["preco_mapeamento", "preco_pulverizacao", "preco_pulverizacao_adicional"].forEach((fieldId) => {
     document.getElementById(fieldId)?.addEventListener("input", (event) => {
@@ -969,7 +1067,7 @@
     syncDroneMapeamentoVisibility();
     syncProdutoAplicadoVisibility();
     calculateApplicationDays();
-    calculateValorTotal();
+    atualizarCamposDeslocamento();
   });
 </script>
 {% endblock %}
