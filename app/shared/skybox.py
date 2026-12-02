@@ -3,7 +3,8 @@ import os
 import time
 import threading
 import uuid
-from urllib.parse import quote
+from urllib.parse import quote, unquote, urlsplit
+from xml.etree import ElementTree
 
 import requests
 from flask import Response, current_app, stream_with_context
@@ -16,6 +17,10 @@ STREAM_CHUNK_SIZE = 1024 * 1024
 
 
 class SkyboxError(RuntimeError):
+    pass
+
+
+class SkyboxFileNotFoundError(SkyboxError):
     pass
 
 
@@ -155,6 +160,72 @@ def remote_path_from_marker(value):
     return _clean_remote_path(value[len(SKYBOX_MARKER_PREFIX):])
 
 
+def _skybox_folder_entries(folder):
+    """Return immediate names, or None when WebDAV cannot confirm a complete listing."""
+    with _request(
+        "PROPFIND", folder, headers={"Depth": "1", "Content-Type": "application/xml"},
+        data=b'<propfind xmlns="DAV:"><prop><resourcetype/></prop></propfind>',
+        timeout=(2, 3), allow_redirects=False,
+    ) as response:
+        if response.status_code in (404, 410):
+            return set()
+        if response.status_code != 207:
+            return None
+        root = ElementTree.fromstring(response.content)
+    if root.tag != "{DAV:}multistatus":
+        return None
+
+    expected_parent = unquote(urlsplit(_remote_url(folder)).path).rstrip("/")
+    parent_seen = False
+    names = set()
+    for item in root.findall("{DAV:}response"):
+        href = item.findtext("{DAV:}href")
+        resource_type = None
+        for propstat in item.findall("{DAV:}propstat"):
+            status = (propstat.findtext("{DAV:}status") or "").split()
+            if status[1:2] == ["200"]:
+                resource_type = propstat.find("{DAV:}prop/{DAV:}resourcetype")
+                if resource_type is not None:
+                    break
+        if not href or resource_type is None:
+            return None
+        path = unquote(urlsplit(href).path, errors="strict").rstrip("/")
+        if path == expected_parent:
+            parent_seen = resource_type.find("{DAV:}collection") is not None
+        else:
+            parent, _, name = path.rpartition("/")
+            if parent != expected_parent:
+                return None
+            names.add(name)
+    return names if parent_seen else None
+
+
+def missing_skybox_files(markers):
+    """Find missing files with one metadata request per distinct parent directory."""
+    if not skybox_enabled():
+        return set()
+    folders = {}
+    for marker in markers:
+        if not is_skybox_path(marker):
+            continue
+        try:
+            path = remote_path_from_marker(marker)
+        except SkyboxError:
+            continue
+        folder, _, name = path.rpartition("/")
+        if name:
+            folders.setdefault(folder, []).append((name, marker))
+    missing = set()
+    for folder, entries in folders.items():
+        try:
+            names = _skybox_folder_entries(folder)
+        except (SkyboxError, requests.RequestException, ElementTree.ParseError, ValueError, LookupError):
+            continue
+        if names is not None:
+            missing.update(marker for name, marker in entries if name not in names)
+    return missing
+
+
 def upload_file_to_skybox(file_storage, remote_path, *, recoverable=True, reference_aliases=(), timeout=REQUEST_TIMEOUT):
     if not skybox_enabled():
         raise SkyboxError("Skybox nao esta configurado.")
@@ -248,9 +319,9 @@ def stream_skybox_file(value, range_header=None, *, as_attachment=False, conditi
             headers[header] = conditional_headers[header]
 
     upstream = _request("GET", remote_path, headers=headers, stream=True)
-    if upstream.status_code == 404:
+    if upstream.status_code in (404, 410):
         upstream.close()
-        raise SkyboxError("Arquivo nao encontrado no Skybox.")
+        raise SkyboxFileNotFoundError("Arquivo nao encontrado no Skybox.")
     if upstream.status_code == 304:
         upstream.close()
         response_headers = {"Cache-Control": "private, max-age=86400"}

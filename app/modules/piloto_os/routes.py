@@ -637,7 +637,8 @@ def _query_ordem_servico_for_upload(solicitacao_id, *, lock=False):
         .filter_by(solicitacao_id=solicitacao_id)
     )
     if lock:
-        query = query.with_for_update(of=OrdemServico)
+        # Another upload may have changed the row while this session sent its file.
+        query = query.populate_existing().with_for_update(of=OrdemServico)
     return query
 
 

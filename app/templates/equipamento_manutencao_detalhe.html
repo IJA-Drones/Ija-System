@@ -71,7 +71,15 @@
       <dt class="col-sm-4">Relato de entrada / avarias</dt><dd class="col-sm-8">{{ manutencao.avarias_identificadas or '-' }}</dd>
       <dt class="col-sm-4">Equipamento testado</dt><dd class="col-sm-8">{{ 'Sim' if manutencao.drone_testado else 'Não' }} — {{ manutencao.observacoes_teste or '' }}</dd>
       <dt class="col-sm-4">Imagens do ocorrido</dt><dd class="col-sm-8">
-        {% if imagens_manutencao %}<div class="d-flex flex-wrap gap-2">{% for imagem in imagens_manutencao %}<a href="{{ url_for('main.equipamento_manutencao_imagem', manutencao_id=manutencao.id, index=loop.index0) }}" target="_blank" rel="noopener"><img src="{{ url_for('main.equipamento_manutencao_imagem', manutencao_id=manutencao.id, index=loop.index0) }}" alt="Imagem do ocorrido {{ loop.index }}" loading="lazy" style="width:120px;height:90px;object-fit:cover" class="rounded border"></a>{% endfor %}</div>{% else %}-{% endif %}
+        <div class="d-flex flex-wrap gap-2" data-maintenance-gallery>
+          {% for index in indices_imagens %}
+            {% set photo_url = url_for('main.equipamento_manutencao_imagem', manutencao_id=manutencao.id, index=index) %}
+            <a href="{{ photo_url }}" target="_blank" rel="noopener"><img src="{{ photo_url }}"
+              alt="Imagem do ocorrido {{ loop.index }}" loading="lazy" width="120" height="90"
+              style="object-fit:cover" class="rounded border"></a>
+          {% endfor %}
+          <span data-empty-gallery {% if indices_imagens %}hidden{% endif %}>Nenhuma foto disponível.</span>
+        </div>
       </dd>
     </dl></div></div>
   {% if manutencao.pecas_avariadas %}<section class="card shadow-sm border-0 rounded-4 mb-4"><div class="card-body"><h5>Peças avariadas / com defeito</h5><p class="text-muted small">Diagnóstico de avarias, sem movimentação de estoque.</p><div class="table-responsive"><table class="table"><thead><tr><th>Peça avariada</th><th>Código DJI</th><th>Descrição da avaria</th></tr></thead><tbody>{% for row in manutencao.pecas_avariadas %}<tr><td>{{ row.nome }}</td><td>{{ row.codigo_dji or '-' }}</td><td class="os-history-text">{{ row.descricao }}</td></tr>{% endfor %}</tbody></table></div></div></section>{% endif %}
@@ -123,4 +131,8 @@
     </div>
   </div>
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/manutencao-galeria.js') }}" defer></script>
 {% endblock %}
