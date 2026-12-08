@@ -13,6 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from app.extensions import db
 from app.models import OrdemServico, OsAnaliseLarvascan, Solicitacao, Usuario
 from app.modules.gestao_ti.permissions import route_access, ui_url_allowed
+from app.modules.larvascan import openai_vision
 from app.modules.larvascan.training import (
     CLASSES, LOCAL_SOURCES, MAX_REVIEW_BODY, export_reviews, frame_time, read_json_object, store_review,
 )
@@ -34,7 +35,9 @@ MODEL_FILES = {
 RUNTIME_FILES = {f"vendor/{name}" for name in (
     "ort.wasm.min.mjs", "ort-wasm-simd-threaded.mjs", "ort-wasm-simd-threaded.wasm",
 )}
-ASSETS = MODEL_FILES | RUNTIME_FILES | {"detector-worker.js", "live.js", "workspace.js", "review.js"}
+ASSETS = MODEL_FILES | RUNTIME_FILES | {
+    "detector-worker.js", "live.js", "workspace.js", "review.js", "openai-live.js", "openai-video.js",
+}
 MIME_TYPES = {".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm"}
 
 
@@ -175,6 +178,7 @@ def register_routes(bp):
             search=search[:20],
             larva_visualizada_selecionada=larva_filter,
             review_url=_review_url("larvascan_review_local"),
+            openai_url=_openai_url(),
             error=error,
         )
 
@@ -189,7 +193,23 @@ def register_routes(bp):
                                history=[_summary(item) for item in records if item.fonte in sources],
                                central_url=url_for("main.larvascan_central"),
                                review_url=_review_url("larvascan_review_os", os_id=os_id),
+                               openai_url=_openai_url(),
                                can_save=ui_url_allowed(current_user, url_for("main.larvascan_save", os_id=os_id), "POST"))
+
+    @bp.post("/larvascan/openai", endpoint="larvascan_openai")
+    @login_required
+    def openai_analysis():
+        _require_access()
+        key = openai_vision.api_key()
+        if not key:
+            return jsonify(erro="Configure a chave da OpenAI no servidor para usar esta análise."), 503
+        try:
+            frames, detailed = openai_vision.frames_from_request()
+            response = jsonify(openai_vision.analyze(frames, key, detailed=detailed))
+            response.cache_control.no_store = True
+            return response
+        except openai_vision.AnalysisError as exc:
+            return jsonify(erro=str(exc)), exc.status
 
     @bp.post("/larvascan/treino/revisoes", endpoint="larvascan_review_local")
     @login_required
@@ -258,4 +278,11 @@ def register_routes(bp):
 
 def _review_url(endpoint, **params):
     url = url_for(f"main.{endpoint}", **params)
+    return url if ui_url_allowed(current_user, url, "POST") else None
+
+
+def _openai_url():
+    if not openai_vision.api_key():
+        return None
+    url = url_for("main.larvascan_openai")
     return url if ui_url_allowed(current_user, url, "POST") else None

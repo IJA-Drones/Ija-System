@@ -65,6 +65,7 @@ openai==2.30.0
 websockets==15.0.1
 openai-agents==0.13.5
 openai-guardrails==0.1.2
+opencv-python-headless==4.13.0.92
 openpyxl==3.1.5
 packaging==26.0
 paho-mqtt==2.1.0

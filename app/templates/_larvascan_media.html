@@ -3,6 +3,7 @@
     <video id="larvascan-video" controls controlslist="nofullscreen" muted playsinline preload="metadata" aria-label="{{ video_label }}" hidden></video>
     <img id="larvascan-photo" alt="{{ photo_alt }}" hidden>
     <canvas id="live-overlay" aria-hidden="true" hidden></canvas>
+    <canvas id="larvascan-openai-overlay" aria-hidden="true" hidden></canvas>
   </div>
 {%- endmacro %}
 
@@ -39,12 +40,40 @@
   </div>
 {%- endmacro %}
 
-{% macro render_workspace_script(sources=none, versions=none, history=none, save_url=none, review_url=none, group='') -%}
+{% macro render_openai_panel(openai_url) -%}
+  {% if openai_url %}
+    <section id="larvascan-openai" class="border-top pt-3 mt-3" aria-labelledby="larvascan-openai-title" hidden>
+      <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+        <div>
+          <h2 class="h6 mb-1" id="larvascan-openai-title">Análise com OpenAI</h2>
+          <p class="small text-muted mb-0">Envia quadros selecionados à OpenAI e consome tokens da API.</p>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+          <button type="button" id="larvascan-openai-video" class="btn btn-primary" aria-pressed="false" hidden>Analisar vídeo com OpenAI</button>
+          <button type="button" id="larvascan-openai-toggle" class="btn btn-outline-primary" aria-pressed="false">Ativar OpenAI</button>
+        </div>
+      </div>
+      <p id="larvascan-openai-video-status" class="small text-muted mt-2 mb-0" role="status"></p>
+      <select id="larvascan-openai-instantes" class="form-select form-select-sm mt-2" aria-label="Ir para uma marcação da OpenAI" hidden>
+        <option value="">Ir para um instante com marcações</option>
+      </select>
+      <p id="larvascan-openai-status" class="small text-muted mt-2 mb-0" role="status"></p>
+      <div id="larvascan-openai-result" class="mt-2" hidden>
+        <div class="small fw-semibold" id="larvascan-openai-summary"></div>
+        <p class="small mb-2" id="larvascan-openai-note"></p>
+        <canvas id="larvascan-openai-frame" class="larvascan-openai-frame rounded" role="img"
+                aria-label="Quadro analisado pela OpenAI com marcações aproximadas"></canvas>
+      </div>
+    </section>
+  {% endif %}
+{%- endmacro %}
+
+{% macro render_workspace_script(sources=none, versions=none, history=none, save_url=none, review_url=none, group='', openai_url=none) -%}
   <script id="larvascan-config" type="application/json">{{ dict(
       fontes=sources, modelos=versions, historico=history,
       statusUrl=url_for('main.larvascan_status'),
       workerUrl=url_for('main.larvascan_asset', asset='detector-worker.js'),
-      saveUrl=save_url, reviewUrl=review_url|default(none), reviewGroup=group
+      saveUrl=save_url, reviewUrl=review_url|default(none), reviewGroup=group, openaiUrl=openai_url
   ) | tojson }}</script>
   <script type="module" src="{{ url_for('main.larvascan_asset', asset='workspace.js') }}"></script>
 {%- endmacro %}

@@ -761,6 +761,9 @@
   "main.larvascan_status": {
     "GET": "prefeitura.relatorios.consultar"
   },
+  "main.larvascan_openai": {
+    "POST": "prefeitura.relatorios.consultar"
+  },
   "main.larvascan_asset": {
     "GET": "prefeitura.relatorios.consultar"
   },

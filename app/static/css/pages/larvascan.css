@@ -3,8 +3,8 @@
 .larvascan [role="status"]:empty, #live-counts:empty { display: none; }
 .larvascan-panel:hover { transform: none; }
 .larvascan-stage { height: clamp(14rem, 42vw, 34rem); overflow: hidden; position: relative; }
-.larvascan-stage video, .larvascan-stage img, #live-overlay { width: 100%; height: 100%; object-fit: contain; display: block; }
-#live-overlay { position: absolute; inset: 0; pointer-events: none; }
+.larvascan-stage video, .larvascan-stage img, #live-overlay, #larvascan-openai-overlay { width: 100%; height: 100%; object-fit: contain; display: block; }
+#live-overlay, #larvascan-openai-overlay { position: absolute; inset: 0; pointer-events: none; }
 .larvascan-stage:fullscreen { width: 100%; height: 100%; border-radius: 0 !important; }
 .larvascan .list-group-item {
   background: transparent;
@@ -64,3 +64,8 @@
 .larvascan-review-dialog:not([open]) { display: none; }
 .larvascan-review-frame { overflow: auto; max-height: 50vh; background: #101a22; }
 .larvascan-review-frame canvas { display: block; width: 100%; max-width: none; height: auto; touch-action: none; cursor: crosshair; }
+.larvascan-openai-frame {
+  display: block;
+  width: min(100%, 720px);
+  height: auto;
+}

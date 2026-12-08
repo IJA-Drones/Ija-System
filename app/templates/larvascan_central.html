@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_filters.html" import render_larva_visualizada_select %}
-{% from "_larvascan_media.html" import render_stage, render_live_tools, render_workspace_script, render_review_dialog %}
+{% from "_larvascan_media.html" import render_stage, render_live_tools, render_workspace_script, render_review_dialog, render_openai_panel %}
 
 {% block title %}Central LarvaScan | IJA System{% endblock %}
 
@@ -55,6 +55,7 @@
       </div>
       <select class="form-select w-auto mw-100 mb-2" id="larvascan-camera-device" aria-label="Dispositivo de vídeo" hidden></select>
       {{ render_live_tools(panel_class='larvascan-live-panel mt-2', review_url=review_url) }}
+      {{ render_openai_panel(openai_url) }}
       <p id="larvascan-media-message" class="small text-muted mt-2 mb-0" role="status"></p>
       <noscript><p>Ative o JavaScript para abrir o detector.</p></noscript>
     </div>
@@ -115,5 +116,5 @@
 
 {% block scripts %}
   {{ super() }}
-  {{ render_workspace_script(review_url=review_url) }}
+  {{ render_workspace_script(review_url=review_url, openai_url=openai_url) }}
 {% endblock %}

@@ -5,42 +5,102 @@ const labelStyles = {
 };
 // Uma marcação antiga fica desalinhada em vídeos em movimento, especialmente no drone.
 const maxLag = .6;
+const cameraLarvaLag = .75;
 const cameraAreaLifetime = 2;
-const sampleWidth = 48;
-const sampleHeight = 36;
+const sampleWidth = 96;
+const sampleHeight = 72;
+const motionReferenceSize = 1440;
+const motionReferenceInterval = 100;
 
 function sampleScene(context, source) {
   context.drawImage(source, 0, 0, sampleWidth, sampleHeight);
   const { data } = context.getImageData(0, 0, sampleWidth, sampleHeight);
   const luma = new Uint8Array(sampleWidth * sampleHeight);
+  let total = 0;
   for (let i = 0; i < luma.length; i++) {
     const rgb = 4 * i;
     luma[i] = (data[rgb] + 2 * data[rgb + 1] + data[rgb + 2]) / 4;
+    total += luma[i];
   }
-  return luma;
+  return { luma, mean: total / luma.length };
 }
 
 function matchScene(previous, current) {
-  const radius = 4;
-  let best = null;
+  const radius = 8;
+  const exposure = current.mean - previous.mean;
+  if (Math.abs(exposure) > 30) return null;
+  const costAt = (x, y) => {
+    let difference = 0;
+    let samples = 0;
+    for (let row = radius; row < sampleHeight - radius; row += 4) {
+      for (let col = radius; col < sampleWidth - radius; col += 4) {
+        difference += Math.abs(previous.luma[row * sampleWidth + col] -
+          current.luma[(row + y) * sampleWidth + col + x] + exposure);
+        samples++;
+      }
+    }
+    return difference / samples + .22 * (Math.abs(x) + Math.abs(y));
+  };
+  const still = costAt(0, 0);
+  if (still < 2) return { x: 0, y: 0 };
+  let best = { x: 0, y: 0, cost: still };
   for (let y = -radius; y <= radius; y++) {
     for (let x = -radius; x <= radius; x++) {
-      let difference = 0;
-      let samples = 0;
-      for (let row = radius; row < sampleHeight - radius; row += 3) {
-        for (let col = radius; col < sampleWidth - radius; col += 3) {
-          difference += Math.abs(previous[row * sampleWidth + col] - current[(row + y) * sampleWidth + col + x]);
-          samples++;
-        }
-      }
-      const error = difference / samples;
-      const cost = error + .35 * (Math.abs(x) + Math.abs(y));
-      if (!best || cost < best.cost) best = { x, y, cost, error };
+      const cost = costAt(x, y);
+      if (cost < best.cost) best = { x, y, cost };
     }
   }
-  // Um encaixe no limite da busca pode indicar que a câmera já saiu da região.
-  if (best.error > 12 || Math.abs(best.x) === radius || Math.abs(best.y) === radius) return null;
-  return best;
+  const { x, y, cost } = best;
+  if (cost > 12 || Math.abs(x) === radius || Math.abs(y) === radius) return null;
+  const refine = (before, after) => {
+    const curvature = before + after - 2 * cost;
+    return curvature > 0 ? Math.max(-.5, Math.min(.5, (before - after) / (2 * curvature))) : 0;
+  };
+  return { x: x + refine(costAt(x - 1, y), costAt(x + 1, y)), y: y + refine(costAt(x, y - 1), costAt(x, y + 1)) };
+}
+
+function translateBoxes(boxes, shift, { width, height }) {
+  const dx = shift.x * width / sampleWidth;
+  const dy = shift.y * height / sampleHeight;
+  return boxes.map(box => ({ ...box, x: box.x + dx, y: box.y + dy }));
+}
+
+function overlap(a, b) {
+  const width = Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x));
+  const height = Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
+  const intersection = width * height;
+  return intersection / (a.width * a.height + b.width * b.height - intersection);
+}
+
+function mergeCameraAreas(previous, incoming, time) {
+  const remaining = [...previous];
+  const updated = incoming.map(box => {
+    let match = -1;
+    let score = .45;
+    remaining.forEach((area, index) => {
+      const similarity = overlap(area, box);
+      if (similarity > score) {
+        score = similarity;
+        match = index;
+      }
+    });
+    const [area] = match >= 0 ? remaining.splice(match, 1) : [];
+    if (area?.label === 'agua_visivel' && box.label === 'possivel_acumulo') return area;
+    if (!area || area.label !== box.label) return { ...box, seenAt: time };
+    const smooth = key => .55 * area[key] + .45 * box[key];
+    return { ...box, x: smooth('x'), y: smooth('y'), width: smooth('width'), height: smooth('height'), seenAt: time };
+  });
+  return [...updated, ...remaining];
+}
+
+function visibleBoxes(boxes, { width, height }) {
+  return boxes.flatMap(box => {
+    const x = Math.max(0, box.x);
+    const y = Math.max(0, box.y);
+    const w = Math.min(width, box.x + box.width) - x;
+    const h = Math.min(height, box.y + box.height) - y;
+    return w > 0 && h > 0 ? [{ ...box, x, y, width: w, height: h }] : [];
+  });
 }
 
 export function createLiveMonitor(video, { statusUrl, workerUrl }) {
@@ -66,9 +126,57 @@ export function createLiveMonitor(video, { statusUrl, workerUrl }) {
   let experimental = false;
   let media = video;
   let sceneContext;
-  let cameraAreaFrame = null;
+  let cameraFrame = null;
   let cameraAreas = [];
+  let cameraLarvae = [];
   let lastSceneCheck = -Infinity;
+  let motionReferences = [];
+  let motionCapture = false;
+  let motionGeneration = 0;
+  let lastMotionCapture = -Infinity;
+
+  function clearMotionReferences() {
+    motionGeneration++;
+    for (const reference of motionReferences) reference.bitmap.close();
+    motionReferences = [];
+    lastMotionCapture = -Infinity;
+  }
+
+  function captureMotionReference(now, time) {
+    if (motionCapture || now - lastMotionCapture < motionReferenceInterval ||
+        motionReferences.at(-1)?.tempoVideo === time) return;
+    const { videoWidth, videoHeight } = video;
+    if (!videoWidth || !videoHeight) return;
+    const scale = Math.min(1, motionReferenceSize / Math.max(videoWidth, videoHeight));
+    const generation = motionGeneration;
+    const seek = seekVersion;
+    lastMotionCapture = now;
+    motionCapture = true;
+    // Guarda quadros intermediários enquanto o worker executa a detecção.
+    createImageBitmap(video, {
+      resizeWidth: Math.max(1, Math.round(videoWidth * scale)),
+      resizeHeight: Math.max(1, Math.round(videoHeight * scale)),
+      resizeQuality: 'medium',
+    }).then(bitmap => {
+      if (generation !== motionGeneration || Math.max(bitmap.width, bitmap.height) > motionReferenceSize) {
+        bitmap.close();
+        return;
+      }
+      motionReferences.push({ bitmap, tempoVideo: time, geracao: seek });
+      if (motionReferences.length > 3) motionReferences.shift().bitmap.close();
+    }).catch(() => {
+      // O worker ainda pode usar os quadros anteriores que já processou.
+    }).finally(() => { motionCapture = false; });
+  }
+
+  function takeMotionReference(request) {
+    const offset = reference => request.time - reference.tempoVideo;
+    const nearest = motionReferences.filter(reference => reference.geracao === request.seekVersion &&
+      offset(reference) >= .065 && offset(reference) <= .35).sort((a, b) =>
+      Math.abs(offset(a) - .16) - Math.abs(offset(b) - .16))[0];
+    if (nearest) motionReferences.splice(motionReferences.indexOf(nearest), 1);
+    return nearest;
+  }
 
   function draw() {
     const width = canvas.clientWidth;
@@ -82,9 +190,9 @@ export function createLiveMonitor(video, { statusUrl, workerUrl }) {
 
     context.setTransform(density, 0, 0, density, 0, 0);
     context.clearRect(0, 0, width, height);
-    const source = latest ?? cameraAreaFrame;
+    const source = cameraFrame ?? latest;
     if (!source) return;
-    const boxes = sceneContext ? [...cameraAreas, ...(latest?.boxes.filter(box => box.label === 'larva') ?? [])] : latest.boxes;
+    const boxes = cameraFrame ? visibleBoxes([...cameraAreas, ...cameraLarvae], source) : latest.boxes;
 
     const scale = Math.min(width / source.width, height / source.height);
     const padX = (width - source.width * scale) / 2;
@@ -118,13 +226,13 @@ export function createLiveMonitor(video, { statusUrl, workerUrl }) {
 
   function clearFrame(keepCameraAreas = false) {
     latest = null;
+    cameraLarvae = [];
     if (!keepCameraAreas) {
-      cameraAreaFrame = null;
+      cameraFrame = null;
       cameraAreas = [];
       lastSceneCheck = -Infinity;
     }
-    renderCounts();
-    draw();
+    refreshOverlay();
   }
 
   function stop(message) {
@@ -135,6 +243,7 @@ export function createLiveMonitor(video, { statusUrl, workerUrl }) {
     worker?.terminate();
     worker = null;
     pending = null;
+    clearMotionReferences();
     lastTime = -1;
     button.textContent = media === video ? 'Iniciar detecção' : 'Detectar na foto';
     button.setAttribute('aria-pressed', 'false');
@@ -145,25 +254,25 @@ export function createLiveMonitor(video, { statusUrl, workerUrl }) {
 
   function renderCounts() {
     const result = latest;
-    if (!result && !cameraAreas.length) {
+    const areas = cameraFrame ? visibleBoxes(cameraAreas, cameraFrame) : result?.boxes ?? [];
+    if (!result && !areas.length) {
       counts.textContent = '';
       return;
     }
-    const areas = sceneContext ? cameraAreas : result.boxes;
     const water = areas.filter(box => box.label === 'agua_visivel').length;
     const potential = areas.filter(box => box.label === 'possivel_acumulo').length;
-    const larvae = result?.boxes.filter(box => box.label === 'larva').length ?? 0;
+    const larvae = cameraFrame ? visibleBoxes(cameraLarvae, cameraFrame).length :
+      result?.boxes.filter(box => box.label === 'larva').length ?? 0;
     const parts = [`Água: ${water}`, `Possíveis acúmulos: ${potential}`];
     if (hasLarvaModel && closeup.checked) {
-      if (result?.examined) {
+      if (result?.tiles) {
         if (result.movimento) {
           parts.push(`Possíveis larvas em movimento: ${larvae}`);
           if (result.movimento.unavailable) parts.push('Comparação de movimento indisponível');
           else if (!result.movimento.hasReference) parts.push('Aguardando quadros para comparar');
           else if (result.movimento.candidates && !result.movimento.compared) parts.push('Movimento inconclusivo');
         } else parts.push(`Possíveis larvas: ${larvae}`);
-        if (!result.fallback) parts.push(`Áreas verificadas: ${result.examined}/${result.totalRegions ?? water}`);
-        parts.push(`Recortes no quadro: ${result.tiles}/${result.totalTiles}`);
+        parts.push(`Varredura do quadro: ${result.coverage}/${result.totalTiles} recortes`);
       } else {
         parts.push('Buscando larvas…');
       }
@@ -172,72 +281,92 @@ export function createLiveMonitor(video, { statusUrl, workerUrl }) {
     if (counts.textContent !== message) counts.textContent = message;
   }
 
-  function refreshCameraAreas() {
-    if (!cameraAreaFrame) return;
-    const { scene, time, width, height, boxes } = cameraAreaFrame;
-    if (video.currentTime - time > cameraAreaLifetime || width !== video.videoWidth || height !== video.videoHeight ||
-        video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
-      cameraAreaFrame = null;
-      cameraAreas = [];
+  function updateCameraFrame() {
+    const { currentTime: time, videoWidth: width, videoHeight: height } = video;
+    if (cameraFrame?.time === time && cameraFrame.width === width && cameraFrame.height === height) return;
+    const scene = sampleScene(sceneContext, video);
+    const next = { scene, time, width, height };
+    const shift = cameraFrame?.width === width && cameraFrame.height === height &&
+      matchScene(cameraFrame.scene, scene);
+    if (shift) {
+      cameraAreas = translateBoxes(cameraAreas.filter(box => time - box.seenAt <= cameraAreaLifetime), shift, next);
+      cameraLarvae = translateBoxes(cameraLarvae, shift, next);
     } else {
-      const shift = matchScene(scene, sampleScene(sceneContext, video));
-      cameraAreas = shift ? boxes.flatMap(box => {
-        const offsetX = box.x + shift.x * width / sampleWidth;
-        const offsetY = box.y + shift.y * height / sampleHeight;
-        const x = Math.max(0, offsetX);
-        const y = Math.max(0, offsetY);
-        const w = Math.min(width, offsetX + box.width) - x;
-        const h = Math.min(height, offsetY + box.height) - y;
-        return w > 0 && h > 0 ? [{ ...box, x, y, width: w, height: h }] : [];
-      }) : [];
+      latest = null;
+      cameraAreas = [];
+      cameraLarvae = [];
     }
+    cameraFrame = next;
+  }
+
+  function renderCameraResult(result, requested, fresh) {
+    if (result.width !== video.videoWidth || result.height !== video.videoHeight ||
+        video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
+    updateCameraFrame();
+    const shift = matchScene(requested.scene, cameraFrame.scene);
+    if (shift) {
+      const boxes = translateBoxes(result.boxes, shift, cameraFrame);
+      if (!requested.receivedAreas && cameraFrame.time - requested.time <= cameraAreaLifetime) {
+        requested.receivedAreas = true;
+        const areas = boxes.filter(box => box.label !== 'larva');
+        cameraAreas = mergeCameraAreas(cameraAreas, areas, requested.time);
+      }
+      if (fresh && result.type === 'result') {
+        latest = { ...result, time: requested.time, searchLarvae: requested.searchLarvae };
+        cameraLarvae = boxes.filter(box => box.label === 'larva');
+      }
+    }
+  }
+
+  function refreshOverlay() {
     renderCounts();
     draw();
   }
 
   function renderResult(result, requested, fresh) {
-    if (sceneContext && requested.scene && !requested.receivedAreas) {
-      requested.receivedAreas = true;
-      const boxes = result.boxes.filter(box => box.label !== 'larva');
-      if (boxes.length) {
-        cameraAreaFrame = { scene: requested.scene, time: requested.time, width: result.width, height: result.height, boxes };
-      }
-      // Um resultado isolado sem água não apaga a área já localizada enquanto a cena coincide.
-      refreshCameraAreas();
-    }
-    if (fresh) latest = { ...result, time: requested.time, searchLarvae: requested.searchLarvae };
-    renderCounts();
+    if (sceneContext) renderCameraResult(result, requested, fresh);
+    else if (fresh) latest = { ...result, time: requested.time, searchLarvae: requested.searchLarvae };
     const activeStatus = experimental ? 'Modelo experimental ativo' :
       hasLarvaModel ? 'Detecção local ativa' : 'Detecção local de água · Modelo de larvas pendente';
     if (status.textContent !== activeStatus) status.textContent = activeStatus;
-    draw();
+    refreshOverlay();
   }
 
   function tick(now) {
     animation = requestAnimationFrame(tick);
     const time = media === video ? video.currentTime : 0;
-    if (latest && Math.abs(time - latest.time) > maxLag) clearFrame(Boolean(sceneContext));
+    if (latest && Math.abs(time - latest.time) > (sceneContext ? cameraLarvaLag : maxLag)) clearFrame(Boolean(sceneContext));
     const ready = media === video ?
       !video.seeking && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA :
       media.complete && media.naturalWidth > 0;
-    if (sceneContext && ready && cameraAreaFrame && now - lastSceneCheck >= 100) {
+    if (sceneContext && ready && (cameraAreas.length || cameraLarvae.length) && now - lastSceneCheck >= 100) {
       lastSceneCheck = now;
-      refreshCameraAreas();
+      updateCameraFrame();
+      refreshOverlay();
     }
+    const detail = media !== video || (!sceneContext && video.paused);
+    const searchLarvae = hasLarvaModel && closeup.checked;
+    if (ready && searchLarvae && !detail) captureMotionReference(now, time);
     if (pending || !ready || time === lastTime || now - lastCycle < 120) return;
     lastTime = time;
     lastCycle = now;
-    const request = { id: now, time: lastTime, seekVersion, searchLarvae: hasLarvaModel && closeup.checked };
+    const request = { id: now, time: lastTime, seekVersion, searchLarvae };
     pending = request;
     const runningWorker = worker;
-    const detail = media !== video || video.paused;
     createImageBitmap(media).then(bitmap => {
       if (worker !== runningWorker) return bitmap.close();
       if (sceneContext) request.scene = sampleScene(sceneContext, bitmap);
-      runningWorker.postMessage({
-        type: 'frame', id: request.id, bitmap, detalhe: detail, buscarLarvas: request.searchLarvae,
-        tempoVideo: detail ? undefined : request.time, geracao: request.seekVersion,
-      }, [bitmap]);
+      const referencia = searchLarvae && !detail ? takeMotionReference(request) : undefined;
+      try {
+        runningWorker.postMessage({
+          type: 'frame', id: request.id, bitmap, detalhe: detail, buscarLarvas: request.searchLarvae,
+          tempoVideo: detail ? undefined : request.time, geracao: request.seekVersion, referencia,
+        }, referencia ? [bitmap, referencia.bitmap] : [bitmap]);
+      } catch (error) {
+        bitmap.close();
+        referencia?.bitmap.close();
+        throw error;
+      }
     }).catch(() => {
       if (worker === runningWorker) stop('O navegador não conseguiu preparar a imagem para detecção.');
     });
@@ -287,8 +416,7 @@ export function createLiveMonitor(video, { statusUrl, workerUrl }) {
         if (!requested || requested.id !== data.id) return;
         if (data.type === 'result') pending = null;
         if (requested.seekVersion !== seekVersion) return;
-        const sameSize = !sceneContext || (data.width === video.videoWidth && data.height === video.videoHeight);
-        const fresh = sameSize && (media !== video || Math.abs(video.currentTime - requested.time) <= maxLag);
+        const fresh = media !== video || Math.abs(video.currentTime - requested.time) <= (sceneContext ? cameraLarvaLag : maxLag);
         if (!fresh && !sceneContext) {
           if (!latest && data.type === 'result') status.textContent = 'Processamento atrasado. Pause o vídeo para marcar o quadro atual.';
           return;
@@ -313,19 +441,31 @@ export function createLiveMonitor(video, { statusUrl, workerUrl }) {
   video.addEventListener('seeking', () => {
     seekVersion++;
     lastTime = -1;
+    clearMotionReferences();
     clearFrame();
   });
-  video.addEventListener('pause', () => { lastTime = -1; });
+  video.addEventListener('pause', () => {
+    lastTime = -1;
+    clearMotionReferences();
+  });
   video.addEventListener('playing', () => {
     if (latest?.type === 'saved') clearFrame();
   });
   closeup.addEventListener('change', () => {
     seekVersion++;
     lastTime = -1;
+    clearMotionReferences();
     clearFrame(Boolean(sceneContext));
     if (enabled && !canvas.hidden && media !== video && animation === null) animation = requestAnimationFrame(tick);
   });
-  video.addEventListener('resize', draw);
+  video.addEventListener('resize', () => {
+    if (sceneContext && enabled) {
+      seekVersion++;
+      lastTime = -1;
+      clearMotionReferences();
+      clearFrame();
+    } else draw();
+  });
   if (window.ResizeObserver) new ResizeObserver(draw).observe(video.parentElement);
   button.addEventListener('click', () => {
     if (enabled) stop('Marcações pausadas.');
@@ -347,7 +487,7 @@ export function createLiveMonitor(video, { statusUrl, workerUrl }) {
         sceneContext = sample.getContext('2d', { willReadFrequently: true });
       }
       tool.hidden = false;
-      closeup.checked = false;
+      closeup.checked = true;
       closeup.disabled = false;
       closeupOption.hidden = false;
       button.textContent = media === video ? 'Iniciar detecção' : 'Detectar na foto';
@@ -357,7 +497,7 @@ export function createLiveMonitor(video, { statusUrl, workerUrl }) {
     },
     reviewFrame() {
       if (latest?.type !== 'result') return null;
-      if (media === video && Math.abs(video.currentTime - latest.time) > (sceneContext ? maxLag : .08)) return null;
+      if (media === video && Math.abs(video.currentTime - latest.time) > (sceneContext ? cameraLarvaLag : .08)) return null;
       return {
         tempo_ms: media === video ? Math.round(latest.time * 1000) : null,
         busca_larvas: latest.searchLarvae,
@@ -384,6 +524,9 @@ export function createLiveMonitor(video, { statusUrl, workerUrl }) {
     reset() {
       stop('');
       tool.hidden = true;
+    },
+    pause() {
+      if (enabled || !canvas.hidden) stop('Marcações locais pausadas.');
     },
   };
 }

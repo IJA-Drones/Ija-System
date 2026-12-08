@@ -4,6 +4,7 @@ from hashlib import sha256
 from io import BytesIO
 import json
 from time import time as now
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -13,7 +14,7 @@ from app import create_app
 from app.extensions import db
 from app.models import Equipe, LarvascanExemploTreino, OrdemServico, OsAnaliseLarvascan, Prefeitura, Solicitacao, Usuario
 from app.modules.larvascan.routes import MODEL_FILES, VERSIONS
-from app.modules.larvascan import routes as larvascan_routes
+from app.modules.larvascan import openai_vision, routes as larvascan_routes
 from config import Config
 
 
@@ -111,6 +112,128 @@ def test_only_dev_can_open_larvascan_and_its_models(application):
     assert dev.get(status).json["versao"] == VERSIONS["versao"]
     assert dev.head(model).content_length > 1_000_000
     assert dev.get(BASE + "/larvascan/recursos/models/current.json").status_code == 404
+
+
+def test_openai_live_analysis_checks_access_and_returns_boxes_on_the_sample(application, monkeypatch):
+    application.config.update(OPENAI_API_KEY="test-api-key", OPENAI_LARVASCAN_MODEL="gpt-6.1-terra")
+    sink = BytesIO()
+    Image.new("RGB", (30, 24), "#397d80").save(sink, format="JPEG")
+    jpeg = b64encode(sink.getvalue()).decode()
+    frames = [{"tempo_ms": ms, "jpeg": jpeg} for ms in (1000, 1210, 1420)]
+    calls = []
+
+    class FakeOpenAI:
+        def __init__(self, **options):
+            assert options["api_key"] == "test-api-key"
+            self.responses = SimpleNamespace(create=self.create)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+        def create(self, **payload):
+            calls.append(payload)
+            return SimpleNamespace(status="completed", output_text=json.dumps({
+                "agua": "agua_visivel", "larvas": "inconclusivo", "observacao": "Água no recipiente.",
+                "marcacoes": [
+                    {"classe": "agua_visivel", "x": 100, "y": 200, "largura": 500, "altura": 400},
+                    {"classe": "larva", "x": 100, "y": 500, "largura": 30, "altura": 20},
+                ],
+            }))
+
+    monkeypatch.setattr(openai_vision, "OpenAI", FakeOpenAI)
+    url = CENTRAL + "/openai"
+    assert _browser(application, 101).post(url, json={"quadros": frames}, headers=CSRF).status_code == 403
+    dev = _browser(application, 106)
+    assert dev.post(url, json={"quadros": frames}).status_code == 403
+    assert dev.post(url, json={"quadros": frames[::-1]}, headers=CSRF).status_code == 400
+    assert calls == []
+    assert b'id="larvascan-openai-toggle"' in dev.get(CENTRAL).data
+    assert b'id="larvascan-openai-toggle"' in dev.get(PAGE).data
+    ok = dev.post(url, json={"quadros": frames}, headers=CSRF)
+    assert ok.status_code == 200 and ok.cache_control.no_store
+    assert ok.json["tempo_ms"] == 1420
+    assert ok.json["marcacoes"] == [{"caixa": [.1, .2, .5, .4], "classe": "agua_visivel"}]
+    assert calls[0]["store"] is False and calls[0]["model"] == "gpt-6.1-terra"
+    content = calls[0]["input"][0]["content"]
+    assert [item["type"] for item in content] == ["input_text", "input_image"] * 3
+
+
+def test_recorded_openai_analysis_uses_motion_boxes_and_preserves_water(application, monkeypatch):
+    from app.modules.larvascan import motion_crops
+
+    application.config.update(OPENAI_API_KEY="test-api-key", OPENAI_LARVASCAN_MODEL="gpt-6.1-terra",
+                              OPENAI_LARVASCAN_MOTION_MODEL="gpt-6.2-sol")
+    sink = BytesIO()
+    Image.new("RGB", (96, 72), "#397d80").save(sink, format="JPEG")
+    jpeg = b64encode(sink.getvalue()).decode()
+    frames = [{"tempo_ms": ms, "jpeg": jpeg} for ms in (580, 710, 840, 970, 1100)]
+    calls = []
+
+    def crops(images, seconds):
+        assert len(images) == 5 and images[-1].shape == (72, 96, 3)
+        assert seconds == 1.1
+        return [
+            {"id": "R01", "box": [.58, .42, .02, .03]},
+            {"id": "G01", "box": [.5, .35, .2, .25], "group": True},
+        ], [sink.getvalue(), sink.getvalue()]
+
+    def answer(key, model, content, instructions, schema, name):
+        calls.append((name, model))
+        if name == "larvas_por_movimento":
+            assert schema["properties"]["confirmadas"]["items"]["enum"] == ["R01", "G01"]
+            return '{"confirmadas":["R01","R01","G01"]}'
+        assert [part["type"] for part in content] == ["input_text", "input_image"] * 3
+        return json.dumps({
+            "agua": "agua_visivel", "larvas": "inconclusivo", "observacao": "Água visível.",
+            "marcacoes": [
+                {"classe": "agua_visivel", "x": 100, "y": 200, "largura": 500, "altura": 400},
+                {"classe": "possivel_acumulo", "x": 1, "y": 20, "largura": 5, "altura": 40},
+            ],
+        })
+
+    monkeypatch.setattr(motion_crops, "motion_crops", crops)
+    monkeypatch.setattr(openai_vision, "_request", answer)
+    browser = _browser(application, 106)
+    url = CENTRAL + "/openai"
+
+    assert browser.post(url, json={"quadros": frames}, headers=CSRF).status_code == 400
+    distant = [*frames[:-1], {"tempo_ms": 3000, "jpeg": jpeg}]
+    assert browser.post(url, json={"modo": "video", "quadros": distant}, headers=CSRF).status_code == 400
+    result = browser.post(url, json={"modo": "video", "quadros": frames}, headers=CSRF)
+
+    assert result.status_code == 200
+    assert result.json["tempo_ms"] == 1100
+    assert result.json["agua"] == "agua_visivel" and result.json["larvas"] == "possivel"
+    assert result.json["marcacoes"] == [
+        {"classe": "agua_visivel", "caixa": [.1, .2, .5, .4]},
+        {"classe": "possivel_acumulo", "caixa": [.001, .02, .005, .04]},
+        {"classe": "larva", "caixa": [.58, .42, .02, .03]},
+        {"classe": "foco_larvas", "caixa": [.5, .35, .2, .25]},
+    ]
+    assert result.json["modelo_movimento"] == "gpt-6.2-sol"
+    assert calls == [("larvascan", "gpt-6.1-terra"), ("larvas_por_movimento", "gpt-6.2-sol")]
+    assert b'Analisar v\xc3\xaddeo com OpenAI' in browser.get(CENTRAL).data
+
+
+def test_recorded_motion_crops_include_a_small_displaced_body(monkeypatch):
+    import cv2
+    import numpy as np
+
+    from app.modules.larvascan import motion_crops
+
+    monkeypatch.setattr(motion_crops, "registration", lambda earlier, current: earlier)
+    frames = []
+    for offset in (0, 12, 24):
+        image = np.full((144, 192, 3), 150, dtype=np.uint8)
+        cv2.line(image, (66 + offset, 68), (82 + offset, 74), (43, 43, 43), 3)
+        frames.append(image)
+
+    proposals, sheets = motion_crops.motion_crops(frames, 1.1)
+    assert sheets and proposals
+    assert any(x <= .52 <= x + w and y <= .5 <= y + h for x, y, w, h in (p["box"] for p in proposals))
 
 
 def test_central_lists_recent_media_and_opens_the_existing_workspace(application):

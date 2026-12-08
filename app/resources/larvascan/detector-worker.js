@@ -17,16 +17,20 @@ const stages = {
 };
 const maxWaterRegions = 2;
 const maxLiveTiles = 4;
-const liveBudget = 330;
-let tileCursor = 0;
+const liveBudget = 440;
+let sweep;
 const larvaMotion = createLarvaMotion();
 ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
 ort.env.wasm.wasmPaths = new URL('./vendor/', import.meta.url).href;
 
-function iou(a, b) {
+function intersection(a, b) {
   const width = Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x));
   const height = Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
-  const overlap = width * height;
+  return width * height;
+}
+
+function iou(a, b) {
+  const overlap = intersection(a, b);
   return overlap / (a.width * a.height + b.width * b.height - overlap);
 }
 
@@ -134,17 +138,57 @@ function passesWaterFilter(bitmap, box, threshold) {
     hasVisibleSurface(bitmap, box);
 }
 
-async function findAreas(bitmap, full) {
+async function waterCandidates(bitmap, region, stage) {
+  if (!stage.session) return [];
+  try {
+    return (await detect(bitmap, region, stage)).filter(box => box.label === 'agua_visivel');
+  } catch (error) {
+    console.warn('Não foi possível analisar a água nesta escala.', error);
+    return [];
+  }
+}
+
+async function findAreas(bitmap, full, detail) {
   const detected = await detect(bitmap, full, stages.areas);
   const areas = detected.filter(box => box.label !== 'agua_visivel' ||
     passesWaterFilter(bitmap, box, stages.areas.minScore));
-  if (!stages.aguaRasa.session || areas.some(box => box.label === 'agua_visivel')) return areas;
-
-  const candidates = await detect(bitmap, full, stages.aguaRasa);
-  areas.push(...candidates.filter(box => box.label === 'agua_visivel' &&
-    Math.max(box.width, box.height) >= 2 * Math.min(box.width, box.height) &&
-    passesWaterFilter(bitmap, box, stages.aguaRasa.minScore)));
-  return areas;
+  const primaryWater = areas.filter(box => box.label === 'agua_visivel');
+  const closeup = await waterCandidates(bitmap, full, stages.areasAproximacao);
+  const primaryProposals = detected.filter(box => box.label === 'agua_visivel');
+  const supplemental = closeup.filter(box =>
+    (box.score >= .62 || (box.score >= .38 && primaryProposals.some(other => iou(box, other) >= .32))) &&
+    hasVisibleSurface(bitmap, box));
+  if (!primaryWater.length) {
+    const shallow = await waterCandidates(bitmap, full, stages.aguaRasa);
+    supplemental.push(...shallow.filter(box =>
+      Math.max(box.width, box.height) >= 2 * Math.min(box.width, box.height) &&
+      passesWaterFilter(bitmap, box, stages.aguaRasa.minScore)));
+  }
+  if (!primaryWater.length && !supplemental.length && (detail || primaryProposals.length || closeup.length)) {
+    // Uma segunda escala recupera superfícies pequenas e bordas que se perdem no quadro reduzido.
+    const stage = stages.areasAproximacao.session ? stages.areasAproximacao : stages.areas;
+    const inset = { x: Math.floor(full.width * .16), y: Math.floor(full.height * .16) };
+    if (inset.x && inset.y) {
+      const zoom = { ...inset, width: full.width - 2 * inset.x, height: full.height - 2 * inset.y };
+      const zoomed = await waterCandidates(bitmap, zoom, stage);
+      supplemental.push(...zoomed.filter(box => {
+        const size = box.width * box.height;
+        const supported = primaryProposals.some(other => iou(box, other) >= .32) ||
+          (size >= full.width * full.height * .04 && closeup.some(other =>
+            iou(box, other) >= .32 || intersection(box, other) >= .90 * size));
+        return (box.score >= .62 || (box.score >= .33 && supported)) && hasVisibleSurface(bitmap, box);
+      }));
+    }
+  }
+  const water = [...primaryWater];
+  for (const box of supplemental.sort((a, b) => b.score - a.score)) {
+    if (water.length === 8) break;
+    if (water.some(other => iou(box, other) >= .30 ||
+      intersection(box, other) >= .75 * Math.min(box.width * box.height, other.width * other.height))) continue;
+    areas.push(box);
+    water.push(box);
+  }
+  return { areas, closeup };
 }
 
 function tileOffsets(length, side) {
@@ -153,36 +197,44 @@ function tileOffsets(length, side) {
   return Array.from({ length: intervals + 1 }, (_, index) => Math.round(index * (length - side) / intervals));
 }
 
-function waterTiles(area, bitmap) {
-  const region = padRegion(area, bitmap);
+function gridTiles(region) {
   const side = Math.max(768, Math.ceil(Math.max(region.width, region.height) / 4));
   const width = Math.min(side, region.width);
   const height = Math.min(side, region.height);
   const xs = tileOffsets(region.width, width);
   const ys = tileOffsets(region.height, height);
-  const tiles = ys.flatMap(y => xs.map(x => ({
-    area,
-    tile: { x: region.x + x, y: region.y + y, width, height },
+  return ys.flatMap(y => xs.map(x => ({
+    x: region.x + x, y: region.y + y, width, height,
   })));
-  const closeWidth = Math.min(640, width);
-  const closeHeight = Math.min(640, height);
-  if (closeWidth !== width || closeHeight !== height) {
-    const x = Math.round(Math.max(region.x, Math.min(bitmap.width / 2 - closeWidth / 2,
-      region.x + region.width - closeWidth)));
-    const y = Math.round(Math.max(region.y, Math.min(bitmap.height / 2 - closeHeight / 2,
-      region.y + region.height - closeHeight)));
-    tiles.unshift({ area, tile: { x, y, width: closeWidth, height: closeHeight } });
-  }
-  return tiles;
 }
 
-function interleave(groups) {
-  const tiles = [];
-  const longest = Math.max(0, ...groups.map(group => group.length));
-  for (let i = 0; i < longest; i++) {
-    for (const group of groups) if (group[i]) tiles.push(group[i]);
+function centerTile(region, frame) {
+  const width = Math.min(region.width, inputSize);
+  const height = Math.min(region.height, inputSize);
+  return {
+    x: Math.round(Math.max(region.x, Math.min((frame.width - width) / 2, region.x + region.width - width))),
+    y: Math.round(Math.max(region.y, Math.min((frame.height - height) / 2, region.y + region.height - height))),
+    width, height,
+  };
+}
+
+function getSweep(full, generation) {
+  if (!sweep || sweep.generation !== generation || sweep.width !== full.width || sweep.height !== full.height) {
+    const distance = tile => (tile.x + (tile.width - full.width) / 2) ** 2 +
+      (tile.y + (tile.height - full.height) / 2) ** 2;
+    const grid = gridTiles(full).sort((a, b) => distance(a) - distance(b));
+    sweep = {
+      generation, width: full.width, height: full.height, grid,
+      cursor: 0, visited: 0, focus: 0, preferFocus: false, framesWithoutGlobal: 0, target: null,
+    };
   }
-  return tiles;
+  return sweep;
+}
+
+function containsCenter(region, box) {
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  return cx >= region.x && cx <= region.x + region.width && cy >= region.y && cy <= region.y + region.height;
 }
 
 const maxSide = 1440;
@@ -199,14 +251,14 @@ function luminance(bitmap, context, width, height) {
   return gray;
 }
 
-function background(frame, rect) {
+function background(frame, rect, margin) {
   const { width, height, gray } = frame;
   const cx = (rect.left + rect.right) / 2;
   const cy = (rect.top + rect.bottom) / 2;
   const halfWidth = (rect.right - rect.left) / 2 + 3;
   const halfHeight = (rect.bottom - rect.top) / 2 + 3;
-  const rx = Math.max(18, halfWidth + 12);
-  const ry = Math.max(18, halfHeight + 12);
+  const rx = Math.max(18, halfWidth + margin);
+  const ry = Math.max(18, halfHeight + margin);
   const points = [];
   let sum = 0;
   let squares = 0;
@@ -247,7 +299,7 @@ function findShift(previous, points, contrast, width) {
     if (error + Math.hypot(dx, dy) * .01 < best.error + Math.hypot(best.dx, best.dy) * .01) {
       best = { dx, dy, error, brightness };
     }
-    return { dx, dy, error };
+    compared.push({ dx, dy, error });
   }
 
   // Movimentos curtos são comuns entre dois quadros. Procura também deslocamentos
@@ -256,7 +308,7 @@ function findShift(previous, points, contrast, width) {
     for (let dx = -10; dx <= 10; dx++) check(dx, dy);
   }
   for (let dy = -searchRadius; dy <= searchRadius; dy += 6) {
-    for (let dx = -searchRadius; dx <= searchRadius; dx += 6) compared.push(check(dx, dy));
+    for (let dx = -searchRadius; dx <= searchRadius; dx += 6) check(dx, dy);
   }
   const coarse = best;
   for (let dy = coarse.dy - 5; dy <= coarse.dy + 5; dy++) {
@@ -315,7 +367,7 @@ function createLarvaMotion() {
   return {
     reset() { history = []; },
 
-    filter(bitmap, boxes, time, generation) {
+    filter(bitmap, boxes, time, generation, reference) {
       const divisor = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
       const width = Math.max(1, Math.round(bitmap.width * divisor));
       const height = Math.max(1, Math.round(bitmap.height * divisor));
@@ -328,7 +380,13 @@ function createLarvaMotion() {
       if (last && (last.generation !== generation || time <= last.time || time - last.time > maxFrameGap)) history = [];
       history = history.filter(old => time - old.time <= maxFrameGap);
       const frame = { width, height, gray: luminance(bitmap, context, width, height), time, generation };
-      const references = history.length > 1 ? [history.at(-1), history[0]] : history;
+      const references = history.length > 1 ? [history.at(-1), history[0]] : [...history];
+      if (reference?.bitmap && reference.geracao === generation && time - reference.tempoVideo >= .065 &&
+          time - reference.tempoVideo <= .35 &&
+          Math.abs(reference.bitmap.width * height / reference.bitmap.height - width) <= 2 &&
+          references.every(old => Math.abs(old.time - reference.tempoVideo) >= .02)) {
+        references.unshift({ gray: luminance(reference.bitmap, context, width, height), time: reference.tempoVideo });
+      }
       const confirmed = [];
       let compared = 0;
       for (const box of boxes) {
@@ -340,12 +398,18 @@ function createLarvaMotion() {
         };
         if (rect.left <= searchRadius || rect.top <= searchRadius || rect.right >= width - searchRadius ||
             rect.bottom >= height - searchRadius || rect.right - rect.left < 3 || rect.bottom - rect.top < 3) continue;
-        const patch = background(frame, rect);
+        const patch = background(frame, rect, 12);
         if (!patch) continue;
         let reliable = false;
         for (const old of references) {
           const shift = findShift(old.gray, patch.points, patch.contrast, width);
           if (!shift) continue;
+          if (Math.max(Math.abs(shift.dx), Math.abs(shift.dy)) > 22) {
+            // Um fundo pouco texturizado pode parecer alinhado com um deslocamento incorreto.
+            const wider = background(frame, rect, 24);
+            const verified = wider && findShift(old.gray, wider.points, wider.contrast, width);
+            if (!verified || Math.hypot(shift.dx - verified.dx, shift.dy - verified.dy) > 3) continue;
+          }
           reliable = true;
           if (hasLocalChange(frame, old.gray, rect, patch, shift)) {
             confirmed.push({ ...box, movimento: true });
@@ -388,18 +452,18 @@ self.onmessage = async ({ data }) => {
           console.warn('Não foi possível carregar a etapa de água rasa.', error);
         }
       }
+      if (data.versaoAproximacao) {
+        try {
+          await loadStage(stages.areasAproximacao, 'areas', data.versaoAproximacao);
+        } catch (error) {
+          console.warn('Não foi possível carregar a busca em aproximação.', error);
+        }
+      }
       if (data.larvas) {
         try {
           await loadStage(stages.larvas, 'larvas', data.versao);
         } catch (error) {
           console.warn('Não foi possível carregar o detector de larvas.', error);
-        }
-        if (stages.larvas.session && data.versaoAproximacao) {
-          try {
-            await loadStage(stages.areasAproximacao, 'areas', data.versaoAproximacao);
-          } catch (error) {
-            console.warn('Não foi possível carregar a busca em aproximação.', error);
-          }
         }
       }
       self.postMessage({ type: 'ready', larvas: Boolean(stages.larvas.session) });
@@ -414,66 +478,75 @@ self.onmessage = async ({ data }) => {
   try {
     const started = performance.now();
     const full = { x: 0, y: 0, width: bitmap.width, height: bitmap.height };
-    const areas = await findAreas(bitmap, full);
+    const { areas, closeup } = await findAreas(bitmap, full, data.detalhe);
     const searchLarvae = data.buscarLarvas && Boolean(stages.larvas.session);
     const dimensions = { width: bitmap.width, height: bitmap.height };
     if (searchLarvae && !data.detalhe) {
       self.postMessage({ type: 'areas', id, boxes: areas, ...dimensions });
     }
-    const water = areas.filter(box => box.label === 'agua_visivel');
-    let closeup = [];
-    if (searchLarvae && stages.areasAproximacao.session) {
-      try {
-        // Este modelo escolhe onde procurar larvas. As caixas de água vêm da
-        // mesma etapa em todos os modos.
-        closeup = (await detect(bitmap, full, stages.areasAproximacao)).filter(box => box.label === 'agua_visivel');
-      } catch (error) {
-        console.warn('Não foi possível escolher as áreas de aproximação neste quadro.', error);
-      }
-    }
-    const regions = searchLarvae ? (closeup.length ? closeup : water).slice(0, maxWaterRegions) : [];
-    const fallback = searchLarvae && !regions.length;
-    if (fallback) regions.push(full);
-    const allTiles = interleave(regions.map(area => waterTiles(area, bitmap)));
-    let selectedTiles = allTiles;
-    const prioritized = regions.length;
-    if (!data.detalhe && allTiles.length > maxLiveTiles) {
-      // Os recortes centrais das áreas entram primeiro. Os demais se alternam entre os quadros.
-      const rest = allTiles.slice(prioritized);
-      selectedTiles = [...allTiles.slice(0, prioritized),
-        ...Array.from({ length: maxLiveTiles - prioritized }, (_, index) => rest[(tileCursor + index) % rest.length])];
-    }
-    const larvae = [];
-    const examined = new Set();
-    const checkMotion = searchLarvae && !data.detalhe &&
-      Number.isFinite(data.tempoVideo);
+    const scan = searchLarvae ? getSweep(full, data.geracao) : null;
+    if (!searchLarvae || data.detalhe) sweep = undefined;
     let tiles = 0;
+    let coverage = scan?.visited ?? 0;
     const report = (type, visibleLarvae = [], motion) => self.postMessage({
       type, id, boxes: [...areas, ...visibleLarvae],
-      examined: examined.size, tiles, totalTiles: allTiles.length, fallback,
-      totalRegions: regions.length,
-      ...dimensions,
+      tiles, coverage, totalTiles: scan?.grid.length ?? 0, ...dimensions,
       ...(motion ? { movimento: motion } : {}),
     });
-    for (const { area, tile } of selectedTiles) {
+    if (!scan) {
+      larvaMotion.reset();
+      report('result');
+      return;
+    }
+    const water = areas.filter(box => box.label === 'agua_visivel');
+    const focus = water.slice(0, maxWaterRegions);
+    for (const box of closeup) {
+      if (focus.length === maxWaterRegions) break;
+      if (focus.every(other => iou(box, other) < .30)) focus.push(box);
+    }
+    const target = data.detalhe ? null : scan.target;
+    const hints = focus.map(area => centerTile(padRegion(area, bitmap), full))
+      .filter(tile => scan.grid.every(other => iou(tile, other) < .90) && (!target || iou(tile, target) < .90));
+    const focusedTiles = [...(target ? [target] : []), ...hints.slice(scan.focus), ...hints.slice(0, scan.focus)];
+    const larvae = [];
+    const inspected = [];
+    let globalTiles = 0;
+    let focused = 0;
+    const limit = data.detalhe ? scan.grid.length + focusedTiles.length : maxLiveTiles;
+    while (tiles < limit && (globalTiles < scan.grid.length || focused < focusedTiles.length)) {
+      // Alterna a primeira inferência para preservar a aproximação mesmo em aparelhos lentos.
+      if (tiles && !data.detalhe && performance.now() - started >= liveBudget) break;
+      const focusFirst = !tiles && !data.detalhe && scan.framesWithoutGlobal < 2 &&
+        (target || scan.preferFocus);
+      const useFocus = focused < focusedTiles.length &&
+        (focusFirst || globalTiles > focused || globalTiles === scan.grid.length);
+      const tile = useFocus ? focusedTiles[focused] :
+        scan.grid[(scan.cursor + globalTiles) % scan.grid.length];
       const boxes = await detect(bitmap, tile, stages.larvas);
-      // Limita a marcação à água localizada na primeira etapa.
-      larvae.push(...boxes.filter(box => {
-        const cx = box.x + box.width / 2;
-        const cy = box.y + box.height / 2;
-        return cx >= area.x && cx <= area.x + area.width && cy >= area.y && cy <= area.y + area.height;
-      }));
+      larvae.push(...boxes);
+      inspected.push(tile);
       tiles++;
-      examined.add(area);
-      if (!data.detalhe && tiles >= prioritized && performance.now() - started >= liveBudget) break;
+      if (useFocus) focused++;
+      else globalTiles++;
     }
-    if (allTiles.length > maxLiveTiles && !data.detalhe) {
-      tileCursor = (tileCursor + Math.max(0, tiles - prioritized)) % (allTiles.length - prioritized);
+    if (!data.detalhe) {
+      scan.cursor = (scan.cursor + globalTiles) % scan.grid.length;
+      scan.visited = Math.min(scan.grid.length, scan.visited + globalTiles);
+      if (hints.length) scan.focus = (scan.focus + Math.max(0, focused - Number(Boolean(target)))) % hints.length;
+      scan.preferFocus = !scan.preferFocus;
+      scan.framesWithoutGlobal = globalTiles ? 0 : scan.framesWithoutGlobal + 1;
     }
-    const visibleLarvae = suppressDuplicates(larvae, .4, 24);
+    coverage = data.detalhe ? globalTiles : scan.visited;
+    const checkMotion = !data.detalhe && Number.isFinite(data.tempoVideo);
+    const visibleLarvae = suppressDuplicates(larvae.filter(box =>
+      water.some(area => containsCenter(area, box)) ||
+      ((checkMotion || box.score >= .44) && hasVisibleSurface(bitmap, padRegion({
+        x: box.x - box.width, y: box.y - box.height, width: box.width * 3, height: box.height * 3,
+      }, bitmap)))), .4, 24);
     if (checkMotion) {
       try {
-        const { boxes, ...motion } = larvaMotion.filter(bitmap, visibleLarvae, data.tempoVideo, data.geracao);
+        const { boxes, ...motion } = larvaMotion.filter(bitmap, visibleLarvae, data.tempoVideo, data.geracao, data.referencia);
+        scan.target = boxes.length ? inspected.find(tile => containsCenter(tile, boxes[0])) : null;
         report('result', boxes, motion);
       } catch {
         larvaMotion.reset();
@@ -488,5 +561,6 @@ self.onmessage = async ({ data }) => {
     console.error(error);
   } finally {
     bitmap.close();
+    data.referencia?.bitmap?.close();
   }
 };

@@ -1,4 +1,5 @@
 import { createLiveMonitor } from './live.js';
+import { bindOpenAIAnalysis } from './openai-live.js';
 
 const element = (name) => document.getElementById(name);
 const config = JSON.parse(element('larvascan-config').textContent);
@@ -17,6 +18,7 @@ const dropzone = element('larvascan-dropzone');
 const fileDetails = element('larvascan-file-details');
 const fileInfo = element('larvascan-file-info');
 const monitor = createLiveMonitor(video, config);
+const openai = bindOpenAIAnalysis({ video, photo, stage, url: config.openaiUrl, pauseLocal: monitor.pause });
 const number = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 });
 const seconds = new Intl.NumberFormat('pt-BR', { minimumIntegerDigits: 2, maximumFractionDigits: 1 });
 let stream;
@@ -58,6 +60,7 @@ if (config.reviewUrl && reviewButton) {
 
 function clearMedia() {
   mediaGeneration++;
+  openai?.reset();
   monitor.reset();
   stream?.getTracks().forEach(track => track.stop());
   stream = null;
@@ -184,6 +187,7 @@ async function openCamera(deviceId) {
     stage.hidden = false;
     await video.play();
     if (current !== mediaGeneration) return;
+    openai?.refresh();
     const track = stream.getVideoTracks()[0];
     if (dropzone) showLocalPreview(track.label || 'Câmera ao vivo', 'Transmissão local');
     cameraButton.disabled = false;
@@ -290,6 +294,7 @@ async function saveFrame() {
 
 video.addEventListener('error', () => {
   if (video.hidden) return;
+  openai?.reset();
   const code = video.error?.code;
   if (dropzone) clearMedia();
   mediaMessage.textContent = code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED || code === MediaError.MEDIA_ERR_DECODE
@@ -298,6 +303,7 @@ video.addEventListener('error', () => {
 });
 photo.addEventListener('error', () => {
   if (photo.hidden) return;
+  openai?.reset();
   if (dropzone) clearMedia();
   mediaMessage.textContent = 'Não foi possível abrir a foto.';
 });
