@@ -202,3 +202,11 @@ test('UVIS consultation allows reserving and saving only the automatic return', 
   assert.equal(b.input.disabled, true);
   assert.equal(b.fixed.disabled, true);
 });
+
+test('persistent video queue preserves its own OS credentials while another OS is open',async()=>{
+  const b=browser();await b.items['.edit-start'].fire('click');
+  const headers={'X-Video-Queue':'1','X-Edit-Token':'original-os-token','X-Edit-Ticket':'original-os-ticket'};
+  await b.context.fetch('/api/video-upload-sessions/abc/complete',{method:'POST',headers});
+  assert.equal(new Headers(b.requests.at(-1).options.headers).get('X-Edit-Token'),'original-os-token');
+  assert.equal(new Headers(b.requests.at(-1).options.headers).get('X-Edit-Ticket'),'original-os-ticket');
+});

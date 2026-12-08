@@ -1264,22 +1264,13 @@
     {% endif %}
 
     {% if current_user.is_authenticated %}
-    <div class="global-video-upload-status d-none" id="globalVideoUploadStatus">
-      <div class="d-flex align-items-start justify-content-between gap-2 mb-2">
-        <div>
-          <div class="global-video-upload-title">Upload de video</div>
-          <div class="global-video-upload-message" id="globalVideoUploadMessage">Preparando envio...</div>
-        </div>
-        <span class="badge text-bg-primary" id="globalVideoUploadPercent">0%</span>
+    <aside class="global-video-upload-status d-none" id="globalVideoUploadStatus" data-user-id="{{ current_user.id }}" aria-label="Envios de vídeos">
+      <div class="d-flex justify-content-between align-items-center gap-2 mb-2">
+        <div class="global-video-upload-title">Envios de vídeos <span id="globalVideoUploadCount" class="badge text-bg-primary">0</span></div>
+        <button type="button" id="globalVideoUploadToggle" class="btn btn-sm btn-outline-secondary" aria-controls="globalVideoUploadList" aria-expanded="true">Recolher</button>
       </div>
-      <div class="progress" role="progressbar" aria-label="Status do upload de video" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-        <div class="progress-bar progress-bar-striped progress-bar-animated" id="globalVideoUploadProgressBar" style="width: 0%"></div>
-      </div>
-      <div class="d-flex justify-content-end gap-2 mt-2">
-        <a href="#" class="btn btn-sm btn-outline-primary d-none" id="globalVideoUploadOpen">Abrir video</a>
-        <button type="button" class="btn btn-sm btn-outline-secondary d-none" id="globalVideoUploadDismiss">Fechar</button>
-      </div>
-    </div>
+      <div id="globalVideoUploadList"></div>
+    </aside>
     {% endif %}
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
@@ -1737,121 +1728,7 @@
           iosLink.style.display = "block";
       }
 
-      const videoUploadWidget = document.getElementById("globalVideoUploadStatus");
-      const videoUploadMessage = document.getElementById("globalVideoUploadMessage");
-      const videoUploadPercent = document.getElementById("globalVideoUploadPercent");
-      const videoUploadProgressBar = document.getElementById("globalVideoUploadProgressBar");
-      const videoUploadOpen = document.getElementById("globalVideoUploadOpen");
-      const videoUploadDismiss = document.getElementById("globalVideoUploadDismiss");
-      const videoUploadStorageKey = "ijaActiveVideoUploadJobId";
-      let videoUploadPollTimer = null;
-      let videoUploadMissingPolls = 0;
 
-      function readVideoUploadJobRecord() {
-          const raw = localStorage.getItem(videoUploadStorageKey);
-          if (!raw) return null;
-          try {
-              const parsed = JSON.parse(raw);
-              if (parsed && parsed.jobId) return parsed;
-          } catch (error) {
-              return { jobId: raw };
-          }
-          return { jobId: raw };
-      }
-
-      function setGlobalVideoUploadProgress(progress, message, status, mediaUrl) {
-          if (!videoUploadWidget) return;
-          const normalized = Math.max(0, Math.min(100, Math.round(Number(progress) || 0)));
-          videoUploadWidget.classList.remove("d-none");
-          if (videoUploadMessage) videoUploadMessage.textContent = message || "Enviando video...";
-          if (videoUploadPercent) {
-              videoUploadPercent.textContent = `${normalized}%`;
-              videoUploadPercent.className = status === "error" ? "badge text-bg-danger" : status === "success" ? "badge text-bg-success" : "badge text-bg-primary";
-          }
-          if (videoUploadProgressBar) {
-              videoUploadProgressBar.style.width = `${normalized}%`;
-              videoUploadProgressBar.setAttribute("aria-valuenow", String(normalized));
-              videoUploadProgressBar.classList.toggle("progress-bar-animated", status !== "success" && status !== "error");
-              videoUploadProgressBar.classList.toggle("bg-danger", status === "error");
-              videoUploadProgressBar.classList.toggle("bg-success", status === "success");
-          }
-          if (videoUploadOpen) {
-              videoUploadOpen.classList.toggle("d-none", !(status === "success" && mediaUrl));
-              if (mediaUrl) videoUploadOpen.href = mediaUrl;
-          }
-          if (videoUploadDismiss) {
-              videoUploadDismiss.classList.toggle("d-none", !(status === "success" || status === "error"));
-          }
-      }
-
-      async function pollGlobalVideoUploadJob() {
-          const jobRecord = readVideoUploadJobRecord();
-          const jobId = jobRecord?.jobId;
-          if (!jobId || !videoUploadWidget) return;
-
-          try {
-              const params = jobRecord?.osId ? `?os_id=${encodeURIComponent(jobRecord.osId)}` : "";
-              const response = await fetch(`/api/video-upload-jobs/${encodeURIComponent(jobId)}${params}`, {
-                  headers: { "Accept": "application/json" },
-              });
-              const payload = await response.json().catch(() => ({}));
-              if (!response.ok || !payload.success) {
-                  if (response.status === 404 || payload.status === "missing") {
-                      videoUploadMissingPolls += 1;
-                      if (videoUploadMissingPolls <= 12) {
-                          setGlobalVideoUploadProgress(1, "Sincronizando status do upload do video...", "queued");
-                          return;
-                      }
-                      localStorage.removeItem(videoUploadStorageKey);
-                  }
-                  setGlobalVideoUploadProgress(0, payload.error || "Nao foi possivel consultar o upload do video.", "error");
-                  return;
-              }
-
-              videoUploadMissingPolls = 0;
-              const displayMessage = payload.status === "error"
-                  ? (payload.error || payload.message || "Nao foi possivel concluir o upload do video.")
-                  : payload.message;
-              setGlobalVideoUploadProgress(payload.progress, displayMessage, payload.status, payload.media_url);
-              if (payload.status === "success") {
-                  window.dispatchEvent(new CustomEvent("ija:video-upload-complete", { detail: payload }));
-              }
-              if (payload.status === "error") {
-                  window.dispatchEvent(new CustomEvent("ija:video-upload-failed", { detail: payload }));
-              }
-              if (payload.status === "success" || payload.status === "error") {
-                  localStorage.removeItem(videoUploadStorageKey);
-                  if (videoUploadPollTimer) clearInterval(videoUploadPollTimer);
-                  videoUploadPollTimer = null;
-              }
-          } catch (error) {
-              setGlobalVideoUploadProgress(0, "Conexao instavel ao consultar o upload do video.", "error");
-          }
-      }
-
-      window.trackBackgroundVideoUpload = function (jobId, osId) {
-          if (!jobId) return;
-          videoUploadMissingPolls = 0;
-          localStorage.setItem(videoUploadStorageKey, JSON.stringify({ jobId, osId: osId || null, createdAt: Date.now() }));
-          setGlobalVideoUploadProgress(0, "Video recebido. Envio em segundo plano iniciado.", "queued");
-          pollGlobalVideoUploadJob();
-          if (videoUploadPollTimer) clearInterval(videoUploadPollTimer);
-          videoUploadPollTimer = setInterval(pollGlobalVideoUploadJob, 2500);
-      };
-
-      if (videoUploadDismiss) {
-          videoUploadDismiss.addEventListener("click", () => {
-              localStorage.removeItem(videoUploadStorageKey);
-              if (videoUploadPollTimer) clearInterval(videoUploadPollTimer);
-              videoUploadPollTimer = null;
-              if (videoUploadWidget) videoUploadWidget.classList.add("d-none");
-          });
-      }
-
-      if (localStorage.getItem(videoUploadStorageKey)) {
-          pollGlobalVideoUploadJob();
-          videoUploadPollTimer = setInterval(pollGlobalVideoUploadJob, 2500);
-      }
   });
 
   document.addEventListener("DOMContentLoaded", () => {
@@ -1960,7 +1837,7 @@
     <script src="{{ url_for('static', filename='js/session-security.js', v='20261113-upload') }}" defer></script>
     {% endif %}
     {% if edit_control_enabled|default(false) %}
-    <script src="{{ url_for('static', filename='js/edit-control.js', v='20261017a') }}"></script>
+    <script src="{{ url_for('static', filename='js/edit-control.js', v='20261208a') }}"></script>
     {% endif %}
     {% if public_azul|default(false) %}
     {% include "_portal_chatbot.html" %}
@@ -1968,6 +1845,9 @@
     {% set chatbot_id_prefix = 'azulInternal' %}
     {% set chatbot_api_url = azul_help_url %}
     {% include "_chatbot_widget.html" %}
+    {% endif %}
+    {% if current_user.is_authenticated %}
+    <script src="{{ url_for('static', filename='js/video-upload-queue.js', v='20261208a') }}"></script>
     {% endif %}
     {% block scripts %}{% endblock %}
   </body>
