@@ -275,6 +275,12 @@
   "main.os_upload_video_background_init": {
     "POST": "prefeitura.os.midias"
   },
+  "main.video_upload_session_cancel": {
+    "POST": "prefeitura.os.midias"
+  },
+  "main.video_upload_session_status": {
+    "GET": "prefeitura.os.consultar"
+  },
   "main.video_upload_session_chunk": {
     "PUT": "prefeitura.os.midias"
   },
