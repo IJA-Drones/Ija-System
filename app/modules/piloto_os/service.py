@@ -867,6 +867,10 @@ def build_admin_os_form_context(user, os_id):
         "ordem_uvis": ordem_uvis,
         "can_edit_uvis_tab": False,
         "modo_visualizacao": not pode_editar_formulario,
+        "can_manage_address_status": (
+            pode_editar_formulario
+            and normalize_role(getattr(user, "tipo_usuario", None)) in {"dev", "diretor"}
+        ),
         "alerta_edicao_concluida": (
             pode_editar_formulario
             and (solicitacao.status or "").strip().upper() in {"CONCLUIDO", "CONCLUÍDO"}
@@ -944,6 +948,9 @@ def salvar_admin_os_form(user, os_id, form_data, files_data, root_path):
         retorno_existente = Solicitacao.query.filter_by(origem_retorno_id=solicitacao.id).first()
         if not retorno_existente:
             criar_solicitacao_retorno_monitoramento(solicitacao, ordem)
+
+    if normalize_role(getattr(user, "tipo_usuario", None)) in {"dev", "diretor"}:
+        solicitacao.endereco_bloqueado = (form_data.get("endereco_concluido") == "true")
 
     db.session.commit()
 

@@ -27,6 +27,7 @@ VISIBLE_FIELDS = {
     'gerada_automaticamente', 'uvis_visualizado', 'trabalha_agro',
     'trabalha_oceano_azul', 'suporte_operacional', 'suporte_tecnico',
     'habilitada', 'opacidade', 'tamanho_percentual', 'incluir_usuario',
+    'endereco_bloqueado',
 }
 LOGIN_ENDPOINTS = {'auth.login', 'auth.login_piloto_agro', 'auth.login_uvis_operacional'}
 QUIET_ENDPOINTS = {'static', 'healthz', 'healthz_full'}

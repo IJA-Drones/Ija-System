@@ -300,7 +300,7 @@
             <label class="form-label-header text-danger">Status do Endereço</label>
             <div class="form-control d-flex align-items-center bg-danger-subtle border-danger-subtle">
               <div class="form-check form-switch mb-0">
-                <input class="form-check-input" type="checkbox" name="endereco_concluido" id="endereco_concluido" value="true" {% if solicitacao and solicitacao.endereco_bloqueado %}checked{% endif %}>
+                <input class="form-check-input" type="checkbox" name="endereco_concluido" id="endereco_concluido" value="true" {% if solicitacao and solicitacao.endereco_bloqueado %}checked{% endif %} {% if can_manage_address_status is defined and not can_manage_address_status %}disabled{% endif %}>
                 <label class="form-check-label text-danger fw-bold small ms-2" for="endereco_concluido">
                   🔒 Encerrar Ciclo do Endereço (Bloquear novas solicitações)
                 </label>
@@ -1313,6 +1313,7 @@ document.addEventListener("DOMContentLoaded", function () {
   const selectSituacao = document.getElementById("situacao_aplicacao");
   const containerConcluido = document.getElementById("container_endereco_concluido");
   const checkboxConcluido = document.getElementById("endereco_concluido");
+  const enderecoJaBloqueado = {{ 'true' if solicitacao and solicitacao.endereco_bloqueado else 'false' }};
 
   if (!selectSituacao || !containerConcluido) return;
 
@@ -1324,7 +1325,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
   function syncTravaEndereco() {
     const val = selectSituacao.value;
-    if (opcoesLiberamBloqueio.includes(val)) {
+    if (enderecoJaBloqueado || opcoesLiberamBloqueio.includes(val)) {
       containerConcluido.style.display = "block";
     } else {
       containerConcluido.style.display = "none";
