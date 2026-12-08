@@ -61,10 +61,15 @@ processamento no Skybox durante troca de instância.
 ## Testes locais
 
 ```sh
-.venv/bin/python -m pytest tests/test_video_upload_queue.py tests/test_video_upload_sessions.py tests/test_os_media_dashboard.py -q
+.venv/bin/python -m pytest tests/test_video_upload_startup.py tests/test_video_upload_queue.py tests/test_video_upload_sessions.py tests/test_os_media_dashboard.py -q
 node --test tests/video_upload_queue.test.cjs tests/video_upload_recovery.test.cjs
 ```
 
 Os testes cobrem concorrência entre processos, posição e admissão, autorização,
 retomada após navegação, conclusão idempotente, integridade do tamanho recebido,
 expiração de reservas e conservação do arquivo até confirmação do trabalho.
+
+A regressão de inicialização usa a fábrica real da aplicação com
+`CENTRAL_TI_ENABLED=True` e `CENTRAL_TI_ENFORCE_PERMISSIONS=True`, incluindo
+validação de todas as rotas e `/healthz`. As rotas novas de status e cancelamento
+seguem, respectivamente, as permissões de consulta de OS e de alteração de mídias.
