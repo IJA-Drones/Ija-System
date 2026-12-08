@@ -40,7 +40,9 @@
   window.fetch = async function(input, options = {}) {
     const url = input instanceof Request ? input.url : input;
     const method = String(options.method || input?.method || 'GET').toUpperCase();
-    const c = (unsafe.has(method) || localURL(url)?.pathname.startsWith('/api/video-upload-jobs/')) ? controllerFor(url) : null;
+    // The persistent queue supplies credentials for its own OS, even on another form.
+    const queueManaged = new Headers(options.headers || {}).get('X-Video-Queue') === '1';
+    const c = !queueManaged && (unsafe.has(method) || localURL(url)?.pathname.startsWith('/api/video-upload-jobs/')) ? controllerFor(url) : null;
     if (c) {
       const headers = new Headers(options.headers || (input instanceof Request ? input.headers : undefined));
       addHeaders(c, headers); options = {...options, headers};
@@ -55,8 +57,13 @@
     this._editController = unsafe.has(String(method).toUpperCase()) ? controllerFor(url) : null;
     return originalOpen.call(this, method, url, ...args);
   };
+  const originalSetRequestHeader = XMLHttpRequest.prototype.setRequestHeader;
+  XMLHttpRequest.prototype.setRequestHeader = function(name, value) {
+    if (String(name).toLowerCase() === 'x-video-queue' && value === '1') this._videoQueueManaged = true;
+    return originalSetRequestHeader.call(this, name, value);
+  };
   XMLHttpRequest.prototype.send = function(...args) {
-    const c = this._editController;
+    const c = this._videoQueueManaged ? null : this._editController;
     if (c) {
       this.setRequestHeader('X-Edit-Token', c.token.value);
       this.setRequestHeader('X-Edit-Ticket', c.ticket.value);
