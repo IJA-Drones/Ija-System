@@ -2083,6 +2083,22 @@ def register_routes(bp):
             current_app.logger.exception("Erro ao remover imagem complementar da OS %s", os_id)
             return _media_error_response()
 
+    @bp.post("/admin/os/<int:os_id>/status-endereco", endpoint="admin_os_status_endereco")
+    @login_required
+    def admin_os_status_endereco(os_id):
+        if normalize_role(getattr(current_user, "tipo_usuario", None)) not in {"dev", "diretor"}:
+            abort(403)
+        try:
+            context = build_admin_os_form_context(current_user, os_id)
+        except PilotoOsError:
+            abort(403)
+        solicitacao = context["solicitacao"]
+        # The dedicated action changes only the address, including for completed OSs.
+        solicitacao.endereco_bloqueado = request.form.get("endereco_concluido") == "true"
+        db.session.commit()
+        flash("Status do endereço salvo com sucesso.", "success")
+        return redirect(url_for("main.admin_os_formulario_view", os_id=os_id))
+
     @bp.route("/admin/os/<int:os_id>/formulario", methods=["GET", "POST"], endpoint="admin_os_formulario_view")
     @login_required
     def admin_os_formulario_view(os_id):

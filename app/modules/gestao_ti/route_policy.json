@@ -300,6 +300,9 @@
     "GET": "prefeitura.os.consultar",
     "POST": "prefeitura.os.editar"
   },
+  "main.admin_os_status_endereco": {
+    "POST": "prefeitura.os.editar"
+  },
   "main.admin_export_os_pdf_v2": {
     "GET": "prefeitura.os.exportar"
   },

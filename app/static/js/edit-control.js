@@ -76,7 +76,8 @@
       const start = box.querySelector('.edit-start'), cancel = box.querySelector('.edit-cancel');
       const reload = box.querySelector('.edit-reload'), dev = box.querySelector('.edit-dev');
       const controls = new Map();
-      const editableControls = () => form.querySelectorAll('input:not([type="hidden"]), select, textarea, button:not([role="tab"])');
+      const editableControls = () => Array.from(form.querySelectorAll('input:not([type="hidden"]), select, textarea, button:not([role="tab"])'))
+        .filter(el => !el.form || el.form === form);
       c.lock = () => {
         if (c.direct) return;
         c.editing = false;
