@@ -226,7 +226,6 @@ def test_queue_entry_time_and_duration_survive_completion_and_session_cleanup(ap
     queue.finish(ids[0])
     # A new application sees only the persisted job after source cleanup, as on a
     # subsequent request in another worker; never substitute the last heartbeat.
-    routes.VIDEO_BACKGROUND_UPLOAD_JOBS.pop(job_id, None)
     clock[0] = started_at + 3600
     item = c.get(PAGE + '/data').json['items'][0]
     assert item['status'] == 'success'

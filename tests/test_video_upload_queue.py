@@ -50,15 +50,19 @@ def test_stale_receivers_and_disconnected_waiters_do_not_hold_slots(tmp_path):
     assert queue.get(ids[4])['state'] == 'waiting'
 
 
-def test_processing_holds_slot_and_dead_worker_is_not_success(tmp_path):
+def test_processing_keeps_slot_and_blocks_replacement_until_recovery_finishes(tmp_path):
     queue = UploadQueue(str(tmp_path))
     ids = [register(queue, n) for n in range(1, 6)]
     queue.poll(ids[0]); queue.processing(ids[0], 'job')
     assert queue.poll(ids[4])['state'] == 'waiting'
     with queue.connection() as conn:
         conn.execute('UPDATE tickets SET seen=? WHERE id=?', (time.time()-LEASE_SECONDS-1, ids[0]))
+    assert queue.poll(ids[4])['state'] == 'waiting'
+    assert queue.get(ids[0])['state'] == 'processing'
+    with pytest.raises(ValueError, match='pendente'):
+        queue.register('b' * 32, 2, 1, 'b' * 32)
+    queue.finish(ids[0], 'error')
     assert queue.poll(ids[4])['state'] == 'active'
-    assert queue.get(ids[0])['state'] == 'error'
 
 
 def test_same_os_cannot_have_two_pending_videos(tmp_path):
@@ -115,7 +119,7 @@ def test_navigation_recovers_parts_and_complete_retry_does_not_create_second_job
     assert other_page.put(f'/api/video-upload-sessions/{sid}/chunks/1', data=b'def').status_code == 200
     submitted = []
     monkeypatch.setattr(routes, '_validate_uploaded_video_file', lambda *a: None)
-    monkeypatch.setattr(routes, 'VIDEO_BACKGROUND_UPLOAD_EXECUTOR', SimpleNamespace(submit=lambda *a: submitted.append(a)))
+    monkeypatch.setattr(routes, '_submit_video_upload_job', lambda *args: submitted.append(args))
     done = other_page.post(f'/api/video-upload-sessions/{sid}/complete')
     assert done.status_code == 202
     again = other_page.post(f'/api/video-upload-sessions/{sid}/complete')
@@ -127,7 +131,6 @@ def test_navigation_recovers_parts_and_complete_retry_does_not_create_second_job
         job = routes._get_video_upload_job(done.json['job_id'])
         assert job['upload_started_at'] == started_at
         Path(routes._video_upload_job_meta_path(job['id'])).unlink()
-        routes.VIDEO_BACKGROUND_UPLOAD_JOBS.pop(job['id'], None)
     assert other_page.get(f'/api/video-upload-sessions/{sid}/status').json['status'] == 'error'
 
 

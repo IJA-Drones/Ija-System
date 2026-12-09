@@ -1,7 +1,6 @@
 # Fila de vídeos da OS
 
-A implementação está preparada para uma instância web com vários processos
-Gunicorn. Não foi publicada nem validada no controle físico do DJI T10.
+A implementação usa uma instância web com vários processos Gunicorn.
 
 ## Comportamento
 
@@ -34,16 +33,33 @@ por sessão. O identificador local torna a inicialização idempotente; a conclu
 repetida devolve o mesmo job, sem enviar outro trabalho.
 
 O cliente consulta a fila a cada dois segundos. Reservas de recebimento sem
-atividade expiram em 120 segundos; operações longas renovam a reserva no
-servidor a cada 20 segundos. Trabalho que perde a renovação passa a erro e não
-é considerado concluído. O navegador mantém o original temporário para nova
-tentativa explícita. A posição considera navegadores com atividade recente.
+atividade liberam a vaga em 120 segundos e preservam as partes confirmadas.
+Operações longas renovam o sinal a cada 20 segundos. Um vídeo já recebido mantém
+sua vaga até a conclusão ou um erro definitivo. Na subida e a cada 10 segundos,
+os processos verificam esses trabalhos. A trava da sessão permite que somente
+um processo retome cada vídeo.
 
-O limite é por instância, não por réplica: não habilitar autoscaling/múltiplas
-instâncias sem substituir a coordenação local e o armazenamento das partes por
-serviços compartilhados. O disco atual pode continuar efêmero. Um deploy pode
-exigir reenvio a partir da cópia do navegador; não se promete continuidade do
-processamento no Skybox durante troca de instância.
+Com o disco preservado, o navegador continua das partes confirmadas. A
+conversão e a transferência ao Skybox podem recomeçar no servidor usando o
+arquivo recebido. A retomada reaproveita o destino do mesmo trabalho e confirma
+se o vídeo já está vinculado à OS antes de transferir novamente.
+
+### Ativação no Render
+
+1. Aguarde a fila de vídeos terminar antes de adicionar o disco pela primeira vez.
+   Confirme também que os pilotos terminaram os envios que ainda estão nos aparelhos.
+2. Em **Disks**, monte um disco persistente em `/var/data`. Configure
+   `VIDEO_UPLOAD_TEMP_DIR=/var/data/ija-videos` no ambiente do serviço. A pasta
+   deve ser gravável pelo aplicativo. Mantenha a mesma pasta entre deploys.
+3. Com o disco ativo, valide em homologação um deploy durante o recebimento de
+   partes e outro durante a conversão ou envio ao Skybox. Confira a conclusão
+   pelo monitor e pela OS.
+
+O [disco persistente do Render](https://render.com/docs/disks) exige um serviço
+pago, limita o serviço a uma instância e introduz uma breve indisponibilidade
+durante cada deploy. O navegador volta a consultar a fila quando o serviço
+responde. Em hospedagem sem disco persistente, a recuperação cobre a troca de
+processo enquanto o sistema de arquivos estiver disponível.
 
 ## Verificação antes da produção
 
@@ -55,19 +71,20 @@ processamento no Skybox durante troca de instância.
    das telas com formatos que exigem conversão.
 3. Validar sessão de login e permissões reais de piloto. Não há dependência da
    API Background Sync nem promessa de envio com Firefox fechado/suspenso.
-4. Liberar gradualmente e monitorar. Não há migração do banco de negócio nem
-   alteração de plano, deploy ou configuração do Render nesta branch.
+4. Liberar gradualmente e monitorar. A recuperação usa a tabela da fila e os
+   arquivos existentes.
 
 ## Testes locais
 
 ```sh
-.venv/bin/python -m pytest tests/test_video_upload_startup.py tests/test_video_upload_queue.py tests/test_video_upload_sessions.py tests/test_os_media_dashboard.py -q
+.venv/bin/python -m pytest tests/test_video_upload_startup.py tests/test_video_upload_queue.py tests/test_video_upload_sessions.py tests/test_video_upload_monitor.py -q
 node --test tests/video_upload_queue.test.cjs tests/video_upload_recovery.test.cjs
 ```
 
 Os testes cobrem concorrência entre processos, posição e admissão, autorização,
 retomada após navegação, conclusão idempotente, integridade do tamanho recebido,
-expiração de reservas e conservação do arquivo até confirmação do trabalho.
+expiração de reservas, retomada depois de reiniciar o aplicativo e conservação
+do arquivo até confirmação do trabalho.
 
 A regressão de inicialização usa a fábrica real da aplicação com
 `CENTRAL_TI_ENABLED=True` e `CENTRAL_TI_ENFORCE_PERMISSIONS=True`, incluindo

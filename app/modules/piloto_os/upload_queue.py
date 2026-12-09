@@ -87,7 +87,8 @@ class UploadQueue:
     def register(self, sid, user_id, os_id, client_id):
         with self.connection() as conn:
             # One pending file per OS. A retry must use the original local item.
-            duplicate = conn.execute("SELECT id FROM tickets WHERE os_id=? AND state IN ('waiting','active','processing') AND seen>?",
+            duplicate = conn.execute("""SELECT id FROM tickets WHERE os_id=? AND (state='processing'
+                OR (state IN ('waiting','active') AND seen>?))""",
                                      (os_id, time.time() - LEASE_SECONDS)).fetchone()
             if duplicate:
                 raise ValueError('Já existe um vídeo pendente para esta OS. Acompanhe o envio antes de selecionar outro.')
@@ -109,9 +110,8 @@ class UploadQueue:
     def poll(self, sid):
         now = time.time()
         with self.connection() as conn:
-            # A vanished worker is never mistaken for success. Keep the browser's
-            # source file and require an explicit retry of uncertain processing.
-            conn.execute("UPDATE tickets SET state='error' WHERE state='processing' AND seen<?", (now - LEASE_SECONDS,))
+            # A processing ticket owns a slot until the worker (or recovery)
+            # records an outcome. Its heartbeat is for visibility only.
             conn.execute("UPDATE tickets SET state='waiting' WHERE state='active' AND seen<?", (now - LEASE_SECONDS,))
             conn.execute("UPDATE tickets SET seen=? WHERE id=? AND state IN ('waiting','active')", (now, sid))
             active = conn.execute("SELECT COUNT(*) FROM tickets WHERE state IN ('active','processing')").fetchone()[0]
