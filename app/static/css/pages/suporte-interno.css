@@ -246,6 +246,20 @@
 .sup-note { background: var(--sand); margin-top: .55rem; }
 .sup-triagem .sup-stack { gap: .85rem; }
 
+.sup-azul { border-top: 3px solid var(--brand); scroll-margin-top: calc(var(--navbar-height, 90px) + 1rem); }
+.sup-azul-form, .sup-azul-opcoes { display: flex; align-items: center; gap: .6rem 1rem; flex-wrap: wrap; }
+.sup-azul-opcoes { flex: 1 1 15rem; }
+.sup-azul-opcoes label { display: inline-flex; align-items: center; gap: .4rem; font-size: .83rem; }
+.sup-azul-opcoes input { accent-color: var(--brand); }
+.sup-azul-status:not(:empty) { margin-top: .7rem; }
+.sup-azul-resultado { margin-top: 1rem; border-top: 1px solid var(--line); padding-top: .9rem; }
+.sup-azul-blocos { display: grid; gap: .8rem; margin: .7rem 0; }
+.sup-azul-blocos > div { padding: .8rem .95rem; border-radius: 10px; background: var(--inset); }
+.sup-azul-blocos h3 { margin-bottom: .25rem; }
+.sup-azul-prompt summary { color: var(--brand); cursor: pointer; font-size: .9rem; font-weight: 600; }
+.sup-azul-prompt > div { display: grid; gap: .65rem; margin-top: .65rem; }
+.sup-azul-prompt button { justify-self: start; }
+
 @container suporte (max-width: 950px) {
   .sup-hero { gap: 1.25rem; }
   .sup-layout { grid-template-columns: minmax(0, 1fr) minmax(235px, 32%); }

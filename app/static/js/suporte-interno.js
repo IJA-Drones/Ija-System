@@ -93,4 +93,72 @@
     fields.estimativa_dias.addEventListener('input', syncTriage);
     syncTriage();
   }
+
+  const azul = document.querySelector('[data-sup-azul]');
+  if (azul) {
+    const form = azul.querySelector('form');
+    const submit = form.querySelector('button[type="submit"]');
+    const status = azul.querySelector('[data-sup-azul-status]');
+    const result = azul.querySelector('[data-sup-azul-resultado]');
+    const notice = azul.querySelector('[data-sup-azul-aviso]');
+    const coverage = azul.querySelector('[data-sup-azul-cobertura]');
+    const prompt = azul.querySelector('#azul-prompt');
+    const copyStatus = azul.querySelector('[data-sup-azul-copia-status]');
+    const headings = {
+      resumo: azul.querySelector('[data-sup-azul-resumo]'),
+      pontos: azul.querySelector('[data-sup-azul-pontos]'),
+      roteiro: azul.querySelector('[data-sup-azul-roteiro]'),
+    };
+
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (submit.disabled) return;
+      submit.disabled = true;
+      status.textContent = 'Reunindo as informações do chamado…';
+      copyStatus.textContent = '';
+      result.hidden = true;
+      try {
+        const response = await fetch(form.action, {
+          method: 'POST',
+          headers: { Accept: 'application/json' },
+          body: new URLSearchParams(new FormData(form)),
+          redirect: 'error',
+        });
+        if (!response.ok) throw new Error('Análise indisponível');
+        const data = await response.json();
+        for (const [key, element] of Object.entries(headings)) {
+          element.textContent = data[key];
+        }
+        notice.textContent = data.aviso || '';
+        notice.hidden = !data.aviso;
+        const details = [];
+        if (data.imagens_anexadas) {
+          details.push(`Imagens anexadas usadas na análise (${data.imagens_analisadas}/${data.imagens_anexadas}).`);
+        }
+        if (data.historico_parcial) {
+          details.push('O resumo usa as atualizações mais recentes do histórico selecionado.');
+        }
+        coverage.textContent = details.join(' ');
+        coverage.hidden = !details.length;
+        prompt.value = data.prompt;
+        result.hidden = false;
+        status.textContent = data.modo === 'ia' ? 'Análise concluída.' : 'Resumo local pronto.';
+      } catch (_) {
+        status.textContent = 'Não foi possível carregar a análise. Confira sua sessão ou tente novamente.';
+      } finally {
+        submit.disabled = false;
+      }
+    });
+
+    azul.querySelector('[data-sup-azul-copiar]').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(prompt.value);
+        copyStatus.textContent = 'Prompt copiado.';
+      } catch (_) {
+        prompt.focus();
+        prompt.select();
+        copyStatus.textContent = 'Texto selecionado. Use o comando de copiar do seu dispositivo.';
+      }
+    });
+  }
 })();
