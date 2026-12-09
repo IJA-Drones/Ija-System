@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import sqlite3
 import time
+from types import SimpleNamespace
 
 from flask import Blueprint, Flask
 from flask_login import LoginManager
@@ -14,6 +15,7 @@ from sqlalchemy import event
 from app.extensions import db
 from app.models import Equipe, Pilotos, Prefeitura, Solicitacao, Usuario
 from app.modules.piloto_os import routes
+from app.modules.piloto_os import upload_monitor
 from app.modules.piloto_os.upload_queue import LEASE_SECONDS, UploadQueue
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -189,6 +191,86 @@ def test_stale_leases_are_only_labelled_never_renewed_expired_or_reordered(app):
     assert items[ids[4]]['queue_position'] is None
     assert items[ids[5]]['queue_position'] == 1
     assert queue.snapshot() == before
+
+
+def test_queue_entry_time_and_duration_survive_completion_and_session_cleanup(app, monkeypatch):
+    queue, ids = seed(app, 1)
+    started_at = 1796810400
+    clock = [started_at + 45]
+    monkeypatch.setattr(upload_monitor, 'time', SimpleNamespace(time=lambda: clock[0]))
+    monkeypatch.setattr(routes, '_now_epoch', lambda: clock[0])
+    with app.app_context():
+        routes._set_video_upload_session(ids[0], created_at=started_at)
+    c = client(app)
+    item = c.get(PAGE + '/data').json['items'][0]
+    assert item['started_at'] == started_at
+    assert item['start_label'] == 'Entrada na fila'
+    assert item['duration_seconds'] == 45
+    assert item['finished_at'] is None
+    assert item['duration_scope'] == 'queue'
+    clock[0] = started_at + 90
+    assert c.get(PAGE + '/data').json['items'][0]['duration_seconds'] == 90
+    with app.app_context():
+        job_id = routes._create_video_upload_job(os_id=1, user_id=2, file_name='video.mp4',
+            original_name='video.mp4', content_type='video/mp4', temp_path='/unused-test-path',
+            total_bytes=100, source_session_id=ids[0], upload_started_at=started_at)
+        clock[0] = started_at + 135
+        routes._set_video_upload_job(job_id, status='success', progress=100)
+    # Success metadata can arrive before the worker releases its admission slot.
+    clock[0] = started_at + 600
+    item = c.get(PAGE + '/data').json['items'][0]
+    assert item['duration_seconds'] == 135
+    assert item['finished_at'] == started_at + 135
+    with app.app_context():
+        routes._delete_video_upload_session(ids[0])
+    queue.finish(ids[0])
+    # A new application sees only the persisted job after source cleanup, as on a
+    # subsequent request in another worker; never substitute the last heartbeat.
+    routes.VIDEO_BACKGROUND_UPLOAD_JOBS.pop(job_id, None)
+    clock[0] = started_at + 3600
+    item = c.get(PAGE + '/data').json['items'][0]
+    assert item['status'] == 'success'
+    assert item['started_at'] == started_at
+    assert item['start_label'] == 'Entrada na fila'
+    assert item['last_activity'] > started_at
+    assert item['duration_seconds'] == 135
+    assert item['finished_at'] == started_at + 135
+
+
+@pytest.mark.parametrize('state', ['success', 'error'])
+def test_duration_for_finalized_ticket_without_job_is_fixed_at_last_record(app, state, monkeypatch):
+    queue, ids = seed(app, 1)
+    started_at = 1796810400
+    with app.app_context():
+        routes._set_video_upload_session(ids[0], created_at=started_at)
+    with queue.connection() as conn:
+        conn.execute('UPDATE tickets SET state=?, seen=? WHERE id=?', (state, started_at + 27, ids[0]))
+    monkeypatch.setattr(upload_monitor, 'time', SimpleNamespace(time=lambda: started_at + 600))
+    c = client(app)
+    item = c.get(PAGE + '/data').json['items'][0]
+    assert item['status'] == state
+    assert item['duration_seconds'] == 27
+    assert item['finished_at'] == started_at + 27
+    monkeypatch.setattr(upload_monitor, 'time', SimpleNamespace(time=lambda: started_at + 3600))
+    assert c.get(PAGE + '/data').json['items'][0]['duration_seconds'] == 27
+
+
+@pytest.mark.parametrize('created_at, expected', [(1796810400, 1796810400), (None, None), ('invalid', None)])
+def test_historical_processing_time_is_explicit_and_missing_time_is_not_invented(app, created_at, expected):
+    queue, ids = seed(app, 1)
+    job_id = 'c' * 32
+    queue.processing(ids[0], job_id)
+    job_dir = Path(app.instance_path) / 'video_upload_jobs'
+    job_dir.mkdir()
+    (job_dir / f'{job_id}.json').write_text(json.dumps(dict(status='success', progress=100, created_at=created_at)))
+    with app.app_context():
+        routes._delete_video_upload_session(ids[0])
+    queue.finish(ids[0])
+    item = client(app).get(PAGE + '/data').json['items'][0]
+    assert item['started_at'] == expected
+    assert item['start_label'] == ('Início do processamento' if expected else 'Horário não registrado')
+    assert item['duration_scope'] == ('processing' if expected else None)
+    assert (item['duration_seconds'] is None) == (expected is None)
 
 
 def test_missing_or_broken_metadata_does_not_hide_queue_and_deleted_users_have_fallback(app):

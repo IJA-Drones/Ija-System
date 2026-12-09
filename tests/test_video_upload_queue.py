@@ -104,6 +104,8 @@ def test_navigation_recovers_parts_and_complete_retry_does_not_create_second_job
     c = client(queued_app)
     first = init(c, 1)
     sid = first.json['session_id']
+    with queued_app.app_context():
+        started_at = routes._get_video_upload_session(sid)['created_at']
     assert init(c, 1).json['session_id'] == sid  # An init response lost on navigation.
     assert c.put(f'/api/video-upload-sessions/{sid}/chunks/0', data=b'abc').status_code == 200
     other_page = client(queued_app)
@@ -123,6 +125,7 @@ def test_navigation_recovers_parts_and_complete_retry_does_not_create_second_job
     # OS fallback must never label a replacement upload successful because an old video exists.
     with queued_app.app_context():
         job = routes._get_video_upload_job(done.json['job_id'])
+        assert job['upload_started_at'] == started_at
         Path(routes._video_upload_job_meta_path(job['id'])).unlink()
         routes.VIDEO_BACKGROUND_UPLOAD_JOBS.pop(job['id'], None)
     assert other_page.get(f'/api/video-upload-sessions/{sid}/status').json['status'] == 'error'

@@ -71,6 +71,13 @@ def build_upload_monitor(root):
         job_id = ticket.get('job_id')
         valid_job = isinstance(job_id, str) and bool(re.fullmatch(r'[a-f0-9]{32}', job_id))
         job, job_notice = _metadata(Path(root) / 'video_upload_jobs' / (job_id + '.json')) if valid_job else ({}, None)
+        # Preserve queue entry time across session cleanup. Older jobs only know
+        # when processing was registered, which is explicitly labelled in the UI.
+        started_at = _number(session.get('created_at')) or _number(job.get('upload_started_at')) or None
+        start_label = 'Entrada na fila'
+        if started_at is None:
+            started_at = _number(job.get('created_at')) or None
+            start_label = 'Início do processamento' if started_at else 'Horário não registrado'
         state = ticket['state']
         stale = state in PENDING and ticket['seen'] < now - LEASE_SECONDS
         if state in {'active', 'processing'}:
@@ -121,6 +128,18 @@ def build_upload_monitor(root):
             counts['success'] += 1
         if stale and status in PENDING:
             status = 'inactive'
+        terminal = status in {'success', 'error'}
+        finished_at = None
+        if terminal:
+            # Worker metadata records the terminal result before admission is
+            # released. A finalized ticket also covers cancellations/old jobs.
+            if job.get('status') == status:
+                finished_at = _number(job.get('updated_at')) or None
+            if finished_at is None and state == status:
+                finished_at = _number(ticket['seen']) or None
+        end = finished_at if terminal else now
+        duration_seconds = int(max(0, end - started_at)) if started_at and end else None
+        duration_scope = ('queue' if start_label == 'Entrada na fila' else 'processing') if started_at else None
         sender = senders.get(ticket['user_id'])
         order = orders.get(ticket['os_id'])
         items.append(dict(
@@ -133,6 +152,8 @@ def build_upload_monitor(root):
             total_bytes=total, received_bytes=received, status=status, queue_state=state,
             queue_position=queue_position, progress=progress, progress_label=progress_label,
             message=message, error=error, notice=job_notice or notice,
+            started_at=started_at, start_label=start_label,
+            finished_at=finished_at, duration_seconds=duration_seconds, duration_scope=duration_scope,
             last_activity=ticket['seen'],
             stale=stale,
         ))

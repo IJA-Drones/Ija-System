@@ -33,6 +33,13 @@
     if (!Number.isFinite(value)) return 'Tamanho indisponível';
     return (value / 1048576).toLocaleString('pt-BR', {maximumFractionDigits: 1}) + ' MB';
   }
+  function duration(seconds) {
+    var total = Math.max(0, Math.floor(seconds));
+    var hours = Math.floor(total / 3600);
+    var minutes = Math.floor((total % 3600) / 60);
+    var remaining = total % 60;
+    return (hours ? hours + ' h ' : '') + (hours || minutes ? minutes + ' min ' : '') + remaining + ' s';
+  }
   function matches(item) {
     var term = search.value.trim().toLocaleLowerCase('pt-BR');
     var text = [item.sender_name, item.sender_pilot, item.os_pilot, item.os_id,
@@ -84,6 +91,23 @@
         detail(progress, bytes(item.received_bytes) + ' de ' + bytes(item.total_bytes) + ' recebidos');
       }
       row.appendChild(progress);
+      var startDate = new Date(item.started_at * 1000);
+      var hasStart = Number.isFinite(item.started_at) && item.started_at > 0 && Number.isFinite(startDate.getTime());
+      var start = element('td', hasStart ? dates.format(startDate) : '—');
+      detail(start, hasStart ? item.start_label : 'Horário não registrado');
+      row.appendChild(start);
+      var elapsed = element('td');
+      if (Number.isFinite(item.duration_seconds)) {
+        elapsed.appendChild(element('strong', duration(item.duration_seconds)));
+        detail(elapsed, item.status === 'success' ?
+          (item.duration_scope === 'queue' ? 'Tempo total' : 'Total do processamento') :
+          (item.status === 'error' ? 'Até o último registro' : 'Tempo decorrido'));
+        detail(elapsed, item.duration_scope === 'queue' ? 'Inclui espera na fila' : 'Desde o processamento');
+      } else {
+        elapsed.appendChild(element('span', '—'));
+        detail(elapsed, 'Duração indisponível');
+      }
+      row.appendChild(elapsed);
       var activity = element('td', dates.format(new Date(item.last_activity * 1000)));
       detail(activity, 'Horário de Brasília');
       row.appendChild(activity);
