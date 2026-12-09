@@ -1,0 +1,44 @@
+{% macro icon(nome) -%}
+<i class="bi bi-{{ nome }}" aria-hidden="true"></i>
+{%- endmacro %}
+
+{% macro tipo_perfil(tipo) -%}
+{{ {
+    'operario': 'Operário', 'uvis': 'UVIS', 'gestor_ti': 'Gestor de TI',
+    'agente_endemias': 'Agente de endemias', 'manutencao': 'Manutenção e estoque',
+    'sup_veiculo': 'Supervisor de veículos', 'sup_veiculos': 'Supervisor de veículos',
+    'prefeitura_admin': 'Prefeitura'
+}.get(tipo, (tipo or '')|replace('_', ' ')|capitalize) }}
+{%- endmacro %}
+
+{% macro categoria(valor, labels) -%}
+<span class="sup-category" data-category="{{ valor }}">{{ icon({'erro':'bug','ajuste':'sliders','sugestao':'lightbulb'}.get(valor, 'tag')) }} {{ labels.get(valor, valor) }}</span>
+{%- endmacro %}
+
+{% macro status(valor, labels) -%}
+<span class="sup-status" data-status="{{ valor }}">{{ labels.get(valor, valor) }}</span>
+{%- endmacro %}
+
+{% macro csrf(token) -%}
+<input type="hidden" name="_csrf_token" value="{{ token }}">
+{%- endmacro %}
+
+{% macro erro(mensagem) %}
+{% if mensagem %}<div class="sup-warning" role="alert">{{ icon('exclamation-circle') }} <span>{{ mensagem }}</span></div>{% endif %}
+{% endmacro %}
+
+{% macro voltar(url, label) -%}
+<a class="sup-back" href="{{ url }}">{{ icon('arrow-left') }} {{ label }}</a>
+{%- endmacro %}
+
+{% macro prazo(chamado) %}
+{% if chamado.status == 'concluido' and chamado.concluido_em %}
+  <time datetime="{{ chamado.concluido_em.isoformat() }}">Concluído em {{ chamado.concluido_em.strftime('%d/%m/%Y') }}</time>
+{% elif chamado.status == 'duplicado' %}
+  Vinculado a outro chamado
+{% elif chamado.previsao %}
+  <time datetime="{{ chamado.previsao.isoformat() }}">{{ chamado.previsao.strftime('%d/%m/%Y') }}</time>
+{% else %}
+  A definir
+{% endif %}
+{% endmacro %}

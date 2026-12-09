@@ -15,8 +15,8 @@ def csrf_enabled():
     return bool(current_app.config.get("CSRF_PROTECTION_ENABLED", False))
 
 
-def csrf_token():
-    if not csrf_enabled():
+def csrf_token(*, required=False):
+    if not required and not csrf_enabled():
         return ""
     token = session.get(CSRF_SESSION_KEY)
     if not isinstance(token, str) or not token:

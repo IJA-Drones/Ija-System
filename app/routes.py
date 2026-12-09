@@ -46,6 +46,7 @@ from app.modules.portal_cidadao import register_routes as register_portal_cidada
 from app.modules.relatorios import register_routes as register_relatorios_routes
 from app.modules.consultas import register_routes as register_consultas_routes
 from app.modules.solicitacoes import register_routes as register_solicitacoes_routes
+from app.modules.suporte_interno.routes import bp as suporte_interno_bp
 from app.modules.uvis_equipes import register_routes as register_uvis_equipes_routes
 from app.modules.usuarios import register_routes as register_usuarios_routes
 from app.modules.veiculos import register_routes as register_veiculos_routes
@@ -61,7 +62,7 @@ register_permission_security(bp)
 register_prefeitura_write_security(bp)
 register_core_routes(bp)
 register_error_handlers(bp)
-register_template_helpers(bp)
+register_template_helpers(bp, shared_layout_blueprints=(suporte_interno_bp,))
 register_acoes_publicas_routes(bp)
 register_admin_checklists_routes(bp)
 register_admin_dashboard_routes(bp)

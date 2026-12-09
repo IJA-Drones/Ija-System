@@ -355,6 +355,19 @@
               <i class="bi bi-journal-bookmark-fill me-2" aria-hidden="true"></i><span>Treinamentos</span>
             </a>
           </li>
+          {% if suporte_interno_disponivel|default(false) %}
+          <li class="nav-item">
+            <a class="nav-link{% if request.blueprint == 'suporte_interno' %} active{% endif %}"
+               href="{{ url_for('suporte_interno.fila' if is_dev_user(current_user) else 'suporte_interno.index') }}"
+               {% if request.blueprint == 'suporte_interno' %}aria-current="page"{% endif %}>
+              <i class="bi bi-headset me-2" aria-hidden="true"></i><span>Suporte e melhorias</span>
+              {% set chamados_com_novidade = 0 if is_dev_user(current_user) else suporte_interno_nao_lidos() %}
+              {% if chamados_com_novidade %}
+              <span class="badge rounded-pill bg-primary ms-auto">{{ chamados_com_novidade }}<span class="visually-hidden"> com atualização</span></span>
+              {% endif %}
+            </a>
+          </li>
+          {% endif %}
           {% if current_user.tipo_usuario == 'dev' and can_manage_central_ti is defined and can_manage_central_ti(current_user) %}
           <li class="nav-item">
             <a class="nav-link {% if request.endpoint == 'main.central_ti' %}active{% endif %}" href="{{ url_for('main.central_ti') }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.central_ti')) if central_ti_url_allowed is defined else true) else 'false' }}">

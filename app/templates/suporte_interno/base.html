@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block extra_styles %}
+{{ super() }}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/suporte-interno.css') }}">
+{% endblock %}
+{% block content %}
+<div class="sup">
+  {% block central %}{% endblock %}
+</div>
+{% endblock %}
+{% block scripts %}
+{{ super() }}
+<script defer src="{{ url_for('static', filename='js/suporte-interno.js') }}"></script>
+{% endblock %}

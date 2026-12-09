@@ -1,0 +1,214 @@
+"""Fluxos HTTP da central interna com usuários fictícios e banco descartável."""
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date
+from io import BytesIO
+from threading import Barrier
+
+from PIL import Image
+import pytest
+
+from app import create_app
+from app.extensions import db
+from app.models import Usuario
+from app.modules.suporte_interno import service
+from app.modules.suporte_interno.models import ChamadoInterno, ChamadoInternoImagem
+from config import Config
+
+
+BASE = "/suporte-interno"
+TOKEN = "token-do-formulario-de-teste"
+
+
+@pytest.fixture
+def app(monkeypatch, tmp_path):
+    for name, value in {
+        "SQLALCHEMY_DATABASE_URI": f"sqlite:///{tmp_path / 'suporte.sqlite'}",
+        "SECRET_KEY": "chave-apenas-para-testes-locais-da-central",
+        "DEBUG": True, "TESTING": True, "CSRF_PROTECTION_ENABLED": True,
+        "CENTRAL_TI_ENABLED": True, "CENTRAL_TI_ENFORCE_PERMISSIONS": True,
+        "SECURITY_CONTROLS_ENABLED": False, "CSS_BUNDLE_AUTO_BUILD": False,
+        "AUDIT_SKYBOX_ENABLED": False, "AUDIT_SYSLOG_ENABLED": False,
+    }.items():
+        monkeypatch.setattr(Config, name, value, raising=False)
+    monkeypatch.setattr("app.modules.backup.routes.start_daily_backup_scheduler", lambda *_: None)
+    application = create_app()
+    with application.app_context():
+        db.create_all()
+        for user_id, name, role, member in [
+            (1, "Ana Costa", "operario", True), (2, "Bia Lima", "admin", True),
+            (3, "Davi Silva", "dev", True), (4, "Dev externo", "dev", False),
+            (5, "Ester Santos", "dev", True),
+        ]:
+            db.session.add(Usuario(id=user_id, nome_uvis=name, login=f"teste-{user_id}",
+                                   senha_hash="unused", tipo_usuario=role, trabalha_oceano_azul=member))
+        db.session.commit()
+    yield application
+    with application.app_context():
+        db.engine.dispose()
+
+
+def logged_in(app, user_id):
+    client = app.test_client()
+    with client.session_transaction() as session:
+        session.update(_user_id=str(user_id), _fresh=True, _ija_csrf=TOKEN)
+    return client
+
+
+def open_ticket(client, title, category="erro", **fields):
+    form = {"titulo": title, "categoria": category, "descricao": "Descrição do caso de teste.",
+            "tela": "Relatórios", "_csrf_token": TOKEN}
+    if category == "erro":
+        form["impacto"] = "bloqueia"
+    return client.post(BASE + "/novo", data={**form, **fields})
+
+
+def triage(app, dev, path, **changes):
+    with app.app_context():
+        ticket = db.session.get(ChamadoInterno, int(path.rsplit("/", 1)[1]))
+        form = {"versao": ticket.versao, "status": ticket.status, "categoria": ticket.categoria,
+                "prioridade": ticket.prioridade, "estimativa_dias": ticket.estimativa_dias or "",
+                "responsavel_id": 3, "_csrf_token": TOKEN}
+    return dev.post(path + "/triagem", data={**form, **changes})
+
+
+def message(client, path, body, visibility="publica"):
+    return client.post(path + "/mensagens",
+                       data={"corpo": body, "visibilidade": visibility, "_csrf_token": TOKEN})
+
+
+def image_upload():
+    file = BytesIO()
+    Image.new("RGB", (16, 16), color="blue").save(file, format="PNG")
+    file.seek(0)
+    return file, "evidencia.png"
+
+
+def test_member_scope_and_evidence(app):
+    member, peer, dev, outsider = [logged_in(app, i) for i in (1, 2, 3, 4)]
+    assert app.test_client().get(BASE + "/").status_code == 302
+    assert outsider.get(BASE + "/").status_code == 403
+    assert outsider.get(BASE + "/fila").status_code == 403
+    assert member.post(BASE + "/novo", data={"titulo": "Sem token"}).status_code == 403
+    assert member.get(BASE + "/fila").status_code == 403
+    assert open_ticket(member, "Muitos arquivos", imagens=[image_upload() for _ in range(3)]).status_code == 422
+    assert open_ticket(member, "Arquivo inválido", imagens=(BytesIO(b"documento"), "foto.png")).status_code == 422
+    created = open_ticket(member, "Exportação interrompida", imagens=[image_upload(), image_upload()])
+    assert created.status_code == 303
+    path = created.location
+    assert peer.get(path).status_code == 404
+    assert "Exportação interrompida" not in peer.get(BASE + "/").text
+    assert "Exportação interrompida" in dev.get(BASE + "/fila").text
+    with app.app_context():
+        assert ChamadoInterno.query.count() == 1
+        assert ChamadoInternoImagem.query.count() == 2
+        image_id = ChamadoInternoImagem.query.first().id
+    url = f"{BASE}/anexos/{image_id}"
+    for client in (member, dev):
+        evidence = client.get(url)
+        assert evidence.status_code == 200 and evidence.mimetype == "image/png"
+        assert "no-store" in evidence.cache_control
+    assert peer.get(url).status_code == 404
+    assert outsider.get(url).status_code == 403
+    assert message(member, path, "Nota indevida", "interna").status_code == 403
+    assert triage(app, member, path, prioridade="high").status_code == 403
+
+
+def test_public_conversation_deadline_history_and_completion(app, monkeypatch):
+    monkeypatch.setattr(service, "current_brazil_date", lambda: date(2026, 12, 4))  # sexta-feira
+    member, dev = logged_in(app, 1), logged_in(app, 3)
+    path = open_ticket(member, "Relatório mensal interrompido").location
+    assert message(dev, path, "Diagnóstico reservado", "interna").status_code == 303
+    assert "Diagnóstico reservado" not in member.get(path).text
+    assert "Diagnóstico reservado" in dev.get(path).text
+    assert triage(app, dev, path, status="aguardando_solicitante", resumo="Qual filtro foi usado?").status_code == 303
+    assert "Qual filtro foi usado?" in member.get(path).text
+    assert message(member, path, "Filtro do mês atual.").status_code == 303
+    with app.app_context():
+        assert ChamadoInterno.query.one().status == "em_analise"
+    assert triage(app, dev, path, status="em_andamento", estimativa_dias="2", prioridade="high").status_code == 303
+    with app.app_context():
+        assert ChamadoInterno.query.one().previsao == date(2026, 12, 8)
+    assert triage(app, dev, path, versao=1, prioridade="low").status_code == 409
+    assert triage(app, dev, path, estimativa_dias="4").status_code == 422
+    assert triage(app, dev, path, estimativa_dias="4", justificativa="Ajuste da exportação.").status_code == 303
+    with app.app_context():
+        ticket = ChamadoInterno.query.one()
+        assert ticket.estimativa_dias == 4 and ticket.prioridade == "high" and ticket.novidade
+        due = ticket.previsao.strftime("%d/%m/%Y")
+    detail = member.get(path).text
+    assert due in detail and "Ajuste da exportação." in detail and "Davi Silva" in detail
+    assert triage(app, dev, path, status="concluido").status_code == 422
+    assert triage(app, dev, path, status="concluido", resumo="Exportação corrigida e validada.").status_code == 303
+    assert "Exportação corrigida e validada." in member.get(path).text
+    with app.app_context():
+        ticket = ChamadoInterno.query.one()
+        assert ticket.concluido_em and ticket.vaga is None and not ticket.novidade
+
+
+def test_two_slots_queue_order_and_planned_suggestions(app):
+    member, dev = logged_in(app, 1), logged_in(app, 3)
+    suggestion = open_ticket(member, "Adicionar filtro de equipe", "sugestao").location
+    bug = open_ticket(member, "Erro na tela de filtros").location
+    assert open_ticket(member, "Terceiro chamado").status_code == 409
+    assert message(member, bug, "Complemento do relato.").status_code == 303
+    assert triage(app, dev, suggestion, prioridade="high").status_code == 303
+    queue = dev.get(BASE + "/fila").text
+    assert queue.index("Erro na tela de filtros") < queue.index("Adicionar filtro de equipe")
+    assert triage(app, dev, suggestion, status="planejada").status_code == 303
+    assert open_ticket(member, "Outro chamado da equipe", "ajuste").status_code == 303
+    queue = dev.get(BASE + "/fila").text
+    assert queue.index("Outro chamado da equipe") < queue.index("Adicionar filtro de equipe")
+    recovery = dev.get(BASE + "/fila?page=5&status=planejada", follow_redirects=True)
+    assert len(recovery.history) == 1
+    assert recovery.request.args["status"] == "planejada"
+    assert "Adicionar filtro de equipe" in recovery.text and "Outro chamado da equipe" not in recovery.text
+    with app.app_context():
+        assert ChamadoInterno.query.filter(ChamadoInterno.vaga.is_not(None)).count() == 2
+        assert ChamadoInterno.query.count() == 3
+
+
+def test_duplicate_requester_receives_resolution_privately(app):
+    first, second, dev = [logged_in(app, i) for i in (1, 2, 3)]
+    original = open_ticket(first, "Travamento na exportação").location
+    duplicate = open_ticket(second, "Mesmo travamento no relatório").location
+    assert message(dev, original, "Observação restrita da investigação", "interna").status_code == 303
+    assert triage(app, dev, duplicate, status="duplicado", duplicado_de_id=original.rsplit("/", 1)[1]).status_code == 303
+    assert triage(app, dev, original, status="em_andamento", estimativa_dias=1).status_code == 303
+    assert triage(app, dev, original, status="concluido", resumo="Correção disponibilizada.").status_code == 303
+    assert second.get(original).status_code == 404
+    detail = second.get(duplicate).text
+    assert "Observação restrita da investigação" not in detail
+    with app.app_context():
+        linked = db.session.get(ChamadoInterno, int(duplicate.rsplit("/", 1)[1]))
+        assert linked.status == "concluido" and linked.concluido_em
+
+
+def test_concurrent_requests_for_the_last_slot(app):
+    start = Barrier(4)
+    assert open_ticket(logged_in(app, 1), "Primeira vaga").status_code == 303
+
+    def submit(index):
+        with app.app_context():
+            member = db.session.get(Usuario, 1)
+            start.wait(timeout=10)
+            try:
+                service.create_ticket(member, titulo=f"Pedido {index}", categoria="ajuste", descricao="Mesmo usuário.")
+                return True
+            except service.ConflictError:
+                return False
+
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        assert sum(executor.map(submit, range(4))) == 1
+    with app.app_context():
+        assert sorted(row.vaga for row in ChamadoInterno.query.all()) == [1, 2]
+
+
+def test_dev_requester_sees_updates_and_head_keeps_notification(app):
+    requester, dev = logged_in(app, 5), logged_in(app, 3)
+    path = open_ticket(requester, "Revisar exportação", "ajuste").location
+    assert message(dev, path, "O ajuste está em análise.").status_code == 303
+    assert requester.head(path).status_code == 200
+    assert " com atualização" in requester.get(BASE + "/fila").text
+    assert "Nova atualização" in requester.get(BASE + "/").text
+    assert "O ajuste está em análise." in requester.get(path).text
+    assert "Nova atualização" not in requester.get(BASE + "/").text

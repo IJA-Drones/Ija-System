@@ -1,0 +1,73 @@
+{% extends "suporte_interno/base.html" %}
+{% import "suporte_interno/_componentes.html" as ui %}
+{% block title %}Abrir chamado · Suporte Oceano Azul{% endblock %}
+{% block central %}
+{{ ui.voltar(url_for('suporte_interno.index'), 'Meus chamados') }}
+<header class="sup-page-title"><h1>Abrir chamado</h1><p>Conte à equipe o que aconteceu ou o que você gostaria de melhorar.</p></header>
+{{ ui.erro(erro) }}
+{% if ativos >= 2 %}
+<div class="sup-warning">{{ ui.icon('lock') }}<div><strong>Você já tem dois chamados ativos.</strong><p>Uma vaga é liberada quando um deles é concluído, planejado ou vinculado como duplicado.</p><a class="sup-link" href="{{ url_for('suporte_interno.index') }}">Acompanhar meus chamados</a></div></div>
+{% else %}
+<div class="sup-layout">
+  <form class="sup-panel sup-pad sup-stack" method="post" action="{{ url_for('suporte_interno.novo') }}" enctype="multipart/form-data">
+    {{ ui.csrf(suporte_csrf) }}
+    <fieldset class="sup-fieldset">
+      <legend>O que você quer solicitar?</legend>
+      <div class="sup-options">
+        {% for valor, icone, explicacao in [('erro','bug','Algo parou de funcionar'), ('ajuste','sliders','Alterar algo existente'), ('sugestao','lightbulb','Propor uma melhoria')] %}
+        <label class="sup-option">
+          <input type="radio" name="categoria" value="{{ valor }}" {% if form.get('categoria', 'erro') == valor %}checked{% endif %} required>
+          <span>{{ ui.icon(icone) }}<strong>{{ CATEGORIAS[valor] }}</strong><small>{{ explicacao }}</small></span>
+        </label>
+        {% endfor %}
+      </div>
+    </fieldset>
+    <label class="sup-field" for="titulo">Título do chamado
+      <input id="titulo" name="titulo" value="{{ form.get('titulo', '') }}" required maxlength="160" placeholder="Ex.: Erro ao salvar uma ordem de serviço">
+    </label>
+    <div class="sup-fields-row">
+      <label class="sup-field" for="tela"><span>Tela ou módulo <small>(opcional)</small></span>
+        <input id="tela" name="tela" value="{{ form.get('tela','') }}" maxlength="160" placeholder="Ex.: Ordens de serviço">
+      </label>
+      <label class="sup-field" for="impacto" data-sup-impacto><span>Consegue continuar trabalhando? <small>(opcional)</small></span>
+        <select name="impacto" id="impacto">
+          <option value="">Selecione</option>
+          <option value="bloqueia" {% if form.get('impacto') == 'bloqueia' %}selected{% endif %}>Não, o erro impede o trabalho</option>
+          <option value="contornavel" {% if form.get('impacto') == 'contornavel' %}selected{% endif %}>Sim, consigo continuar</option>
+        </select>
+      </label>
+    </div>
+    <label class="sup-field" for="descricao">Descrição
+      <textarea id="descricao" name="descricao" maxlength="6000" rows="5" required placeholder="Descreva o que aconteceu e o resultado que você esperava.">{{ form.get('descricao','') }}</textarea>
+    </label>
+    <div class="sup-field">
+      <label for="imagens">Imagens <small>(opcional)</small></label>
+      <div class="sup-upload">
+        {{ ui.icon('images') }}
+        <div><input type="file" id="imagens" name="imagens" multiple accept="image/jpeg,image/png,image/webp" aria-describedby="anexos-ajuda anexos-erro">
+          <small id="anexos-ajuda">Até 2 imagens em JPG, PNG ou WebP, com até 5 MB cada.</small>
+        </div>
+      </div>
+      <p id="anexos-erro" class="sup-file-error" role="alert"></p>
+      <div id="anexos-previa" class="sup-previews"></div>
+    </div>
+    <div class="sup-form-actions"><a class="sup-link" href="{{ url_for('suporte_interno.index') }}">Cancelar</a><button type="submit" class="sup-button">{{ ui.icon('send') }} Enviar chamado</button></div>
+  </form>
+  <aside class="sup-side">
+    <section class="sup-panel sup-pad">
+      <h2 class="sup-section-title">{{ ui.icon('person-circle') }} Solicitante</h2>
+      <div class="sup-profile"><strong>{{ current_user.nome_uvis }}</strong><span>{{ ui.tipo_perfil(current_user.tipo_usuario) }} · Oceano Azul</span></div>
+      <div class="sup-quota"><span><strong>{{ ativos }} de 2</strong> chamados ativos</span><div class="sup-meter" aria-hidden="true"><i {% if ativos > 0 %}class="used"{% endif %}></i><i></i></div></div>
+    </section>
+    <section class="sup-panel sup-pad">
+      <h2 class="sup-section-title">{{ ui.icon('signpost-split') }} Após o envio</h2>
+      <ol class="sup-steps">
+        <li><strong>Em análise</strong><span>A equipe avalia o pedido e define um responsável.</span></li>
+        <li><strong>Em andamento</strong><span>Você acompanha a previsão e conversa com o dev no chamado.</span></li>
+        <li><strong>Concluído</strong><span>O responsável registra o resultado e libera sua vaga.</span></li>
+      </ol>
+    </section>
+  </aside>
+</div>
+{% endif %}
+{% endblock %}
