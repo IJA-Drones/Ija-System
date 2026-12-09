@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.1.0](https://github.com/IJA-Drones/Ija-System/compare/v1.0.0...v1.1.0) (2026-12-09)
+
+
+### Features
+
+* add release-please configuration and custom run script ([65c793b](https://github.com/IJA-Drones/Ija-System/commit/65c793b994e87df6f32e662713972c03486739fe))
+* add release-please configuration and custom run script ([d68641d](https://github.com/IJA-Drones/Ija-System/commit/d68641d1927f673af0e911cf0243365a374efb8b))
+
+
+### Bug Fixes
+
+* update graphqlUrl to remove trailing '/graphql' from the environ… ([97d984b](https://github.com/IJA-Drones/Ija-System/commit/97d984b195aac29183e94491a33cb1344f9e3246))
+* update graphqlUrl to remove trailing '/graphql' from the environment variable ([d47ce8a](https://github.com/IJA-Drones/Ija-System/commit/d47ce8a6ce173d2967f689aef72dce85692219aa))
+
 ## 1.0.0 (2026-12-09)
 
 
