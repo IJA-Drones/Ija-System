@@ -23,10 +23,13 @@
           </div>
 
           <div class="backup-actions">
-            <a href="{{ url_for('main.backup_page') }}" class="btn btn-primary" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.backup_page')) if central_ti_url_allowed is defined else true) else 'false' }}">
+            <form method="post" action="{{ url_for('main.backup_page') }}">
+              {% if csrf_token is defined %}<input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">{% endif %}
+            <button type="submit" class="btn btn-primary" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.backup_page')) if central_ti_url_allowed is defined else true) else 'false' }}">
               <i class="bi bi-plus-circle"></i>
               Gerar agora
-            </a>
+            </button>
+            </form>
             <a href="{{ url_for('main.dashboard') }}" class="btn btn-outline-secondary" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.dashboard')) if central_ti_url_allowed is defined else true) else 'false' }}">
               <i class="bi bi-house-door"></i>
               Voltar
@@ -126,14 +129,13 @@
                               {% endif %}
                             </span>
                             <span class="backup-file-origin">
-                              {% if b.is_cloud|default(false) %}
-                                <i class="bi bi-cloud-check"></i>
-                                Nuvem
-                              {% else %}
-                                <i class="bi bi-hdd-stack"></i>
-                                Local
-                              {% endif %}
+                              <i class="bi bi-cloud-check"></i>
+                              {{ b.copies|join(' · ') }}
                             </span>
+                            {% for warning in b.warnings|default([]) %}
+                              <div class="small text-warning">{{ warning }}</div>
+                            {% endfor %}
+                            {% if b.sha256 %}<div class="small text-muted text-break">SHA-256: {{ b.sha256 }}</div>{% endif %}
                           </div>
                         </div>
                       </td>

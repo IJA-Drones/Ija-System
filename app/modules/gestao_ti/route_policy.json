@@ -924,7 +924,8 @@
     "POST": "prefeitura.checklists.corrigir"
   },
   "main.backup_page": {
-    "GET": "sistema.backups.operar"
+    "GET": "sistema.backups.operar",
+    "POST": "sistema.backups.operar"
   },
   "main.backup_status": {
     "GET": "sistema.backups.consultar"
