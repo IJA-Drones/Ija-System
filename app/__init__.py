@@ -157,10 +157,11 @@ def create_app():
         )
 
     from app.modules.auth import bp as auth_bp
-    from app.routes import bp as main_bp
+    from app.routes import bp as main_bp, suporte_interno_bp
 
     app.register_blueprint(auth_bp)
     app.register_blueprint(main_bp)
+    app.register_blueprint(suporte_interno_bp)
 
     from app.shared.edit_control import register_edit_control
 

@@ -1,0 +1,95 @@
+{% extends "suporte_interno/base.html" %}
+{% import "suporte_interno/_componentes.html" as ui %}
+{% set fechado = ticket.status in ('concluido', 'duplicado') %}
+{% block title %}#{{ ticket.id }} {{ ticket.titulo }} · Suporte Oceano Azul{% endblock %}
+{% block central %}
+{{ ui.voltar(url_for('suporte_interno.fila') if is_dev and not is_owner else url_for('suporte_interno.index'), 'Fila de triagem' if is_dev and not is_owner else 'Meus chamados') }}
+<header class="sup-page-title">
+  <div class="sup-details-meta"><span class="sup-id">Chamado #{{ ticket.id }}</span>{{ ui.categoria(ticket.categoria, CATEGORIAS) }}{{ ui.status(ticket.status, STATUS) }}</div>
+  <h1>{{ ticket.titulo }}</h1>
+  <p>Aberto por <strong>{{ ticket.solicitante_nome }}</strong> em {{ ticket.criado_em.strftime('%d/%m/%Y às %H:%M') }}</p>
+</header>
+{{ ui.erro(erro) }}
+{% if conflito %}<p class="sup-hint sup-conflict">Os dados abaixo já refletem a atualização mais recente. Revise a triagem antes de salvar novamente.</p>{% endif %}
+<div class="sup-layout sup-detail-layout">
+  <div class="sup-main-col">
+    <section class="sup-panel sup-pad">
+      <h2 class="sup-section-title">{{ ui.icon('file-earmark-text') }} Solicitação</h2>
+      <p class="sup-prose">{{ ticket.descricao }}</p>
+      {% if ticket.tela or ticket.impacto %}
+      <dl class="sup-report-facts">
+        {% if ticket.tela %}<div><dt>Tela ou módulo</dt><dd>{{ ticket.tela }}</dd></div>{% endif %}
+        {% if ticket.impacto %}<div><dt>Impacto informado</dt><dd>{{ 'Impede o trabalho' if ticket.impacto == 'bloqueia' else 'É possível continuar trabalhando' }}</dd></div>{% endif %}
+      </dl>
+      {% endif %}
+      {% if ticket.imagens %}
+      <div class="sup-attachments">
+        {% for imagem in ticket.imagens %}
+        <a href="{{ url_for('suporte_interno.anexo', anexo_id=imagem.id) }}" target="_blank" rel="noopener">
+          <img src="{{ url_for('suporte_interno.anexo', anexo_id=imagem.id) }}" alt="Anexo {{ loop.index }} do chamado" loading="lazy">
+          <span>{{ imagem.nome }} {{ ui.icon('box-arrow-up-right') }}</span>
+        </a>
+        {% endfor %}
+      </div>
+      {% endif %}
+    </section>
+    <section class="sup-panel sup-pad" aria-labelledby="conversa">
+      <h2 class="sup-section-title" id="conversa">{{ ui.icon('chat-dots') }} Conversa e histórico</h2>
+      <p class="sup-hint">Visível para o solicitante e a equipe de desenvolvimento.</p>
+      <ol class="sup-timeline">
+        {% for e in eventos if not e.interno %}
+        <li class="{{ 'sup-event' if e.tipo == 'historico' else 'sup-message' }}">
+          {% if e.tipo == 'historico' %}<div class="sup-event-dot" aria-hidden="true"></div>{% endif %}
+          <div class="sup-entry-head"><strong>{{ e.autor_nome }}</strong><span>{{ ui.tipo_perfil(e.autor_tipo) }}</span><time datetime="{{ e.criado_em.isoformat() }}">{{ e.criado_em.strftime('%d/%m/%Y · %H:%M') }}</time></div>
+          <p class="sup-prose">{{ e.texto }}</p>
+        </li>
+        {% else %}
+        <li class="sup-hint">Os retornos da equipe aparecerão aqui.</li>
+        {% endfor %}
+      </ol>
+      {% if not fechado %}
+      <form method="post" action="{{ url_for('suporte_interno.mensagem', ticket_id=ticket.id) }}" class="sup-composer">
+        {{ ui.csrf(suporte_csrf) }}<input type="hidden" name="visibilidade" value="publica">
+        <label class="sup-field" for="resposta">{{ 'Responder ao solicitante' if is_dev and not is_owner else 'Responder no chamado' }}
+          <textarea rows="3" id="resposta" name="corpo" required maxlength="6000" placeholder="Escreva uma mensagem…">{{ form.get('corpo','') if acao == 'mensagem' and form.get('visibilidade') == 'publica' else '' }}</textarea>
+        </label>
+        <button type="submit" class="sup-button">{{ ui.icon('send') }} Enviar resposta</button>
+      </form>
+      {% endif %}
+    </section>
+    {% if is_dev %}
+    <section class="sup-panel sup-pad sup-internal" aria-labelledby="notas">
+      <h2 class="sup-section-title" id="notas">{{ ui.icon('lock') }} Notas internas</h2>
+      <p class="sup-hint">Somente os devs podem ler estas notas.</p>
+      {% for e in eventos if e.interno %}
+      <article class="sup-note">
+        <div class="sup-entry-head"><strong>{{ e.autor_nome }}</strong><time datetime="{{ e.criado_em.isoformat() }}">{{ e.criado_em.strftime('%d/%m/%Y · %H:%M') }}</time></div>
+        <p class="sup-prose">{{ e.texto }}</p>
+      </article>
+      {% endfor %}
+      <form method="post" action="{{ url_for('suporte_interno.mensagem', ticket_id=ticket.id) }}" class="sup-composer">
+        {{ ui.csrf(suporte_csrf) }}<input type="hidden" name="visibilidade" value="interna">
+        <label class="sup-field" for="nota">Nova nota interna
+          <textarea rows="3" id="nota" name="corpo" required maxlength="6000" placeholder="Registre testes, hipóteses ou decisões da equipe.">{{ form.get('corpo','') if acao == 'mensagem' and form.get('visibilidade') == 'interna' else '' }}</textarea>
+        </label>
+        <button type="submit" class="sup-button sup-button-quiet">{{ ui.icon('lock') }} Salvar nota interna</button>
+      </form>
+    </section>
+    {% endif %}
+  </div>
+  <aside class="sup-side">
+    <section class="sup-panel sup-pad sup-atendimento">
+      <h2 class="sup-section-title">{{ ui.icon('clipboard2') }} Atendimento</h2>
+      <dl class="sup-summary">
+        <div><dt>Solicitante</dt><dd>{{ ticket.solicitante_nome }} <small>{{ ui.tipo_perfil(ticket.solicitante_tipo) }}</small></dd></div>
+        <div><dt>Responsável</dt><dd>{{ ticket.responsavel.nome_uvis if ticket.responsavel else 'Aguardando atribuição' }}</dd></div>
+        <div><dt>{{ 'Conclusão' if ticket.status == 'concluido' else 'Previsão de conclusão' }}</dt><dd>{{ ui.prazo(ticket) }}{% if ticket.estimativa_dias and not fechado %}<small>Estimativa de {{ ticket.estimativa_dias }} {{ 'dia útil' if ticket.estimativa_dias == 1 else 'dias úteis' }}</small>{% endif %}</dd></div>
+        {% if ticket.duplicado_de_id and is_dev %}<div><dt>Chamado principal</dt><dd><a class="sup-link" href="{{ url_for('suporte_interno.detalhe', ticket_id=ticket.duplicado_de_id) }}">#{{ ticket.duplicado_de_id }}</a></dd></div>{% endif %}
+      </dl>
+    </section>
+    {% if is_dev and not fechado %}
+    {% include 'suporte_interno/_triagem.html' %}
+    {% endif %}
+  </aside>
+</div>
+{% endblock %}

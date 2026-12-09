@@ -3929,3 +3929,11 @@ class PreventivaRegistro(db.Model):
     descricao = db.Column(db.Text, nullable=False)
     dados = db.Column(db.JSON, nullable=False)
     manutencao_id = db.Column(db.Integer, db.ForeignKey("manutencoes_equipamentos.id", ondelete="RESTRICT"))
+
+
+# Registra as tabelas da central no metadata compartilhado com o Alembic.
+from app.modules.suporte_interno.models import (
+    ChamadoInterno as ChamadoInterno,
+    ChamadoInternoEvento as ChamadoInternoEvento,
+    ChamadoInternoImagem as ChamadoInternoImagem,
+)

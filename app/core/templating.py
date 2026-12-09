@@ -25,7 +25,7 @@ from app.modules.solicitacoes.service import is_solicitacao_quadra
 from app.modules.admin_dashboard.service import is_solicitacao_quadra as is_admin_solicitacao_quadra
 
 
-def register_template_helpers(bp):
+def register_template_helpers(bp, *, shared_layout_blueprints=()):
     from app.shared.maintenance_time import maintenance_datetime
     bp.add_app_template_filter(maintenance_datetime, 'maintenance_datetime')
     @bp.app_context_processor
@@ -130,6 +130,9 @@ def register_template_helpers(bp):
             "solicitacao_tipo_visita_opcoes": focus_catalog["tipo_visita_opcoes"],
             "solicitacao_tipo_imovel_opcoes": focus_catalog["tipo_imovel_opcoes"],
         }
+
+    for layout_blueprint in shared_layout_blueprints:
+        layout_blueprint.context_processor(inject_globals)
 
     @bp.app_template_filter("datetimeformat")
     def datetimeformat(value, format="%d-%m-%y"):

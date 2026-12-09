@@ -1,0 +1,76 @@
+"""Chamados exclusivos dos colaboradores da Oceano Azul."""
+
+from app.extensions import db
+from app.shared.timezone import now_brazil_naive
+
+
+class ChamadoInterno(db.Model):
+    __tablename__ = 'chamados_internos'
+
+    id = db.Column(db.Integer, primary_key=True)
+    solicitante_id = db.Column(db.Integer, db.ForeignKey('usuarios.id', ondelete='SET NULL'))
+    solicitante_nome = db.Column(db.String(100), nullable=False)
+    solicitante_tipo = db.Column(db.String(20), nullable=False)
+    titulo = db.Column(db.String(160), nullable=False)
+    descricao = db.Column(db.Text, nullable=False)
+    categoria = db.Column(db.String(12), nullable=False)
+    tela = db.Column(db.String(160), nullable=False, default='')
+    impacto = db.Column(db.String(16), nullable=False, default='')
+    status = db.Column(db.String(24), nullable=False, default='em_analise')
+    prioridade = db.Column(db.String(8), nullable=False, default='medium')
+    responsavel_id = db.Column(db.Integer, db.ForeignKey('usuarios.id', ondelete='SET NULL'))
+    estimativa_dias = db.Column(db.Integer)
+    previsao = db.Column(db.Date)
+    duplicado_de_id = db.Column(db.Integer, db.ForeignKey('chamados_internos.id'))
+    vaga = db.Column(db.SmallInteger)
+    novidade = db.Column(db.Boolean, nullable=False, default=False)
+    versao = db.Column(db.Integer, nullable=False, default=1)
+    criado_em = db.Column(db.DateTime, nullable=False, default=now_brazil_naive)
+    atualizado_em = db.Column(db.DateTime, nullable=False, default=now_brazil_naive)
+    concluido_em = db.Column(db.DateTime)
+
+    solicitante = db.relationship('Usuario', foreign_keys=[solicitante_id], backref='chamados_abertos_internos')
+    responsavel = db.relationship('Usuario', foreign_keys=[responsavel_id], backref='chamados_atendidos_internos')
+    imagens = db.relationship('ChamadoInternoImagem', order_by='ChamadoInternoImagem.posicao', cascade='all, delete-orphan')
+
+    __mapper_args__ = {'version_id_col': versao}
+    __table_args__ = (
+        db.UniqueConstraint('solicitante_id', 'vaga', name='uq_chamado_interno_vaga'),
+        db.CheckConstraint("(status IN ('em_analise','em_andamento','aguardando_solicitante') AND vaga IS NOT NULL AND vaga IN (1,2)) OR (status IN ('planejada','concluido','duplicado') AND vaga IS NULL)", name='ck_chamado_interno_vaga_status'),
+        db.CheckConstraint("categoria IN ('erro','ajuste','sugestao')", name='ck_chamado_interno_categoria'),
+        db.CheckConstraint("prioridade IN ('high','medium','low')", name='ck_chamado_interno_prioridade'),
+        db.Index('ix_chamados_internos_fila', 'status', 'categoria', 'prioridade', 'criado_em'),
+        db.Index('ix_chamados_internos_duplicado', 'duplicado_de_id'),
+    )
+
+
+class ChamadoInternoEvento(db.Model):
+    __tablename__ = 'chamados_internos_eventos'
+
+    id = db.Column(db.Integer, primary_key=True)
+    chamado_id = db.Column(db.Integer, db.ForeignKey('chamados_internos.id', ondelete='CASCADE'), nullable=False)
+    autor_id = db.Column(db.Integer, db.ForeignKey('usuarios.id', ondelete='SET NULL'))
+    autor_nome = db.Column(db.String(100), nullable=False)
+    autor_tipo = db.Column(db.String(20), nullable=False)
+    tipo = db.Column(db.String(12), nullable=False)
+    texto = db.Column(db.Text, nullable=False)
+    interno = db.Column(db.Boolean, nullable=False)
+    criado_em = db.Column(db.DateTime, nullable=False, default=now_brazil_naive)
+
+    __table_args__ = (db.Index('ix_chamados_internos_eventos_historico', 'chamado_id', 'id'),)
+
+
+class ChamadoInternoImagem(db.Model):
+    __tablename__ = 'chamados_internos_imagens'
+
+    id = db.Column(db.Integer, primary_key=True)
+    chamado_id = db.Column(db.Integer, db.ForeignKey('chamados_internos.id', ondelete='CASCADE'), nullable=False)
+    posicao = db.Column(db.SmallInteger, nullable=False)
+    nome = db.Column(db.String(180), nullable=False)
+    mimetype = db.Column(db.String(40), nullable=False)
+    dados = db.deferred(db.Column(db.LargeBinary, nullable=False))
+
+    __table_args__ = (
+        db.UniqueConstraint('chamado_id', 'posicao', name='uq_chamado_interno_imagem_posicao'),
+        db.CheckConstraint('posicao IN (1,2)', name='ck_chamado_interno_imagem_posicao'),
+    )
