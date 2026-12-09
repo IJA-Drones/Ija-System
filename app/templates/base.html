@@ -1242,6 +1242,7 @@
               {% if request.endpoint in ['main.dashboard', 'main.admin_dashboard', 'main.dashboard_equipe_uvis', 'main.piloto_os'] %}
               <a href="{{ url_for('main.privacidade_uvis_prefeitura') }}" class="ms-1 link-offset-2">Política de privacidade</a>
               {% endif %}
+              <span class="text-nowrap"><span class="mx-1" aria-hidden="true">·</span>IJA System <strong>v{{ config.APP_RELEASE_VERSION }}</strong></span>
             </p>
           </div>
         </footer>
