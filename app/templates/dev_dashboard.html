@@ -48,6 +48,17 @@
           <strong>{{ 'Debug ativo' if runtime.debug else 'Produção' }}</strong>
         </div>
         <div class="dev-command-row">
+          <span class="text-white-50">Versão</span>
+          <strong>
+            v{{ config.APP_RELEASE_VERSION }} <span class="text-white-50" aria-hidden="true">·</span>
+            {% if release_sha %}
+            <code class="text-white-50" title="{{ release_sha }}">{{ release_sha[:8] }}</code>
+            {% else %}
+            <span class="text-white-50">Commit indisponível</span>
+            {% endif %}
+          </strong>
+        </div>
+        <div class="dev-command-row">
           <span class="text-white-50">Usuários online</span>
           <strong id="heroOnlineUsers">{{ metrics.online_users }}</strong>
         </div>
