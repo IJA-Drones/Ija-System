@@ -108,6 +108,64 @@ test('refresh never overlaps requests and makes only observational GETs', async 
   }
 });
 
+test('start time is displayed in Brasilia time and remains stable across progress refreshes', async () => {
+  const b = browser();
+  const started_at = Date.UTC(2026, 11, 9, 13, 40, 10) / 1000;
+  await b.reply(0, payload([item(1, {started_at, start_label: 'Entrada na fila'})]));
+  const startText = b.nodes.monitorRows.children[0].children[5].textContent;
+  assert.match(startText, /09\/12, 10:40:10.*Entrada na fila/);
+  b.nodes.monitorRefresh.fire('click');
+  await b.reply(1, payload([item(1, {started_at, start_label: 'Entrada na fila', progress: 80, last_activity: started_at + 90})]));
+  const row = b.nodes.monitorRows.children[0];
+  assert.equal(row.children[5].textContent, startText);
+  assert.match(row.children[7].textContent, /10:41:40/);
+});
+
+test('duration advances during upload and shows a fixed total after success', async () => {
+  const b = browser();
+  await b.reply(0, payload([item(1, {duration_seconds: 65, duration_scope: 'queue'})]));
+  assert.match(b.nodes.monitorRows.children[0].children[6].textContent, /1 min 5 s.*Tempo decorrido.*Inclui espera na fila/);
+  b.nodes.monitorRefresh.fire('click');
+  await b.reply(1, payload([item(1, {duration_seconds: 125, duration_scope: 'queue'})]));
+  assert.match(b.nodes.monitorRows.children[0].children[6].textContent, /2 min 5 s/);
+  const done = item(1, {status: 'success', queue_state: 'success', duration_seconds: 142, duration_scope: 'queue'});
+  b.nodes.monitorRefresh.fire('click'); await b.reply(2, payload([done]));
+  const total = b.nodes.monitorRows.children[0].children[6].textContent;
+  assert.match(total, /2 min 22 s.*Tempo total/);
+  b.nodes.monitorRefresh.fire('click'); await b.reply(3, {...payload([done]), generated_at: 1796814000});
+  assert.equal(b.nodes.monitorRows.children[0].children[6].textContent, total);
+});
+
+test('duration handles hours, zero, old processing records, errors and missing timestamps explicitly', async () => {
+  const b = browser();
+  await b.reply(0, payload([
+    item(1, {duration_seconds: 3723, duration_scope: 'queue'}),
+    item(2, {duration_seconds: 0, duration_scope: 'queue'}),
+    item(3, {status: 'success', queue_state: 'success', duration_seconds: 90, duration_scope: 'processing'}),
+    item(4, {status: 'error', queue_state: 'error', duration_seconds: 42, duration_scope: 'queue'}),
+    item(5, {duration_seconds: null})
+  ]));
+  const rows = b.nodes.monitorRows.children;
+  assert.match(rows[0].children[6].textContent, /1 h 2 min 3 s/);
+  assert.match(rows[1].children[6].textContent, /^0 s/);
+  assert.match(rows[2].children[6].textContent, /Duração indisponível/);
+  assert.match(rows[3].children[6].textContent, /42 s.*Até o último registro/);
+  assert.match(rows[4].children[6].textContent, /1 min 30 s.*Total do processamento.*Desde o processamento/);
+});
+
+test('legacy and missing start dates are labelled without breaking existing rows', async () => {
+  const b = browser();
+  await b.reply(0, payload([
+    item(1, {started_at: 1796810400, start_label: 'Início do processamento'}),
+    item(2, {started_at: null}), item(3), item(4, {started_at: 1e100})
+  ]));
+  const rows = b.nodes.monitorRows.children;
+  assert.equal(rows.length, 4);
+  assert.match(rows[0].children[5].textContent, /Início do processamento/);
+  for (const row of rows.slice(1)) assert.equal(row.children[5].textContent, '—Horário não registrado');
+  assert.equal(b.nodes.monitorFailure.hidden, true);
+});
+
 test('failed refresh preserves last confirmed rows and automatically schedules recovery', async () => {
   const b = browser(); await b.reply(0, payload());
   b.nodes.monitorRefresh.fire('click');

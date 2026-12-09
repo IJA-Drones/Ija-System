@@ -829,6 +829,7 @@ def _create_video_upload_job(
     temp_path,
     total_bytes,
     source_session_id=None,
+    upload_started_at=None,
 ):
     from app.shared.edit_control import media_job_credentials
     edit_credentials = media_job_credentials()
@@ -846,6 +847,7 @@ def _create_video_upload_job(
             "temp_path": temp_path,
             "total_bytes": total_bytes,
             "source_session_id": source_session_id,
+            "upload_started_at": upload_started_at,
             "queue_ticket_id": queue_ticket_id,
             **edit_credentials,
             "status": "queued",
@@ -2070,6 +2072,7 @@ def register_routes(bp):
                 temp_path=temp_path,
                 total_bytes=total_bytes,
                 source_session_id=session_id,
+                upload_started_at=session.get("created_at"),
             )
             VIDEO_BACKGROUND_UPLOAD_EXECUTOR.submit(
                 _run_video_upload_job,

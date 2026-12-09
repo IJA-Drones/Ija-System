@@ -3,7 +3,7 @@
 .video-monitor-stats strong { display: block; font-size: 2rem; margin: .25rem 0; }
 .video-monitor-stats small { display: block; color: var(--bs-secondary-color, #64748b); }
 .video-monitor-filters input { min-width: 270px; }
-.video-monitor-table { min-width: 1000px; font-size: .875rem; }
+.video-monitor-table { min-width: 1300px; font-size: .875rem; }
 .video-monitor-table th { white-space: nowrap; padding: 1rem; }
 .video-monitor-table td { padding: 1rem; vertical-align: top; max-width: 290px; overflow-wrap: anywhere; }
 .video-monitor-table .monitor-secondary { display: block; color: var(--bs-secondary-color, #64748b); font-size: .8rem; margin-top: .3rem; }
