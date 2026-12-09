@@ -34,6 +34,7 @@ def backup(tmp_path, monkeypatch):
 
 
 def test_encrypted_snapshot_and_durable_destinations(backup):
+    backup.config['BACKUP_PASSWORD'] = 'curta'
     path = service.run_postgres_backup()
     assert path.suffix == '.zip'
     with pyzipper.AESZipFile(str(path)) as archive:
@@ -67,9 +68,8 @@ def test_failure_in_first_destination_still_sends_second(backup, monkeypatch):
     assert state['warnings'] and 'sensitive-provider-detail' not in str(state)
 
 
-@pytest.mark.parametrize('password', ['', 'curta'])
-def test_missing_password_prevents_dump_and_uploads(backup, monkeypatch, password):
-    backup.config['BACKUP_PASSWORD'] = password
+def test_missing_password_prevents_dump_and_uploads(backup, monkeypatch):
+    backup.config['BACKUP_PASSWORD'] = ''
     monkeypatch.delenv('BACKUP_PASSWORD', raising=False)
     monkeypatch.setattr(service.subprocess, 'run', lambda *a, **k: pytest.fail('must not dump without password'))
     with pytest.raises(RuntimeError, match='BACKUP_PASSWORD'):

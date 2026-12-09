@@ -169,8 +169,8 @@ def _dump_database(database_url, sql):
 
 def _generate_snapshot(output):
     password = _setting("BACKUP_PASSWORD")
-    if len(password) < 12:
-        raise BackupError("Configure BACKUP_PASSWORD com pelo menos 12 caracteres no ambiente do servidor.")
+    if not password:
+        raise BackupError("Configure BACKUP_PASSWORD no ambiente do servidor para gerar o ZIP protegido.")
     database_url = _setting("DATABASE_URL")
     if not database_url:
         raise BackupError("DATABASE_URL não configurada no ambiente do servidor.")
