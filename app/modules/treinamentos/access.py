@@ -24,8 +24,7 @@ class MaterialPolicy:
 
 def _legacy(user, name):
     from app.shared.access import (
-        is_admin_global_user, is_agro_finance_user, is_covisa_user,
-        is_dev_user, is_prefeitura_admin_user, is_veiculos_supervisor,
+        is_admin_global_user, is_agro_finance_user, is_dev_user, is_veiculos_supervisor,
     )
     role = profile_code(user)
     if name == "requests":
@@ -164,9 +163,8 @@ def can_read_material(user, material_id):
     if policy is None or not getattr(user, "is_authenticated", False):
         return False
     from app.shared.interface_visibility import interface_module_visible, vigilancia_ui_enabled
-    if not vigilancia_ui_enabled() and (
-        any(not interface_module_visible(code.rsplit(".", 1)[0]) for code in policy.permissions)
-        or material_id == "atualizacoes-treinamentos"
+    if any(not interface_module_visible(code.rsplit(".", 1)[0]) for code in policy.permissions) or (
+        material_id == "atualizacoes-treinamentos" and not vigilancia_ui_enabled()
     ):
         return False
     if policy.area == "common":

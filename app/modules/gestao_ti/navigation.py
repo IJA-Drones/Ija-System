@@ -45,8 +45,6 @@ SCREENS = {
  'financeiro.configuracoes': [('financeiro_empresa_configuracoes','Configurações'),('agro_financeiro_categorias_listar','Categorias')],
  'sistema.usuarios': [('admin_usuarios_listar','Usuários'),('admin_usuario_novo','Cadastrar usuário')],
  'sistema.perfis': [('central_ti','Central de TI')],
- 'sistema.suporte': [('feedback_listar','Suporte'),('feedback_novo','Novo chamado')],
- 'sistema.bugs': [('bugs_listar','Bugs'),('bug_report_novo','Reportar problema')],
  'sistema.estoque': [('estoque_listar','Estoque'),('estoque_novo','Cadastrar item'),('estoque_importar','Importar peças por Excel')],
  'sistema.operacional': [('painel_operacional','Painel operacional')],
  'sistema.auditoria': [('admin_logs_usuarios','Auditoria e presença'),('veiculos_logs_excluidos','Logs excluídos')],

@@ -65,7 +65,7 @@
     <div class="dev-briefing-main">
       <span class="dev-label">Azul · Seu início de trabalho</span>
       <h2 class="h5 fw-bold">Gostaria de ouvir suas pendências de hoje?</h2>
-      <p class="small text-muted">Um resumo das falhas e dos novos bugs técnicos ainda abertos nas últimas 24 horas. Você escolhe quando ouvir.</p>
+      <p class="small text-muted">Um resumo das falhas registradas no Painel Dev nas últimas 24 horas. Você escolhe quando ouvir.</p>
       <div class="d-flex flex-wrap gap-2">
         <button class="btn btn-primary btn-sm" type="button" id="devBriefingListen"><i class="bi bi-play-fill" aria-hidden="true"></i> Ouvir pendências</button>
         <button class="btn btn-outline-secondary btn-sm" type="button" id="devBriefingRead">Ler resumo</button>
@@ -500,7 +500,7 @@
 
 {% block scripts %}
 {{ super() }}
-<script src="{{ url_for('static', filename='js/dev-briefing.js', v='20261124-bossa-v1') }}" defer></script>
+<script src="{{ url_for('static', filename='js/dev-briefing.js', v='20261209') }}" defer></script>
 <script>
   (function () {
     const mapsKey = {{ maps_key|tojson }};

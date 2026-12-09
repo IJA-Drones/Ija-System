@@ -10,11 +10,6 @@ from app.modules.agenda_notificacoes.service import can_view_all_notifications
 from app.modules.equipamentos.checklist_notificacoes import visible_checklist_notifications
 from app.modules.equipamentos.checklist_recuperacao import missing_unread_count_expression
 from app.modules.veiculos.service import count_limpeza_alertas_admin, count_limpeza_alertas_operacionais
-from app.modules.feedback.service import (
-    FEEDBACK_NOTIFICATIONS_ENABLED,
-    build_support_notification_snapshot,
-    can_access_feedback,
-)
 from app.modules.denuncias.service import can_access_denuncias, count_denuncias_alerta
 from app.modules.agro.service import can_access_agro_panel
 from app.shared.access import is_admin_global_user, is_agro_finance_user, is_covisa_user, is_dev_user, is_veiculos_supervisor, normalize_role
@@ -58,20 +53,12 @@ def register_template_helpers(bp, *, shared_layout_blueprints=()):
                 if normalize_role(current_user.tipo_usuario) != "piloto":
                     query = query.filter(Notificacao.semana_lembrete_checklist.is_(None))
 
-                support_snapshot = {"count": 0, "latest_id": 0}
-                if FEEDBACK_NOTIFICATIONS_ENABLED and can_access_feedback(current_user):
-                    support_snapshot = build_support_notification_snapshot(current_user)
-
                 return {
                     "notif_count": query.scalar() or 0,
                     "limpeza_alertas_operacionais_count": count_limpeza_alertas_operacionais(current_user),
                     "limpeza_alertas_admin_count": count_limpeza_alertas_admin(current_user),
-                    "support_nav_count": support_snapshot["count"],
                     "denuncias_nav_count": count_denuncias_alerta(current_user),
-                    "support_nav_latest_id": support_snapshot["latest_id"],
-                    "feedback_notifications_enabled": FEEDBACK_NOTIFICATIONS_ENABLED,
                     "safe_url_for": safe_url_for,
-                    "can_access_feedback": can_access_feedback,
                     "can_access_denuncias": can_access_denuncias,
                     "can_access_agro_panel": can_access_agro_panel,
                     "is_admin_global_user": is_admin_global_user,
@@ -91,12 +78,8 @@ def register_template_helpers(bp, *, shared_layout_blueprints=()):
                     "notif_count": 0,
                     "limpeza_alertas_operacionais_count": 0,
                     "limpeza_alertas_admin_count": 0,
-                    "support_nav_count": 0,
                     "denuncias_nav_count": 0,
-                    "support_nav_latest_id": 0,
-                    "feedback_notifications_enabled": FEEDBACK_NOTIFICATIONS_ENABLED,
                     "safe_url_for": safe_url_for,
-                    "can_access_feedback": can_access_feedback,
                     "can_access_denuncias": can_access_denuncias,
                     "can_access_agro_panel": can_access_agro_panel,
                     "is_admin_global_user": is_admin_global_user,
@@ -113,12 +96,8 @@ def register_template_helpers(bp, *, shared_layout_blueprints=()):
             "notif_count": 0,
             "limpeza_alertas_operacionais_count": 0,
             "limpeza_alertas_admin_count": 0,
-            "support_nav_count": 0,
             "denuncias_nav_count": 0,
-            "support_nav_latest_id": 0,
-            "feedback_notifications_enabled": FEEDBACK_NOTIFICATIONS_ENABLED,
             "safe_url_for": safe_url_for,
-            "can_access_feedback": can_access_feedback,
             "can_access_denuncias": can_access_denuncias,
             "can_access_agro_panel": can_access_agro_panel,
             "is_admin_global_user": is_admin_global_user,

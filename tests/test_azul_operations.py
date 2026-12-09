@@ -12,7 +12,6 @@ from tests.test_azul_exports import app, client
 def seed(app):
     app.add_url_rule('/admin', endpoint='main.admin_dashboard', view_func=lambda: '')
     app.add_url_rule('/dev', endpoint='main.dev_dashboard', view_func=lambda: '')
-    app.add_url_rule('/feedback', endpoint='main.feedback_listar', view_func=lambda: '')
     with app.app_context():
         for user in Usuario.query.all():
             user.trabalha_oceano_azul = True
@@ -111,7 +110,7 @@ def test_dev_gets_technical_attention_and_no_municipal_query(app):
     assert 'atenção como DEV' in response.json['answer']
     assert '24 horas: 1.' in response.json['answer']
     assert '7 dias: 1.' in response.json['answer']
-    assert response.json['links'][0]['url'] == '/dev'
+    assert [link['url'] for link in response.json['links']] == ['/dev']
     municipal.assert_not_called()
 
 

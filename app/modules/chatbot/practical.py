@@ -28,7 +28,7 @@ LEGACY_MODULES = {
     'prefeitura.prefeituras': 'users', 'prefeitura.documentos': 'settings',
     'prefeitura.vigilancia': 'coordination', 'prefeitura.acoes_publicas': 'publications',
     'sistema.usuarios': 'users', 'sistema.perfis': 'central_ti',
-    'sistema.bugs': 'bugs', 'sistema.suporte': 'bugs', 'sistema.estoque': 'stock',
+    'sistema.estoque': 'stock',
     'sistema.operacional': 'operational', 'sistema.tecnico': 'dev',
     'sistema.auditoria': 'dev', 'sistema.backups': 'dev',
 }
@@ -66,8 +66,6 @@ def _legacy(user, module, endpoint):
         return allowed and can_edit_agro_panel(user)
     if module.startswith('financeiro.'):
         return allowed and can_edit_agro_finance_panel(user)
-    if module in {'sistema.suporte', 'sistema.bugs'}:
-        return allowed
     return allowed and can_edit_admin_panel(user)
 
 
