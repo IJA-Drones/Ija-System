@@ -7,6 +7,7 @@ The browser renews idle leases and server operations renew their own leases.
 from contextlib import contextmanager
 import fcntl
 import os
+from pathlib import Path
 import sqlite3
 import threading
 import time
@@ -23,6 +24,33 @@ class UploadQueue:
     def __init__(self, root):
         self.root = root
         self.path = os.path.join(root, 'video_admission.sqlite')
+
+    def snapshot(self, history_limit=100):
+        """Observe admission without creating storage, renewing leases or admitting work.
+
+        Read only the current queue and a bounded tail of completed tickets. Close
+        the short read transaction before reading metadata or the business DB.
+        """
+        if not os.path.isfile(self.path):
+            return []
+        conn = sqlite3.connect(Path(self.path).resolve().as_uri() + '?mode=ro',
+                               uri=True, timeout=0.2)
+        conn.row_factory = sqlite3.Row
+        try:
+            rows = conn.execute("""SELECT sequence, id, user_id, os_id, state, seen, job_id
+                FROM tickets WHERE state IN ('waiting', 'active', 'processing')
+                OR sequence IN (SELECT sequence FROM tickets
+                    WHERE state NOT IN ('waiting', 'active', 'processing')
+                    ORDER BY sequence DESC LIMIT ?)
+                ORDER BY sequence""", (history_limit,)).fetchall()
+            return [dict(row) for row in rows]
+        except sqlite3.OperationalError as exc:
+            # The upload worker may have just created the file, before its table.
+            if 'no such table: tickets' in str(exc):
+                return []
+            raise
+        finally:
+            conn.close()
 
     @contextmanager
     def connection(self):
