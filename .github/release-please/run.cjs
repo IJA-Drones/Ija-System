@@ -27,7 +27,7 @@ async function main() {
     repo,
     token: process.env.GITHUB_TOKEN,
     apiUrl: process.env.GITHUB_API_URL,
-    graphqlUrl: process.env.GITHUB_GRAPHQL_URL,
+    graphqlUrl: process.env.GITHUB_GRAPHQL_URL?.replace(/\/graphql\/?$/, ''),
   });
   usePatchForFreeformCommits(github);
 
