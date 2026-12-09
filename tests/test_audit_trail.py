@@ -24,6 +24,25 @@ from app.modules.auditoria.recorder import event_values, register_audit, utcnow
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def test_unknown_route_evidence_correlates_response_and_protects_urls(app):
+    client = login(app)
+    responses = [client.get(path, headers={'Sec-Fetch-Dest': 'image',
+                 'Referer': 'http://localhost/test/dev_dashboard?token=PRIVATE_REFERRER'})
+                 for path in ('/PRIVATE_FIRST?token=PRIVATE_QUERY', '/PRIVATE_SECOND', '/PRIVATE_FIRST?token=OTHER')]
+    assert all(response.status_code == 404 for response in responses)
+    with app.app_context():
+        rows = AuditoriaUsuario.query.filter_by(status_code=404).order_by(AuditoriaUsuario.id).all()
+        assert len(rows) == 3
+        assert rows[0].path == rows[2].path == '/[omitido]'
+        fingerprints = [row.detalhes['roteamento']['impressao_digital'] for row in rows]
+        assert fingerprints[0] == fingerprints[2] != fingerprints[1]
+        for row, response in zip(rows, responses):
+            assert row.requisicao_id == response.headers['X-Request-ID']
+            assert row.detalhes['roteamento']['destino'] == 'image'
+            assert row.detalhes['roteamento']['origem'] == '/test/dev_dashboard'
+        assert 'PRIVATE' not in json.dumps([row.detalhes for row in rows])
+
+
 @pytest.fixture
 def app(tmp_path):
     app = Flask(__name__, template_folder=str(ROOT/'app/templates'), static_folder=str(ROOT/'app/static'))
@@ -50,6 +69,8 @@ def app(tmp_path):
     app.register_blueprint(auth)
     from app.modules.auditoria.routes import register_routes
     main = Blueprint('main', __name__)
+    from app.shared.municipality_visibility import register_municipality_filters
+    register_municipality_filters(main)
     register_routes(main)
     for endpoint in ('admin_dashboard','dev_dashboard','dashboard','agro_piloto_dashboard','dashboard_equipe_uvis'):
         main.add_url_rule('/test/'+endpoint, endpoint, lambda: 'ok')

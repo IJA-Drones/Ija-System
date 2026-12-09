@@ -156,39 +156,6 @@ def create_app():
             brazil_datetime=_to_brazil_datetime,
         )
 
-    @app.errorhandler(404)
-    def erro_404(e):
-        if request.path.startswith("/api/") or "/api/" in request.path or request.is_json:
-            return jsonify({
-                "success": False,
-                "error": "O recurso solicitado nao foi encontrado.",
-                "code": 404,
-            }), 404
-
-        return render_template(
-            "erro.html",
-            codigo=404,
-            titulo="Pagina nao encontrada",
-            mensagem="A pagina que voce tentou acessar nao existe.",
-        ), 404
-
-    @app.errorhandler(500)
-    def erro_500(e):
-        app.logger.exception("Erro interno nao tratado.")
-        if request.path.startswith("/api/") or "/api/" in request.path or request.is_json:
-            return jsonify({
-                "success": False,
-                "error": "Ocorreu um erro no servidor. Tente novamente em instantes.",
-                "code": 500,
-            }), 500
-
-        return render_template(
-            "erro.html",
-            codigo=500,
-            titulo="Erro interno do servidor",
-            mensagem="Ocorreu um erro inesperado.",
-        ), 500
-
     from app.modules.auth import bp as auth_bp
     from app.routes import bp as main_bp
 

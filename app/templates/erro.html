@@ -42,12 +42,14 @@
               Voltar ao início
             </a>
 
+            {% if codigo in [408, 429, 500, 502, 503, 504] and request.method in ['GET', 'HEAD'] %}
             <button type="button"
                     class="btn btn-outline-danger px-4 rounded-pill"
                     onclick="location.reload()">
               <i class="bi bi-arrow-clockwise me-2"></i>
               Recarregar
             </button>
+            {% endif %}
           </div>
 
           <!-- Bloco de Suporte -->

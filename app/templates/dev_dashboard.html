@@ -853,12 +853,17 @@
       lastErrorDetailText = [
         detail.title || `Erro ${detail.status_code}`,
         `Registro: #${detail.id}`,
+        `Requisição: ${detail.request_id || "Não disponível neste registro"}`,
+        `Versão: ${detail.release_sha || "Não disponível neste registro"}`,
+        `Destino: ${detail.destination || "Não informado"}`,
+        `Página de origem: ${detail.source_route || "Não informada"}`,
+        `Diagnóstico: ${JSON.stringify(detail.diagnostics || {})}`,
         `O que verificar: ${detail.guidance || "-"}`,
         `Data: ${formatDateTime(detail.created_at)}`,
         `Usuário: ${detail.user_name || "-"} (${detail.user_type || "-"})`,
         `Método: ${detail.method || "-"}`,
         `Endpoint: ${detail.endpoint || "-"}`,
-        `Path: ${detail.path || "-"}`,
+        `URL (sem parâmetros): ${detail.path || "-"}`,
         `Query: ${detail.query_string || "-"}`,
         `IP: ${detail.ip || "-"}`,
         `User-Agent: ${detail.user_agent || "-"}`,
@@ -869,6 +874,11 @@
       if (subtitle) subtitle.textContent = `${formatDateTime(detail.created_at)} - ${detail.endpoint || detail.path || "-"}`;
       const rows = [
         ["Registro", escapeHtml(`#${detail.id}`)],
+        ["Requisição", escapeHtml(detail.request_id || "Não disponível neste registro")],
+        ["Versão", escapeHtml(detail.release_sha || "Não disponível neste registro")],
+        ["Destino", escapeHtml(detail.destination || "Não informado")],
+        ["Página de origem", escapeHtml(detail.source_route || "Não informada")],
+        ["Diagnóstico", `<pre class="small text-wrap">${escapeHtml(JSON.stringify(detail.diagnostics || {}, null, 2))}</pre>`],
         ["O que verificar", escapeHtml(detail.guidance || "-")],
         ["Status", statusBadge(detail.status_code)],
         ["Data", escapeHtml(formatDateTime(detail.created_at))],
@@ -877,13 +887,13 @@
         ["Método", escapeHtml(detail.method || "-")],
         ["Evento", escapeHtml(detail.event_type || "-")],
         ["Endpoint", `<code>${escapeHtml(detail.endpoint || "-")}</code>`],
-        ["Path", `<code>${escapeHtml(detail.path || "-")}</code>`],
+        ["URL (sem parâmetros)", `<code>${escapeHtml(detail.path || "-")}</code>`],
         ["Query", escapeHtml(detail.query_string || "-")],
         ["IP", escapeHtml(detail.ip || "-")],
         ["Referrer", escapeHtml(detail.referrer || "-")],
         ["User-Agent", escapeHtml(detail.user_agent || "-")],
       ];
-      const technicalLabels = new Set(["Login", "Evento", "Query", "IP", "Referrer", "User-Agent"]);
+      const technicalLabels = new Set(["Login", "Evento", "Query", "IP", "Referrer", "User-Agent", "Diagnóstico", "Destino", "Versão"]);
       const renderRows = (items) => items.map(([label, value]) => `
         <dt class="col-sm-3">${escapeHtml(label)}</dt>
         <dd class="col-sm-9 dev-path">${value}</dd>
