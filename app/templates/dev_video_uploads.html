@@ -1,0 +1,69 @@
+{% extends 'base.html' %}
+{% block title %}Envios de vídeos · Dev{% endblock %}
+{% block extra_styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/dev_video_uploads.css', v='20261209a') }}">
+{% endblock %}
+{% block content %}
+<div class="container-fluid py-4 video-monitor" id="videoUploadMonitor"
+     data-url="{{ url_for('main.dev_video_uploads_data') }}">
+  <div class="d-flex flex-wrap align-items-start justify-content-between gap-3 mb-4">
+    <div>
+      <span class="badge bg-primary mb-2">DEV · Acompanhamento</span>
+      <h1 class="h3 fw-bold mb-2">Envios de vídeos</h1>
+      <p class="text-muted mb-0">Acompanhe a fila de todos os pilotos, do recebimento até o Skybox.</p>
+    </div>
+    <a class="btn btn-outline-secondary" href="{{ url_for('main.dev_dashboard') }}"><i class="bi bi-arrow-left me-1" aria-hidden="true"></i>Painel Dev</a>
+  </div>
+
+  <div class="video-monitor-stats mb-4" aria-label="Resumo dos envios">
+    <div class="card"><div class="card-body"><span class="text-muted">Vagas ocupadas</span><strong id="monitorActive">—</strong><small>Recebimento e processamento · limite de 4</small></div></div>
+    <div class="card"><div class="card-body"><span class="text-muted">Na fila</span><strong id="monitorWaiting">—</strong><small>Aguardando uma vaga</small></div></div>
+    <div class="card"><div class="card-body"><span class="text-muted">Sem atualização</span><strong id="monitorInactive">—</strong><small>Há mais de 2 minutos</small></div></div>
+    <div class="card"><div class="card-body"><span class="text-muted">Com erro</span><strong id="monitorErrors">—</strong><small>No histórico exibido e na fila</small></div></div>
+    <div class="card"><div class="card-body"><span class="text-muted">Concluídos</span><strong id="monitorSuccess">—</strong><small>No histórico exibido</small></div></div>
+  </div>
+
+  <section class="card" aria-label="Fila global de vídeos">
+    <div class="card-body border-bottom">
+      <div class="d-flex flex-wrap justify-content-between align-items-end gap-3">
+        <div class="d-flex flex-wrap gap-3 video-monitor-filters">
+          <div>
+            <label class="form-label small" for="monitorSearch">Buscar piloto, conta, OS ou arquivo</label>
+            <input class="form-control" type="search" id="monitorSearch" placeholder="Nome ou número da OS" autocomplete="off">
+          </div>
+          <div>
+            <label class="form-label small" for="monitorFilter">Situação</label>
+            <select class="form-select" id="monitorFilter">
+              <option value="all">Todas</option>
+              <option value="ongoing">Em andamento</option>
+              <option value="waiting">Na fila</option>
+              <option value="inactive">Sem atualização</option>
+              <option value="error">Com erro</option>
+              <option value="success">Concluídos</option>
+            </select>
+          </div>
+        </div>
+        <button class="btn btn-outline-primary" type="button" id="monitorRefresh"><i class="bi bi-arrow-clockwise me-1" aria-hidden="true"></i>Atualizar</button>
+      </div>
+      <p class="small text-muted mt-3 mb-0" id="monitorUpdated" role="status" aria-live="polite">Carregando envios…</p>
+      <div class="alert alert-warning mt-3 mb-0" id="monitorFailure" role="alert" hidden></div>
+    </div>
+    <div class="table-responsive">
+      <table class="table align-middle mb-0 video-monitor-table">
+        <thead><tr><th scope="col">Piloto / conta de envio</th><th scope="col">OS / equipe</th><th scope="col">Vídeo</th><th scope="col">Situação / fila</th><th scope="col">Progresso</th><th scope="col">Última atividade</th></tr></thead>
+        <tbody id="monitorRows"></tbody>
+      </table>
+    </div>
+    <p class="text-muted text-center py-5 mb-0" id="monitorEmpty" hidden>Nenhum envio encontrado.</p>
+    <div class="card-footer small text-muted">
+      <p class="mb-1">Atualização automática a cada 5 segundos enquanto esta página estiver visível. A porcentagem se refere à etapa indicada.</p>
+      <p class="mb-1">Exibimos todos os envios pendentes registrados no servidor e os últimos 100 finalizados. Vídeos guardados apenas no aparelho aparecem após a conexão do piloto.</p>
+      <p class="mb-0">Sem atualização significa ausência de sinal recente; não confirma uma falha de rede. O painel apenas consulta os registros. A contagem de vagas reflete a última situação registrada, incluindo envios sem atualização.</p>
+    </div>
+  </section>
+  <noscript><p class="alert alert-warning mt-3">Ative o JavaScript para acompanhar os envios.</p></noscript>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/dev-video-uploads.js', v='20261209a') }}" defer></script>
+{% endblock %}

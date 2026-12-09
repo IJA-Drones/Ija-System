@@ -987,6 +987,14 @@
   </li>
 {% endif %}
           {% endif %} 
+{% if is_dev_user(current_user) %}
+  <li class="nav-item">
+    <a class="nav-link {% if request.endpoint == 'main.dev_video_uploads' %}active{% endif %}"
+       href="{{ url_for('main.dev_video_uploads') }}">
+      <i class="bi bi-cloud-arrow-up me-2" aria-hidden="true"></i><span>Envios de vídeos</span>
+    </a>
+  </li>
+{% endif %}
           {% if (central_ti_ui_guard(['main.estoque_listar'], current_user.tipo_usuario in ['dev', 'diretor', 'manutencao']) if central_ti_ui_guard is defined else (current_user.tipo_usuario in ['dev', 'diretor', 'manutencao'])) %}
           <li class="nav-item">
             <a

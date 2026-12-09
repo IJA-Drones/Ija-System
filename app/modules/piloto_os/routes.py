@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import socket
+import sqlite3
 import subprocess
 import threading
 import time
@@ -48,7 +49,7 @@ from app.modules.piloto_os.service import (
     salvar_admin_os_form,
     salvar_piloto_os_form,
 )
-from app.shared.access import ADMIN_PANEL_VIEW_TYPES, VEICULOS_SUPERVISOR_USER_TYPES, can_access_regiao, normalize_role
+from app.shared.access import ADMIN_PANEL_VIEW_TYPES, VEICULOS_SUPERVISOR_USER_TYPES, can_access_regiao, is_dev_user, normalize_role
 from app.shared.skybox import (
     SkyboxError,
     build_os_video_remote_path,
@@ -1400,6 +1401,31 @@ def _redirect_from_piloto_os_error(exc, *, os_id=None):
 
 
 def register_routes(bp):
+    @bp.get('/dev/envios-videos', endpoint='dev_video_uploads')
+    @login_required
+    def dev_video_uploads():
+        if not is_dev_user(current_user):
+            abort(403)
+        response = current_app.make_response(render_template('dev_video_uploads.html'))
+        response.headers['Cache-Control'] = 'private, no-store'
+        return response
+
+    @bp.get('/dev/envios-videos/data', endpoint='dev_video_uploads_data')
+    @login_required
+    def dev_video_uploads_data():
+        if not is_dev_user(current_user):
+            abort(403)
+        from app.modules.piloto_os.upload_monitor import build_upload_monitor
+        try:
+            response = jsonify(build_upload_monitor(_video_upload_root()))
+        except (OSError, sqlite3.Error, SQLAlchemyError):
+            db.session.rollback()
+            current_app.logger.exception('Falha ao consultar o painel de envios de vídeos.')
+            response = jsonify(error='Não foi possível consultar os envios agora. Tentaremos novamente automaticamente.')
+            response.status_code = 503
+        response.headers['Cache-Control'] = 'private, no-store'
+        return response
+
     @bp.route("/piloto/os", methods=["GET"], endpoint="piloto_os")
     @login_required
     def piloto_os():

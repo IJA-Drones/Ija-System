@@ -1,4 +1,6 @@
 {
+  "main.dev_video_uploads": "Fixed dev-only read-only monitor; cannot be delegated by Central TI",
+  "main.dev_video_uploads_data": "Fixed dev-only global upload snapshot; no admission, lease renewal or upload mutations",
   "main.portal_azul_transcribe": "Public bounded WAV transcription; same-session header, audio duration checks and independent quotas; no free voice-model session",
   "main.azul_tutorial": "Synthetic read-only training room; public citizen exercises, server-filtered internal catalogue; sandbox and CSP prohibit business requests or form submissions",
   "main.treinamentos": "Authenticated read-only learning center; no operational data or writes",

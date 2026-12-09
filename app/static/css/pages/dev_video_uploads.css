@@ -1,0 +1,19 @@
+.video-monitor { max-width: 1600px; }
+.video-monitor-stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 1rem; }
+.video-monitor-stats strong { display: block; font-size: 2rem; margin: .25rem 0; }
+.video-monitor-stats small { display: block; color: var(--bs-secondary-color, #64748b); }
+.video-monitor-filters input { min-width: 270px; }
+.video-monitor-table { min-width: 1000px; font-size: .875rem; }
+.video-monitor-table th { white-space: nowrap; padding: 1rem; }
+.video-monitor-table td { padding: 1rem; vertical-align: top; max-width: 290px; overflow-wrap: anywhere; }
+.video-monitor-table .monitor-secondary { display: block; color: var(--bs-secondary-color, #64748b); font-size: .8rem; margin-top: .3rem; }
+.video-monitor-table .monitor-error { color: var(--bs-danger, #dc3545); white-space: pre-wrap; }
+.video-monitor-table .monitor-progress { min-width: 175px; }
+.video-monitor-table .progress { height: 8px; margin: .5rem 0; }
+.video-monitor-table .monitor-notice { color: var(--bs-warning-text-emphasis, #856404); }
+@media (max-width: 1100px) { .video-monitor-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 650px) {
+  .video-monitor-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+  .video-monitor-filters, .video-monitor-filters > div { width: 100%; }
+  .video-monitor-filters input { min-width: 0; }
+}
