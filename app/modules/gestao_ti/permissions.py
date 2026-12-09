@@ -163,7 +163,9 @@ def route_options(endpoint, method="GET", args=None):
 def can_access_endpoint(user, endpoint, method="GET", args=None, legacy=True):
     if endpoint and endpoint.startswith("suporte_interno."):
         from app.modules.suporte_interno.service import is_dev, is_member
-        return is_dev(user) if endpoint in {"suporte_interno.fila", "suporte_interno.triagem"} else is_member(user)
+        return is_dev(user) if endpoint in {
+            "suporte_interno.fila", "suporte_interno.triagem", "suporte_interno.analise_azul",
+        } else is_member(user)
 
     if endpoint in {"main.preventivas", "main.preventiva_detalhe"}:
         from app.modules.equipamentos.preventivas_access import can_use_preventivas

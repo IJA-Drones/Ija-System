@@ -1,8 +1,11 @@
 """Fluxos HTTP da central interna com usuários fictícios e banco descartável."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from datetime import date
 from io import BytesIO
+import json
 from threading import Barrier
+from types import SimpleNamespace
 
 from PIL import Image
 import pytest
@@ -10,8 +13,8 @@ import pytest
 from app import create_app
 from app.extensions import db
 from app.models import FeedbackTopico, Usuario
-from app.modules.suporte_interno import service
-from app.modules.suporte_interno.models import ChamadoInterno, ChamadoInternoImagem
+from app.modules.suporte_interno import azul, service
+from app.modules.suporte_interno.models import ChamadoInterno, ChamadoInternoEvento, ChamadoInternoImagem
 from config import Config
 
 
@@ -81,6 +84,75 @@ def image_upload():
     Image.new("RGB", (16, 16), color="blue").save(file, format="PNG")
     file.seek(0)
     return file, "evidencia.png"
+
+
+def test_azul_analysis_access_and_local_prompt(app):
+    app.config["OPENAI_API_KEY"] = ""
+    member, dev, outsider = [logged_in(app, i) for i in (1, 3, 4)]
+    path = open_ticket(member, "Filtro por equipe", "sugestao").location
+    target = path + "/analise-azul"
+    assert "Analisar com a Azul" in dev.get(path).text
+    assert "Analisar com a Azul" not in member.get(path).text
+    for client in (member, outsider):
+        assert client.post(target, data={"_csrf_token": TOKEN}).status_code == 403
+    assert dev.post(target).status_code == 403
+    assert dev.get(target, headers={"Accept": "application/json"}).status_code == 405
+    assert message(dev, path, "Confirmar equipes ativas.").status_code == 303
+    assert message(dev, path, "Avaliação reservada", "interna").status_code == 303
+
+    response = dev.post(target, data={"_csrf_token": TOKEN}, headers={"Accept": "application/json"})
+    assert response.status_code == 200 and "no-store" in response.cache_control
+    assert response.json["modo"] == "local"
+    assert "Filtro por equipe" in response.json["resumo"]
+    assert "Confirmar equipes ativas." in response.json["prompt"]
+    assert "critérios de aceitação" in response.json["roteiro"]
+    assert "Avaliação reservada" not in response.json["prompt"]
+    html = dev.post(target, data={"_csrf_token": TOKEN, "incluir_notas": "1"})
+    assert html.status_code == 200 and "Prompt gerado" in html.text and "Avaliação reservada" in html.text
+    with app.app_context():
+        assert ChamadoInternoEvento.query.count() == 3
+
+
+def test_azul_sends_only_selected_evidence_and_keeps_triage_unchanged(app, monkeypatch):
+    app.config["OPENAI_API_KEY"] = "somente-para-teste"
+    member, dev = logged_in(app, 1), logged_in(app, 3)
+    path = open_ticket(member, "Relatório sem filtro", descricao="Não lista a equipe. token=valor-reservado",
+                       imagens=[image_upload(), image_upload()]).location
+    assert message(dev, path, "Nota da investigação", "interna").status_code == 303
+    monkeypatch.setattr(azul, "consume_help_quota", lambda user_id: user_id == 3)
+    monkeypatch.setattr(azul, "OpenAI", lambda **kwargs: nullcontext(object()))
+    calls = []
+
+    def respond(client, **payload):
+        calls.append(payload)
+        return SimpleNamespace(
+            status="completed", output_text=json.dumps({
+                "resumo": "O relatório não apresenta a equipe.", "pontos": "Confirmar o filtro aplicado.",
+                "roteiro": "Validar o resultado com a equipe do solicitante.",
+            }),
+        )
+
+    monkeypatch.setattr(azul.metering, "respond", respond)
+    target = path + "/analise-azul"
+    headers = {"Accept": "application/json"}
+    plain = dev.post(target, data={"_csrf_token": TOKEN}, headers=headers)
+    assert plain.json["modo"] == "ia" and plain.json["imagens_analisadas"] == 0
+    selected = dev.post(target, data={
+        "_csrf_token": TOKEN, "incluir_imagens": "1", "incluir_notas": "1",
+    }, headers=headers)
+    assert selected.json["imagens_analisadas"] == 2
+    assert "Nota da investigação" in selected.json["prompt"]
+    assert "Validar o resultado" in selected.json["prompt"]
+    assert all(not payload["store"] and "tools" not in payload for payload in calls)
+    no_images, with_images = [call["input"][0]["content"] for call in calls]
+    assert [part["type"] for part in no_images] == ["input_text"]
+    assert [part["type"] for part in with_images].count("input_image") == 2
+    assert "Nota da investigação" not in no_images[0]["text"]
+    assert "valor-reservado" not in with_images[0]["text"]
+    assert "Ana Costa" not in with_images[0]["text"]
+    with app.app_context():
+        assert ChamadoInterno.query.one().status == "em_analise"
+        assert ChamadoInternoEvento.query.count() == 2
 
 
 def test_member_scope_and_evidence(app):

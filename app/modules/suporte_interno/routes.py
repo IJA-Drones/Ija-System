@@ -4,7 +4,7 @@ import secrets
 from io import BytesIO
 from pathlib import Path
 
-from flask import Blueprint, abort, flash, redirect, render_template, request, send_file, session, url_for
+from flask import Blueprint, abort, flash, jsonify, redirect, render_template, request, send_file, session, url_for
 from flask_login import current_user, login_required
 from sqlalchemy import case, or_
 from sqlalchemy.orm import joinedload
@@ -196,7 +196,7 @@ def novo():
     ), codigo
 
 
-def _detalhe(ticket, *, erro=None, acao=None, conflito=False):
+def _detalhe(ticket, *, erro=None, acao=None, conflito=False, analise=None):
     dev = service.is_dev(current_user)
     eventos = ChamadoInternoEvento.query.filter_by(chamado_id=ticket.id)
     if not dev:
@@ -204,7 +204,7 @@ def _detalhe(ticket, *, erro=None, acao=None, conflito=False):
     return render_template(
         "suporte_interno/detalhe.html", ticket=ticket, eventos=eventos.order_by(ChamadoInternoEvento.id).all(),
         is_owner=ticket.solicitante_id == current_user.id, devs=service.eligible_devs() if dev else [],
-        erro=erro, acao=acao, conflito=conflito, form=request.form,
+        erro=erro, acao=acao, conflito=conflito, form=request.form, analise=analise,
         transicoes=[ticket.status, *service.TRANSICOES.get(ticket.status, ())],
     )
 
@@ -215,6 +215,22 @@ def detalhe(ticket_id):
     if request.method == "GET":
         service.mark_read(ticket, current_user)
     return _detalhe(ticket)
+
+
+@bp.post("/chamados/<int:ticket_id>/analise-azul")
+def analise_azul(ticket_id):
+    if not service.is_dev(current_user):
+        abort(403)
+    from .azul import analyze
+
+    ticket = _chamado_visivel(ticket_id)
+    resultado = analyze(
+        ticket, current_user, include_images=request.form.get("incluir_imagens") == "1",
+        include_notes=request.form.get("incluir_notas") == "1",
+    )
+    if request.accept_mimetypes.best == "application/json":
+        return jsonify(resultado)
+    return _detalhe(ticket, analise=resultado)
 
 
 @bp.post("/chamados/<int:ticket_id>/mensagens")

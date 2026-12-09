@@ -1,0 +1,39 @@
+<section class="sup-panel sup-pad sup-azul" id="azul-chamado" aria-labelledby="titulo-azul" data-sup-azul>
+  <h2 class="sup-section-title" id="titulo-azul">{{ ui.icon('stars') }} Análise da Azul</h2>
+  <p class="sup-hint">Gere um resumo do relato e da conversa, orientações de investigação e um prompt para continuar no repositório. A análise é visível só para os devs.</p>
+
+  <form method="post" action="{{ url_for('suporte_interno.analise_azul', ticket_id=ticket.id, _anchor='azul-chamado') }}" class="sup-azul-form form-no-loading">
+    {{ ui.csrf(suporte_csrf) }}
+    <div class="sup-azul-opcoes">
+      <label><input type="checkbox" name="incluir_notas" value="1" {% if form.get('incluir_notas') == '1' %}checked{% endif %}> Incluir notas internas</label>
+      {% if ticket.imagens %}
+      <label><input type="checkbox" name="incluir_imagens" value="1" {% if form.get('incluir_imagens') == '1' %}checked{% endif %}> Incluir imagens anexadas</label>
+      {% endif %}
+    </div>
+    <button type="submit" class="sup-button">{{ ui.icon('stars') }} Analisar com a Azul</button>
+  </form>
+  <p class="sup-hint sup-azul-status" role="status" data-sup-azul-status></p>
+
+  <div class="sup-azul-resultado" data-sup-azul-resultado {% if not analise %}hidden{% endif %}>
+    <p class="sup-warning" data-sup-azul-aviso {% if not analise or not analise.aviso %}hidden{% endif %}>{{ analise.aviso if analise else '' }}</p>
+    <p class="sup-hint" data-sup-azul-cobertura {% if not analise or not (analise.imagens_anexadas or analise.historico_parcial) %}hidden{% endif %}>
+      {%- if analise and analise.imagens_anexadas %}Imagens anexadas usadas na análise ({{ analise.imagens_analisadas }}/{{ analise.imagens_anexadas }}).{% endif %}
+      {% if analise and analise.historico_parcial %}O resumo usa as atualizações mais recentes do histórico selecionado.{% endif -%}
+    </p>
+    <div class="sup-azul-blocos">
+      <div><h3>Resumo</h3><p class="sup-prose" data-sup-azul-resumo>{{ analise.resumo if analise else '' }}</p></div>
+      <div><h3>Pontos a confirmar</h3><p class="sup-prose" data-sup-azul-pontos>{{ analise.pontos if analise else '' }}</p></div>
+      <div><h3>Próximos passos</h3><p class="sup-prose" data-sup-azul-roteiro>{{ analise.roteiro if analise else '' }}</p></div>
+    </div>
+    <details class="sup-azul-prompt">
+      <summary>Prompt para investigação</summary>
+      <div>
+        <label class="sup-field" for="azul-prompt">Prompt gerado
+          <textarea id="azul-prompt" rows="7" readonly spellcheck="false">{{ analise.prompt if analise else '' }}</textarea>
+        </label>
+        <button class="sup-button sup-button-quiet" type="button" data-sup-azul-copiar>{{ ui.icon('copy') }} Copiar prompt</button>
+        <span class="sup-hint" role="status" data-sup-azul-copia-status></span>
+      </div>
+    </details>
+  </div>
+</section>

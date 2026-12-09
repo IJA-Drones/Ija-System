@@ -33,6 +33,9 @@
       </div>
       {% endif %}
     </section>
+    {% if is_dev %}
+    {% include "suporte_interno/_analise_azul.html" %}
+    {% endif %}
     <section class="sup-panel sup-pad" aria-labelledby="conversa">
       <h2 class="sup-section-title" id="conversa">{{ ui.icon('chat-dots') }} Conversa e histórico</h2>
       <p class="sup-hint">Visível para o solicitante e a equipe de desenvolvimento.</p>
