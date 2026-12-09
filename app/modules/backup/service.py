@@ -1,4 +1,5 @@
 """PostgreSQL snapshots with independent cloud copies and durable status."""
+import errno
 import hashlib
 import json
 import logging
@@ -17,6 +18,8 @@ import dropbox
 import pyzipper
 from filelock import FileLock, Timeout
 from flask import current_app, has_app_context
+from psycopg2 import ProgrammingError
+from psycopg2.extensions import parse_dsn
 from werkzeug.datastructures import FileStorage
 
 from app.extensions import scheduler
@@ -28,6 +31,10 @@ DROPBOX_UPLOAD_CHUNK_SIZE = 8 * 1024 * 1024
 BACKUP_DIR = Path(os.getenv("BACKUP_DIR") or Path(__file__).resolve().parents[2] / "backup")
 _scheduler_started = False
 logger = logging.getLogger(__name__)
+
+
+class BackupError(RuntimeError):
+    """A diagnostic safe to show in the backup status and application logs."""
 
 
 def _setting(name, default=""):
@@ -108,25 +115,70 @@ def backup_filename():
     return BACKUP_DIR / f"{component(_setting('PROJECT_NAME', 'backup'))}_{component(_setting('APP_ENV', 'prod'))}_{stamp}.zip"
 
 
+def _dump_database(database_url, sql):
+    try:
+        settings = parse_dsn(database_url)
+    except ProgrammingError:
+        raise BackupError("DATABASE_URL inválida. Confira a URL de conexão do PostgreSQL.") from None
+
+    env = os.environ.copy()
+    env["LC_ALL"] = "C"
+    if "password" in settings:
+        env["PGPASSWORD"] = settings.pop("password")
+
+    # PGDATABASE accepts a database name, not a connection URL. A private
+    # libpq service file preserves all URL options without putting secrets in argv.
+    with tempfile.TemporaryDirectory(prefix="pg-dump-", dir=BACKUP_DIR) as directory:
+        service_file = Path(directory) / "pg_service.conf"
+        if any("\r" in value or "\n" in value for value in settings.values()):
+            raise BackupError("DATABASE_URL contém um parâmetro de conexão inválido.")
+        with service_file.open("x", encoding="utf-8") as handle:
+            os.chmod(service_file, 0o600)
+            handle.write("[ija_backup]\n")
+            for key, value in settings.items():
+                handle.write(f"{key}={value}\n")
+        env["PGSERVICEFILE"] = str(service_file)
+        try:
+            result = subprocess.run(
+                ["pg_dump", "--no-owner", "--no-privileges", "--format=plain", "--no-password",
+                 "--dbname=service=ija_backup"],
+                stdout=sql, stderr=subprocess.PIPE, env=env, timeout=3600, check=False,
+            )
+        except FileNotFoundError:
+            raise BackupError("pg_dump não está instalado ou não está no PATH do servidor.") from None
+        except subprocess.TimeoutExpired:
+            raise BackupError("pg_dump excedeu o tempo limite ao exportar o banco.") from None
+
+    if result.returncode:
+        # Match diagnostic categories without storing stderr, which can contain connection details.
+        stderr = result.stderr.lower()
+        if b"version mismatch" in stderr or b"server version:" in stderr:
+            raise BackupError("A versão do pg_dump é incompatível com o PostgreSQL do banco.")
+        if b"no space left on device" in stderr:
+            raise BackupError("Sem espaço em disco para gravar o backup.")
+        if b"password authentication failed" in stderr or b"no password supplied" in stderr:
+            raise BackupError("O PostgreSQL rejeitou a autenticação. Confira as credenciais em DATABASE_URL.")
+        if b"connection to server" in stderr or b"could not translate host name" in stderr:
+            raise BackupError("pg_dump não conseguiu conectar ao PostgreSQL. Confira a URL e a rede do servidor.")
+        if b"permission denied" in stderr:
+            raise BackupError("O usuário do PostgreSQL não tem permissão para exportar todos os dados.")
+        raise BackupError(f"pg_dump falhou ao exportar o banco (código {result.returncode}).")
+    if not os.fstat(sql.fileno()).st_size:
+        raise BackupError("pg_dump terminou sem gerar dados para o backup.")
+
+
 def _generate_snapshot(output):
-    database_url = _setting("DATABASE_URL")
-    if not database_url:
-        raise RuntimeError("DATABASE_URL não configurada.")
     password = _setting("BACKUP_PASSWORD")
     if len(password) < 12:
-        raise RuntimeError("Configure BACKUP_PASSWORD com pelo menos 12 caracteres.")
+        raise BackupError("Configure BACKUP_PASSWORD com pelo menos 12 caracteres no ambiente do servidor.")
+    database_url = _setting("DATABASE_URL")
+    if not database_url:
+        raise BackupError("DATABASE_URL não configurada no ambiente do servidor.")
     compressed = output.with_name(output.name + ".part")
     try:
         # TemporaryFile is removed automatically; no named plaintext SQL is retained.
-        with tempfile.TemporaryFile(mode='w+b', dir=BACKUP_DIR) as sql:
-            env = os.environ.copy()
-            env['PGDATABASE'] = database_url
-            result = subprocess.run(
-                ["pg_dump", "--no-owner", "--no-privileges", "--format=plain", "--no-password"],
-                stdout=sql, stderr=subprocess.PIPE, env=env, timeout=3600, check=False,
-            )
-            if result.returncode != 0 or not sql.tell():
-                raise RuntimeError("pg_dump falhou. Confira conexão, permissões e versão do PostgreSQL.")
+        with tempfile.TemporaryFile(mode='w+b', buffering=0, dir=BACKUP_DIR) as sql:
+            _dump_database(database_url, sql)
             sql.seek(0)
             with compressed.open("xb") as target:
                 os.chmod(compressed, 0o600)
@@ -139,7 +191,7 @@ def _generate_snapshot(output):
         with pyzipper.AESZipFile(str(compressed)) as archive:
             archive.setpassword(password.encode('utf-8'))
             if archive.testzip() is not None:
-                raise RuntimeError("Falha na validação do arquivo protegido.")
+                raise BackupError("O arquivo ZIP protegido falhou na validação.")
         compressed.replace(output)
     finally:
         compressed.unlink(missing_ok=True)
@@ -177,11 +229,18 @@ def _execute_backup(lock, state):
             _write_json(output.with_suffix(output.suffix + ".json"), state)
         state['stage'] = "Concluído com pendências" if state['warnings'] else "Concluído"
         return output
-    except Exception:
-        state['last_error'] = "Não foi possível concluir o backup. Confira BACKUP_PASSWORD (mínimo 12 caracteres), DATABASE_URL, pg_dump e espaço em disco."
+    except Exception as exc:
+        if isinstance(exc, BackupError):
+            state['last_error'] = str(exc)
+        elif isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
+            state['last_error'] = "Sem espaço em disco para gravar o backup."
+        elif isinstance(exc, PermissionError):
+            state['last_error'] = "O servidor não tem permissão para gravar na pasta de backups."
+        else:
+            state['last_error'] = f"Falha na etapa do backup: {state['stage']}."
         state['stage'] = "Falha no backup"
-        logger.error("Falha ao gerar backup do banco; verifique configuração e armazenamento.")
-        raise RuntimeError(state['last_error']) from None
+        logger.error("Falha no backup: %s (%s).", state['last_error'], type(exc).__name__)
+        raise BackupError(state['last_error']) from None
     finally:
         state.update(running=False, finished_at=datetime.now(TZ).isoformat())
         try:
@@ -209,7 +268,7 @@ def run_backup_async(lock=None, state=None, app=None):
                 _execute_backup(lock, state)
         else:
             run_postgres_backup()
-    except RuntimeError:
+    except BackupError:
         pass  # The durable status contains the failure for the UI.
 
 

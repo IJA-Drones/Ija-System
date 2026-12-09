@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from types import SimpleNamespace
 
 import pyzipper
@@ -11,11 +12,18 @@ from app.modules.backup import service
 @pytest.fixture
 def backup(tmp_path, monkeypatch):
     app = Flask(__name__)
-    app.config.update(DATABASE_URL='postgresql://test:private@localhost/test',
+    app.config.update(DATABASE_URL='postgresql://test:private%40%3A@localhost:5434/test?sslmode=require',
                       BACKUP_PASSWORD='senha-de-teste-aleatoria-123')
     monkeypatch.setattr(service, 'BACKUP_DIR', tmp_path)
     def dump(args, **kwargs):
         assert 'private' not in str(args)
+        assert '--dbname=service=ija_backup' in args
+        assert kwargs['env']['PGPASSWORD'] == 'private@:'
+        config = Path(kwargs['env']['PGSERVICEFILE'])
+        assert config.stat().st_mode & 0o777 == 0o600
+        assert set(config.read_text().splitlines()) == {
+            '[ija_backup]', 'user=test', 'host=localhost', 'port=5434', 'dbname=test', 'sslmode=require',
+        }
         kwargs['stdout'].write(b'CREATE TABLE backup_test (id integer);\n')
         return SimpleNamespace(returncode=0)
     monkeypatch.setattr(service.subprocess, 'run', dump)
@@ -43,6 +51,7 @@ def test_encrypted_snapshot_and_durable_destinations(backup):
     assert backup.config['BACKUP_PASSWORD'] not in (service.BACKUP_DIR / '.state.json').read_text()
     assert not list(service.BACKUP_DIR.glob('*.part'))
     assert not list(service.BACKUP_DIR.glob('*.sql'))
+    assert not list(service.BACKUP_DIR.glob('pg-dump-*'))
     assert len(state['sha256']) == 64
 
 
@@ -70,11 +79,16 @@ def test_missing_password_prevents_dump_and_uploads(backup, monkeypatch, passwor
 
 
 def test_failed_dump_leaves_no_archive(backup, monkeypatch):
-    monkeypatch.setattr(service.subprocess, 'run', lambda *a, **k: SimpleNamespace(returncode=1))
-    with pytest.raises(RuntimeError):
+    def failed_dump(*args, **kwargs):
+        return SimpleNamespace(returncode=1, stderr=b'FATAL: password authentication failed for user secret-value')
+
+    monkeypatch.setattr(service.subprocess, 'run', failed_dump)
+    with pytest.raises(RuntimeError, match='rejeitou a autenticação'):
         service.run_postgres_backup()
     assert not list(service.BACKUP_DIR.glob('*.zip'))
-    assert not service.get_backup_state()['running']
+    state = service.get_backup_state()
+    assert not state['running']
+    assert 'secret-value' not in state['last_error']
     with service._lock():
         pass
 
