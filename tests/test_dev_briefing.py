@@ -28,23 +28,19 @@ def seed(app):
         db.session.commit()
 
 
-def test_briefing_uses_only_last_24h_and_open_technical_bugs(app):
+def test_briefing_uses_only_last_24h_of_audited_failures(app):
     seed(app)
     with app.test_request_context(), patch.object(dev_briefing.voice, 'offer', return_value={'url':'/api/azul/voz','token':'signed'}) as offer:
         data = dev_briefing.build(db.session.get(Usuario, 1))
         assert offer.call_args.args[0] == data['answer']
-    assert data['metrics'] == {'errors_24h':2,'server_errors_24h':1,'new_open_bugs_24h':1}
+    assert data['metrics'] == {'errors_24h': 2, 'server_errors_24h': 1}
     assert len(data['answer']) < 3000
     assert 'PRIVATE_' not in json.dumps(data)
-    assert len(data['links']) == 3
+    assert len(data['links']) == 2
+    assert all(link['url'].startswith('/dev?erro=') for link in data['links'])
 
 
-def test_briefing_omits_inaccessible_bug_counts_and_denies_non_dev(app):
-    seed(app)
-    with app.test_request_context(), patch.object(dev_briefing, 'can_access_endpoint', side_effect=lambda user, endpoint, *args, **kwargs: endpoint != 'main.feedback_listar'):
-        data = dev_briefing.build(db.session.get(Usuario, 1))
-        assert data['metrics']['new_open_bugs_24h'] is None
-        assert all(link['url'] != '/feedback' for link in data['links'])
+def test_briefing_denies_non_dev(app):
     with app.test_request_context(), pytest.raises(PermissionError):
         dev_briefing.build(db.session.get(Usuario, 2))
 

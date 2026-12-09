@@ -9,7 +9,7 @@ import pytest
 
 from app import create_app
 from app.extensions import db
-from app.models import Usuario
+from app.models import FeedbackTopico, Usuario
 from app.modules.suporte_interno import service
 from app.modules.suporte_interno.models import ChamadoInterno, ChamadoInternoImagem
 from config import Config
@@ -212,3 +212,40 @@ def test_dev_requester_sees_updates_and_head_keeps_notification(app):
     assert "Nova atualização" in requester.get(BASE + "/").text
     assert "O ajuste está em análise." in requester.get(path).text
     assert "Nova atualização" not in requester.get(BASE + "/").text
+
+
+@pytest.mark.parametrize("vigilancia_enabled", [True, False])
+def test_legacy_report_flow_is_retired_and_internal_support_remains_available(app, vigilancia_enabled):
+    app.config["VIGILANCIA_UI_ENABLED"] = vigilancia_enabled
+    with app.app_context():
+        reporter = db.session.get(Usuario, 2)
+        reporter.tipo_usuario = "regional"
+        reporter.trabalha_oceano_azul = False
+        db.session.add(FeedbackTopico(
+            id=1, uvis_usuario_id=2, uvis_nome=reporter.nome_uvis, criado_por_id=2,
+            criado_por_nome=reporter.nome_uvis, titulo="Relato arquivado", descricao="Histórico antigo",
+            categoria="bug", setor_suporte="tecnico",
+        ))
+        db.session.commit()
+
+    dev, regional = logged_in(app, 3), logged_in(app, 2)
+    for client in (dev, regional):
+        library = client.get("/treinamentos")
+        assert library.status_code == 200
+        for label in ("Reportar bug", "Caixa de bugs", "Bugs reportados", "guia-reporte-acompanhamento-bugs"):
+            assert label not in library.text
+        assert client.get("/treinamentos/arquivos/guia-reporte-acompanhamento-bugs").status_code == 403
+        for path in ("/bugs", "/bugs/ajuda", "/bugs/novo", "/bugs/1/acompanhar", "/feedback",
+                     "/feedback/1", "/feedback/1/status", "/feedback/anexos/1", "/feedback/notificacoes/status"):
+            assert client.get(path).status_code == 404, path
+        for path in ("/bugs/novo", "/feedback/novo?tipo=bug", "/feedback/1/comentar", "/feedback/1/corrigir"):
+            assert client.post(path, data={"_csrf_token": TOKEN}).status_code == 404, path
+
+    assert dev.get(BASE + "/fila").status_code == 200
+    assert regional.get(BASE + "/").status_code == 403
+    member = logged_in(app, 1)
+    assert "Suporte e melhorias" in member.get(BASE + "/").text
+    assert open_ticket(member, "Chamado na central atual").status_code == 303
+    assert "Chamado na central atual" in dev.get(BASE + "/fila").text
+    with app.app_context():
+        assert FeedbackTopico.query.one().titulo == "Relato arquivado"

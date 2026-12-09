@@ -8,6 +8,8 @@ from flask import abort, current_app, request
 VIGILANCIA_MODULES = frozenset({
     "prefeitura.vigilancia", "prefeitura.acoes_publicas", "prefeitura.relatos_saude",
 })
+LEGACY_SUPPORT_MODULES = frozenset({"sistema.suporte", "sistema.bugs"})
+LEGACY_SUPPORT_ENDPOINT_PREFIXES = ("main.feedback_", "main.bug_", "main.bugs_")
 
 # Apenas telas HTML. APIs, serviços, modelos e exportações continuam registrados.
 VIGILANCIA_SCREENS = frozenset("main." + name for name in (
@@ -27,23 +29,26 @@ def vigilancia_ui_enabled():
 
 
 def interface_endpoint_visible(endpoint):
+    if endpoint and endpoint.startswith(LEGACY_SUPPORT_ENDPOINT_PREFIXES):
+        return False
     return vigilancia_ui_enabled() or endpoint not in VIGILANCIA_SCREENS
 
 
 def interface_module_visible(module):
-    return vigilancia_ui_enabled() or module not in VIGILANCIA_MODULES
+    return module not in LEGACY_SUPPORT_MODULES and (
+        vigilancia_ui_enabled() or module not in VIGILANCIA_MODULES
+    )
 
 
 def interface_permission_catalog(data):
     """Filtra a apresentação; preserva as seleções existentes ao salvar outro módulo."""
-    if vigilancia_ui_enabled():
-        return data
     visible = deepcopy(data)
     for area in visible["catalog"]:
         area["modules"] = [module for module in area["modules"]
                            if interface_module_visible(f"{area['id']}.{module[0]}")]
-    visible["profiles"] = [profile for profile in visible["profiles"]
-                           if profile["id"] != "agente_endemias"]
+    if not vigilancia_ui_enabled():
+        visible["profiles"] = [profile for profile in visible["profiles"]
+                               if profile["id"] != "agente_endemias"]
     return visible
 
 
@@ -73,8 +78,6 @@ def register_interface_visibility(bp):
 
     @bp.before_app_request
     def hide_retired_screens():
-        if vigilancia_ui_enabled():
-            return
         if not interface_endpoint_visible(request.endpoint):
             abort(404)
 

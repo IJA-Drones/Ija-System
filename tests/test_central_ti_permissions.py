@@ -15,6 +15,7 @@ from app.models import CentralTiPerfilConfiguracao, CentralTiSelecao, EquipePilo
 from app.modules.gestao_ti.catalog import AREA_CODES, CATALOG, PERMISSION_CODES
 from app.modules.gestao_ti.permissions import EXCLUSIONS, FIXED_ENDPOINTS, POLICY, active_configuration, can_access_endpoint, has_permission
 from app.modules.gestao_ti.service import save_configurations
+from app.shared.interface_visibility import interface_endpoint_visible
 from app.modules.auth.service import get_authenticated_redirect_endpoint
 from app.modules.relatorios.service import build_relatorios_solicitacoes_context, build_relatorios_os_context, build_relatorios_coleta_imagens_context
 from app.modules.dji_flight_logs import service as dji_service
@@ -261,7 +262,7 @@ class CentralTiPermissionsTests(unittest.TestCase):
             for method in methods:
                 with self.subTest(endpoint=endpoint,method=method):
                     response=self.client.open(urls[endpoint],method=method)
-                    self.assertEqual(response.status_code,403)
+                    self.assertEqual(response.status_code, 403 if interface_endpoint_visible(endpoint) else 404)
         self.assertEqual(self.client.get('/inicio').status_code,200)
         self.assertEqual(self.client.get('/acessos').status_code,302)
         self.assertEqual(EstoquePeca.query.count(),0)
