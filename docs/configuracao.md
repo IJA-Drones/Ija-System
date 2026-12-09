@@ -31,6 +31,8 @@ O rodapé e o Painel Dev leem a versão do [version.txt](../version.txt) incluí
 
 O [workflow Release Please](../.github/workflows/release-please.yml) roda a cada atualização da `main`. O primeiro PR propõe `v1.0.0` e gera as notas a partir dos commits posteriores ao [marco de 2 de dezembro de 2026](https://github.com/IJA-Drones/Ija-System/commit/b295f598c63f1e6908e9fe848a93837e1bf54edd). Os próximos PRs calculam o incremento pelos commits convencionais, como `fix:` para correções, `feat:` para funcionalidades e `feat!:` para mudanças incompatíveis.
 
+Uma mensagem livre como `Improve video upload` conta como patch quando o commit entra na `main`. A mensagem original no Git é preservada. Os títulos automáticos de merge ficam fora dessa regra, pois os commits reunidos pelo merge já são analisados.
+
 Ao mesclar o PR de release, a `main` recebe o novo `version.txt` e o changelog. O workflow cria a tag e a release no GitHub. Com deploy automático da `main`, as duas telas passam a exibir a nova versão quando o build entra no ar.
 
 A criação do PR usa o `GITHUB_TOKEN` do workflow. Em **Settings → Actions → General → Workflow permissions**, o repositório precisa permitir **Allow GitHub Actions to create and approve pull requests**. A configuração pode ser herdada da organização.
