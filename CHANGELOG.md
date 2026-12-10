@@ -1,5 +1,32 @@
 # Changelog
 
+## [1.2.0](https://github.com/IJA-Drones/Ija-System/compare/v1.1.0...v1.2.0) (2026-12-10)
+
+
+### Features
+
+* **denuncias:** enable sidebar display for Denúncias based on configuration ([1c7a4c4](https://github.com/IJA-Drones/Ija-System/commit/1c7a4c48d48beaafa20fcca4b4200f76c817bb8f))
+* lava sacn + open AI ([e26a1ab](https://github.com/IJA-Drones/Ija-System/commit/e26a1ab61283dab7cf0e91710f0259989be70d26))
+* **manutencao:** inclui controles remotos nas ordens de serviço ([4420782](https://github.com/IJA-Drones/Ija-System/commit/442078269ae8154ce872e57110cf4b8e866f43e1))
+* **suporte:** mostra contadores na barra lateral ([2be51ee](https://github.com/IJA-Drones/Ija-System/commit/2be51ee4bea2bc73f37545eb2cb38b7a35a3000e))
+* **suporte:** publica PDFs de conclusão nos chamados ([dbcbfdd](https://github.com/IJA-Drones/Ija-System/commit/dbcbfddd4434f5018cf8ba0b67e8113b3c5b5e00))
+* **video:** retoma envios com o original no Painel Dev ([3bca58c](https://github.com/IJA-Drones/Ija-System/commit/3bca58c40f972e7c00be9073c281c784e17e3885))
+
+
+### Bug Fixes
+
+* **financeiro:** evita cortar o menu de fornecedores ([8a5d27c](https://github.com/IJA-Drones/Ija-System/commit/8a5d27c26a2ee2844a83673a9606cdc98a6af081))
+* **financeiro:** permite o mesmo fornecedor em empresas diferentes ([78598bc](https://github.com/IJA-Drones/Ija-System/commit/78598bc276b9b3e43702b97f75ac4adcc92251a4))
+* **financeiro:** preserva a empresa nas ações de fornecedores ([c238de3](https://github.com/IJA-Drones/Ija-System/commit/c238de3a2d7c1bf2e1022199669723c52dad104d))
+* **financeiro:** separa cadastros de clientes por empresa ([8878d76](https://github.com/IJA-Drones/Ija-System/commit/8878d76f6dfd187fd0afbf3ec5da8ec5f5c97171))
+* **financeiro:** usa fornecedor sem referência ao Agro ([7748a8b](https://github.com/IJA-Drones/Ija-System/commit/7748a8b665ad37d2655d3ffb73dd857d147f26a5))
+* **financeiro:** valida documento duplicado de fornecedor ao salvar ([abeab00](https://github.com/IJA-Drones/Ija-System/commit/abeab0001c4c913e7beb03837692c78268e19695))
+* **pdf:** include deslocamento total in contrato PDF output ([140e6fa](https://github.com/IJA-Drones/Ija-System/commit/140e6fa66aea8b418f2c1a0940b9db27ac777a4b))
+* **suporte:** inclui o dia atual na estimativa de prazo ([1f9ef4b](https://github.com/IJA-Drones/Ija-System/commit/1f9ef4b51cbabfed0d2cbc5d81139784b319798b))
+* **video:** distribui vagas de upload por conta ([1cbd052](https://github.com/IJA-Drones/Ija-System/commit/1cbd052eed3e61340ae37bfa158eba9872104c07))
+* **video:** retoma o envio quando uma parte trava ([ad33648](https://github.com/IJA-Drones/Ija-System/commit/ad336484b0d914801184ed8e6e69d269cf87cd11))
+* **video:** retoma uploads após reinício do serviço ([7c2c657](https://github.com/IJA-Drones/Ija-System/commit/7c2c65799786a71dafa4fc44bfc5627048589d5e))
+
 ## [1.1.0](https://github.com/IJA-Drones/Ija-System/compare/v1.0.0...v1.1.0) (2026-12-09)
 
 
