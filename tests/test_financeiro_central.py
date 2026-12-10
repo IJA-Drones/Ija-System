@@ -423,6 +423,8 @@ class FinanceiroCentralTests(unittest.TestCase):
             ClienteAgro.__table__.create(db.engine)
             FornecedorAgro.__table__.create(db.engine)
             FinanceiroAgroSaida.__table__.create(db.engine)
+            db.session.add(FornecedorAgro(nome="Fornecedor IJA", documento="52998224725"))
+            db.session.commit()
         company = self.client.post("/financeiro/empresas/cadastrar", data={
             "nome": "Outra Empresa", "razao_social": "Outra Ltda", "cnpj": "11222333000181",
         }).location
@@ -449,7 +451,7 @@ class FinanceiroCentralTests(unittest.TestCase):
         self.assertEqual(saved.status_code, 302)
         self.assertEqual(saved.location, f"{legacy_list}?empresa={slug}")
         with self.app.app_context():
-            fornecedor = FornecedorAgro.query.one()
+            fornecedor = FornecedorAgro.query.filter_by(empresa_slug=slug, documento="52998224725").one()
             self.assertEqual(fornecedor.prefeitura_id, db.session.get(FinanceiroEmpresaPerfil, slug).prefeitura_id)
             item = f"{legacy_list}/{fornecedor.id}"
 
@@ -457,12 +459,15 @@ class FinanceiroCentralTests(unittest.TestCase):
         delete_url = f"{item}/deletar?empresa={slug}"
         listing = self.client.get(saved.location).get_data(as_text=True)
         self.assertIn("Fornecedor Outra Empresa", listing)
+        self.assertNotIn("Fornecedor IJA", listing)
         self.assertIn(f'href="{edit_url}"', listing)
         self.assertIn(f'action="{delete_url}"', listing)
         edit_form = self.client.get(edit_url).get_data(as_text=True)
         self.assertIn("Editar fornecedor", edit_form)
         self.assertNotIn("Editar fornecedor do Agro", edit_form)
-        self.assertNotIn("Fornecedor Outra Empresa", self.client.get(ija_list).get_data(as_text=True))
+        ija_listing = self.client.get(ija_list).get_data(as_text=True)
+        self.assertIn("Fornecedor IJA", ija_listing)
+        self.assertNotIn("Fornecedor Outra Empresa", ija_listing)
         self.assertEqual(self.client.post(f"{item}/editar?empresa=ija", data={}).status_code, 404)
         self.assertEqual(self.client.post(f"{item}/deletar?empresa=ija").status_code, 404)
 
@@ -471,19 +476,14 @@ class FinanceiroCentralTests(unittest.TestCase):
         self.assertEqual(edited.location, saved.location)
         self.assertIn("Fornecedor Atualizado", self.client.get(company_list).get_data(as_text=True))
 
+        duplicate = self.client.post(create_url, data={"nome": "Nome digitado", "documento": "52998224725"})
+        self.assertEqual(duplicate.status_code, 200)
+        html = duplicate.get_data(as_text=True)
+        self.assertIn("Já existe um fornecedor com esse documento nesta empresa.", html)
+        self.assertIn('value="Nome digitado"', html)
+        self.assertIn("Financeiro · Outra Empresa", html)
         with self.app.app_context():
-            db.session.add(FornecedorAgro(nome="Fornecedor IJA", documento="11144477735"))
-            db.session.commit()
-        for action in (create_url, edit_url):
-            with self.subTest(duplicate_action=action):
-                duplicate = self.client.post(action, data={"nome": "Nome digitado", "documento": "11144477735"})
-                self.assertEqual(duplicate.status_code, 200)
-                html = duplicate.get_data(as_text=True)
-                self.assertIn("Já existe um fornecedor com esse documento.", html)
-                self.assertIn('value="Nome digitado"', html)
-                self.assertIn("Financeiro · Outra Empresa", html)
-        with self.app.app_context():
-            self.assertEqual(FornecedorAgro.query.filter_by(documento="52998224725").one().nome, "Fornecedor Atualizado")
+            self.assertEqual(FornecedorAgro.query.filter_by(empresa_slug=slug).one().nome, "Fornecedor Atualizado")
 
         self.login("diretor")
         self.assertEqual(self.client.get(create_url).status_code, 403)

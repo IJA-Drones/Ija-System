@@ -307,9 +307,18 @@ def build_clientes_agro_query(user, q: str = ""):
     return query.order_by(ClienteAgro.nome.asc(), ClienteAgro.id.desc())
 
 
+def empresa_fornecedores_slug():
+    empresa = getattr(g, "financeiro_empresa", None) if has_request_context() else None
+    return empresa["slug"] if empresa else "ija"
+
+
+def fornecedores_agro_scope(user):
+    query = FornecedorAgro.query.filter_by(empresa_slug=empresa_fornecedores_slug())
+    return apply_prefeitura_scope(query, user, FornecedorAgro.prefeitura_id)
+
+
 def build_fornecedores_agro_query(user, q: str = ""):
-    query = FornecedorAgro.query
-    query = apply_prefeitura_scope(query, user, FornecedorAgro.prefeitura_id)
+    query = fornecedores_agro_scope(user)
 
     if q:
         q_digits = only_digits(q)
@@ -1492,7 +1501,7 @@ def build_agro_caixa_diario_report(user, data_caixa: date | None = None) -> dict
 
 def get_agro_dashboard_context(user) -> dict:
     clientes_query = apply_prefeitura_scope(ClienteAgro.query, user, ClienteAgro.prefeitura_id)
-    fornecedores_query = apply_prefeitura_scope(FornecedorAgro.query, user, FornecedorAgro.prefeitura_id)
+    fornecedores_query = fornecedores_agro_scope(user)
     orcamentos_query = apply_prefeitura_scope(OrcamentoAgro.query, user, OrcamentoAgro.prefeitura_id)
     contratos_query = apply_prefeitura_scope(ContratoAgro.query, user, ContratoAgro.prefeitura_id)
     curriculos_query = apply_prefeitura_scope(CurriculoAgro.query, user, CurriculoAgro.prefeitura_id)

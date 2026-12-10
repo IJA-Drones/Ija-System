@@ -1332,11 +1332,13 @@ class ClienteAgro(db.Model):
 # -------------------------------------------------------------
 class FornecedorAgro(db.Model):
     __tablename__ = "fornecedores_agro"
+    __table_args__ = (db.UniqueConstraint("empresa_slug", "documento", name="uq_fornecedores_agro_empresa_documento"),)
 
     id = db.Column(db.Integer, primary_key=True, index=True)
     prefeitura_id = db.Column(db.Integer, db.ForeignKey("prefeituras.id"), nullable=True, index=True)
+    empresa_slug = db.Column(db.String(80), nullable=False, default="ija")
 
-    documento = db.Column(db.String(50), unique=True, nullable=True, index=True)
+    documento = db.Column(db.String(50), nullable=True)
     nome = db.Column(db.String(150), nullable=False, index=True)
 
     cep = db.Column(db.String(9), nullable=True)

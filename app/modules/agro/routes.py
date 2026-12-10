@@ -77,6 +77,8 @@ from app.modules.agro.service import (
     build_financeiro_agro_query,
     build_financeiro_agro_saida_query,
     build_fornecedores_agro_query,
+    empresa_fornecedores_slug,
+    fornecedores_agro_scope,
     can_manage_agro_finance_settings,
     build_ordens_servico_agro_query,
     build_orcamentos_agro_query,
@@ -396,15 +398,13 @@ def _get_cliente_agro(cliente_id: int | None):
 
 
 def _get_fornecedor_agro_or_404(fornecedor_id: int):
-    query = apply_prefeitura_scope(FornecedorAgro.query, current_user, FornecedorAgro.prefeitura_id)
-    return query.filter(FornecedorAgro.id == fornecedor_id).first_or_404()
+    return fornecedores_agro_scope(current_user).filter_by(id=fornecedor_id).first_or_404()
 
 
 def _get_fornecedor_agro(fornecedor_id: int | None):
     if not fornecedor_id:
         return None
-    query = apply_prefeitura_scope(FornecedorAgro.query, current_user, FornecedorAgro.prefeitura_id)
-    return query.filter(FornecedorAgro.id == fornecedor_id).first()
+    return fornecedores_agro_scope(current_user).filter_by(id=fornecedor_id).first()
 
 
 def _get_banco_agro_or_404(banco_id: int):
@@ -1336,12 +1336,12 @@ def _validate_fornecedor_agro_form(form, *, fornecedor_atual=None):
         errors["uf"] = "UF deve ter 2 letras."
 
     if doc_ok:
-        query = FornecedorAgro.query.filter(FornecedorAgro.documento == doc_digits)
+        empresa_slug = fornecedor_atual.empresa_slug if fornecedor_atual is not None else empresa_fornecedores_slug()
+        query = FornecedorAgro.query.filter_by(empresa_slug=empresa_slug, documento=doc_digits)
         if fornecedor_atual is not None:
             query = query.filter(FornecedorAgro.id != fornecedor_atual.id)
-        query = apply_prefeitura_scope(query, current_user, FornecedorAgro.prefeitura_id)
         if query.first():
-            errors["documento"] = "Já existe um fornecedor com esse documento."
+            errors["documento"] = "Já existe um fornecedor com esse documento nesta empresa."
 
     return errors, doc_digits, doc_fmt, cep_digits
 
@@ -1353,11 +1353,11 @@ def _save_fornecedor_agro(fornecedor, errors):
     except IntegrityError as exc:
         db.session.rollback()
         constraint = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
-        if constraint not in {"ix_fornecedores_agro_documento", "fornecedores_agro_documento_key"} and (
-            str(exc.orig) != "UNIQUE constraint failed: fornecedores_agro.documento"
+        if constraint != "uq_fornecedores_agro_empresa_documento" and (
+            str(exc.orig) != "UNIQUE constraint failed: fornecedores_agro.empresa_slug, fornecedores_agro.documento"
         ):
             raise
-        errors["documento"] = "Já existe um fornecedor com esse documento."
+        errors["documento"] = "Já existe um fornecedor com esse documento nesta empresa."
 
 
 def _validate_banco_agro_form(form, *, banco_atual=None):
@@ -4490,7 +4490,7 @@ def register_routes(bp):
         _require_agro_access()
 
         clientes_query = apply_prefeitura_scope(ClienteAgro.query, current_user, ClienteAgro.prefeitura_id)
-        fornecedores_query = apply_prefeitura_scope(FornecedorAgro.query, current_user, FornecedorAgro.prefeitura_id)
+        fornecedores_query = fornecedores_agro_scope(current_user)
 
         return render_template(
             "agro_clientes_menu.html",
@@ -4641,6 +4641,7 @@ def register_routes(bp):
             if not errors:
                 fornecedor = FornecedorAgro(
                     prefeitura_id=_active_agro_prefeitura_id(),
+                    empresa_slug=empresa_fornecedores_slug(),
                     documento=doc_digits or None,
                     nome=form["nome"],
                     cep=cep_digits or None,
