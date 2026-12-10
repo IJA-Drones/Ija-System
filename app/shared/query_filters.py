@@ -157,6 +157,28 @@ def id_search_clause(column, value, prefixes=("id",)):
     return column == search_id if search_id is not None else false()
 
 
+def normalize_larva_filter(value, *, strict=True):
+    value = (value or "").strip().upper().replace("Ã", "A")
+    if value in {"SIM", "NAO", "NAO_INFORMADO"}:
+        return value
+    if strict and value not in {"", "TODOS"}:
+        raise ValueError("Filtro de larva visualizada inválido.")
+    return None
+
+
+def normalized_larva_answer(column):
+    # SQLite's upper() only handles ASCII; normalize both accented variants first.
+    answer = func.replace(func.replace(func.trim(func.coalesce(column, "")), "ã", "a"), "Ã", "A")
+    return func.upper(answer)
+
+
+def larva_answer_clause(column, larva_filter):
+    answer = normalized_larva_answer(column)
+    if larva_filter == "NAO_INFORMADO":
+        return answer.notin_(("SIM", "NAO"))
+    return answer == larva_filter
+
+
 def aplicar_filtros_base(query, filtro_data, uvis_id):
     if filtro_data:
         try:

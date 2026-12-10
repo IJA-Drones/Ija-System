@@ -1,0 +1,101 @@
+IJA SYSTEM | UPLOAD OFFLINE DE VÍDEOS PARA O SKYBOX
+Contexto para implementação e dimensionamento — 8 de dezembro de 2026
+
+Necessidade operacional
+
+O IJA System precisa permitir que pilotos anexem vídeos às ordens de serviço
+(OS) pelo navegador, inclusive em campo sem sinal. A operação terá 15 pilotos,
+com a possibilidade de até 10 voltarem à internet e solicitarem envio juntos.
+O fluxo deve funcionar no navegador usado pela equipe, sem instalação de app.
+Enquanto aguardam ou enviam, os pilotos devem poder navegar no sistema e
+trabalhar em outras OS. A sincronização com o Skybox ocorre com conexão.
+
+Como o envio funciona hoje
+
+A tela da OS envia o vídeo em partes para o servidor web. O servidor grava as
+partes em arquivos temporários, monta o vídeo e encaminha o arquivo ao Skybox
+em segundo plano. Formatos como MOV passam por conversão para MP4. A tela da
+OS ainda precisa de uma fila persistente no navegador para salvar um vídeo
+sem internet ou recuperá-lo após fechar a página. O fluxo de visitas do app
+móvel tem uma fila local que pode servir como referência de código.
+
+Fluxo proposto no navegador
+
+1. Antes de ir a campo, o piloto carrega as OS atribuídas a ele. O navegador
+   guarda os dados essenciais para localizar e anexar um vídeo à OS sem sinal.
+2. Ao anexar o vídeo, o navegador salva o arquivo e o vínculo com a OS. Só
+   exibe “Salvo neste aparelho” depois de confirmar a gravação local. Se faltar
+   espaço, informa que o arquivo precisa ser preservado no aparelho ou cartão SD.
+3. A fila fica acessível de outras telas. O piloto pode seguir usando o sistema
+   enquanto vê o status “Aguardando vaga” ou “Enviando”. A fila só exibe e envia
+   arquivos do usuário e da prefeitura que correspondem à sessão ativa.
+4. Com conexão e o IJA System aberto, a fila inicia ou retoma o envio. Se o
+   navegador for fechado, o envio volta ao reabrir o sistema no mesmo navegador
+   e aparelho. Se a sessão expirar, mantém o vídeo pendente até novo login.
+5. A cada retomada, consulta as partes que o servidor já recebeu. Se a sessão
+   temporária tiver sumido durante um deploy, reinicia a partir da cópia local.
+   Cada envio tem um identificador para reconciliar tentativas e evitar duplicatas.
+6. O status “Disponível no Skybox” exige confirmação de que o vídeo chegou ao
+   armazenamento e foi vinculado à OS. Só então a fila libera sua cópia local.
+
+Render em produção — verificação em 8 de dezembro de 2026
+
+Serviço SGDV-OceanoAzul, plano Pro com 2 CPUs e 4 GB de RAM. O Compute exibia
+US$ 85/mês para a instância. Havia uma instância, autoscaling desligado e nenhum
+disco persistente anexado. O deploy automático estava configurado como On Commit
+para a branch main e o health check apontava para /healthz. A versão indicada
+como publicada no painel era a18a41f. Nos sete dias observados, o pico visível
+de memória ficou perto de 2,3 GB e o gráfico de CPU ficou abaixo de 0,5 CPU.
+Esses valores descrevem o tráfego observado antes da fila offline.
+
+Capacidade e decisão sobre aumento de instância
+
+A proposta inicial é testar com a instância atual. Até 10 pilotos podem colocar
+vídeos na fila. O servidor começa admitindo 2 transferências ativas no total,
+com uma por piloto. O limite inicial deve ser ajustado após medir o tempo de
+espera e o impacto nas outras telas. A montagem e a conversão também precisam
+ter limites para evitar acúmulo de arquivos temporários.
+
+Para dimensionar o cenário, 10 vídeos de 500 MB somam 5 GB de entrada. Se as
+partes e os vídeos montados coexistirem, podem ocupar perto de 10 GB de disco
+temporário antes de contar conversões. O tamanho de 500 MB é ilustrativo. Ainda
+é preciso confirmar tamanhos e formatos típicos dos vídeos dos pilotos.
+
+O Render pode trocar a instância durante um deploy mantendo o site disponível.
+Os arquivos temporários de envios em andamento podem se perder nessa troca.
+A cópia no navegador permite recuperar o envio. Subir mais réplicas também
+exigiria resolver o acesso compartilhado às sessões e aos arquivos temporários.
+
+Um aumento de CPU ou RAM faz sentido se o teste com a fila controlada mostrar
+saturação desses recursos e lentidão nas outras telas. Se 10 transferências
+simultâneas de arquivos grandes forem uma necessidade frequente, a opção a
+avaliar é receber os vídeos diretamente em armazenamento de objetos e usar um
+processo separado para enviá-los ao Skybox. Nesse desenho, a instância web
+autoriza o envio e registra o vínculo do arquivo com a OS.
+
+Validação antes de publicar
+
+• Testar com os navegadores e aparelhos da equipe e com vídeos representativos.
+• Simular até 10 pilotos fora da produção. Medir o tempo na fila, o tempo até o
+  Skybox, a latência das telas, erros, CPU, RAM e uso do disco temporário.
+• Confirmar o uso de outras telas com um vídeo na fila e durante a transferência.
+• Simular falta de espaço local, sessão expirada, queda de rede, fechamento e
+  reabertura do navegador, troca de instância e indisponibilidade do Skybox.
+• Verificar que o arquivo foi vinculado uma única vez à OS correta e que a cópia
+  local só é liberada quando o servidor confirma a entrega.
+
+Situação
+
+Contexto para uma implementação futura. O painel do Render foi consultado em
+modo de leitura. Os limites propostos ainda precisam de teste de carga.
+
+Referências
+
+Painel do serviço no Render
+https://dashboard.render.com/web/srv-d628ko7gi27c73d1p9h0/settings
+
+Fluxo de vídeo da versão publicada em 8 de dezembro de 2026
+https://github.com/IJA-Drones/Ija-System/blob/a18a41fe4a8459bb0acbc7966a4e6b529548cb0b/app/modules/piloto_os/routes.py#L879
+
+Render | Deploys e sistema de arquivos temporário
+https://render.com/docs/deploys#ephemeral-filesystem

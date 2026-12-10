@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_filters.html" import render_filter_card %}
+{% from "_filters.html" import render_filter_card, render_larva_visualizada_select %}
 {% from "_pagination.html" import render_pagination %}
 {% from "_multi_select_chips.html" import render_chip_select_values, render_chip_select_pairs %}
 {% from "_result_summary.html" import render_result_summary %}
@@ -155,6 +155,10 @@
             <div class="col-md-6 col-xl-2">
               <label class="small text-muted">Foco</label>
               {{ render_chip_select_values('foco', focos_disponiveis, foco_values_selecionados, 'Adicionar foco') }}
+            </div>
+
+            <div class="col-md-6 col-xl-2">
+              {{ render_larva_visualizada_select('coleta-larva-visualizada', larva_visualizada_selecionada, 'form-select form-select-sm', 'small text-muted') }}
             </div>
 
             <div class="col-md-6 col-xl-2">
@@ -414,6 +418,14 @@
                   <a href="{{ url_for(os_detail_endpoint, os_id=item.solicitacao_id) }}" class="btn btn-sm btn-primary" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for(os_detail_endpoint, os_id=item.solicitacao_id)) if central_ti_url_allowed is defined else true) else 'false' }}">
                     <i class="bi bi-eye me-1"></i>Abrir OS
                   </a>
+                  {% if is_dev_user(current_user) %}
+                    {% set larvascan_url = url_for('main.larvascan_os', os_id=item.solicitacao_id) %}
+                    {% if central_ti_url_allowed is not defined or central_ti_url_allowed(larvascan_url, 'GET') %}
+                      <a href="{{ larvascan_url }}" class="btn btn-sm btn-outline-primary">
+                        <i class="bi bi-bounding-box me-1" aria-hidden="true"></i>Analisar com IA
+                      </a>
+                    {% endif %}
+                  {% endif %}
                   {% if item.imagem_principal_path %}
                     <a href="{{ imagem_principal_url }}" target="_blank" class="btn btn-sm btn-outline-primary" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(imagem_principal_url) if central_ti_url_allowed is defined else true) else 'false' }}">
                       <i class="bi bi-arrows-fullscreen me-1"></i>Abrir imagem

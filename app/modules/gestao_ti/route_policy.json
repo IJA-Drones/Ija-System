@@ -761,6 +761,30 @@
   "main.relatorios_coleta_imagens_ok_uvis": {
     "POST": "prefeitura.relatorios.editar"
   },
+  "main.larvascan_central": {
+    "GET": "prefeitura.relatorios.consultar"
+  },
+  "main.larvascan_os": {
+    "GET": "prefeitura.relatorios.consultar"
+  },
+  "main.larvascan_status": {
+    "GET": "prefeitura.relatorios.consultar"
+  },
+  "main.larvascan_openai": {
+    "POST": "prefeitura.relatorios.consultar"
+  },
+  "main.larvascan_asset": {
+    "GET": "prefeitura.relatorios.consultar"
+  },
+  "main.larvascan_save": {
+    "POST": "prefeitura.relatorios.editar"
+  },
+  "main.larvascan_review_local": {
+    "POST": "prefeitura.relatorios.editar"
+  },
+  "main.larvascan_review_os": {
+    "POST": "prefeitura.relatorios.editar"
+  },
   "main.exportar_relatorio_pdf": {
     "GET": "prefeitura.relatorios.exportar"
   },

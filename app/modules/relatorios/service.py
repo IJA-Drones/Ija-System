@@ -20,11 +20,15 @@ from app.shared.access import (
     is_regional_user,
     normalize_regiao,
 )
-from app.shared.query_filters import aplicar_filtros_base, id_search_clause, query_args_without_page
 from app.shared.query_filters import (
+    aplicar_filtros_base,
     get_multi_int_values,
     get_multi_values,
+    id_search_clause,
+    larva_answer_clause,
     multi_value_to_query,
+    normalize_larva_filter,
+    query_args_without_page,
 )
 
 
@@ -521,6 +525,7 @@ def _resolve_coleta_imagens_filters(user, args):
         "busca": (args.get("busca") or "").strip(),
         "foco": foco_values[0] if foco_values else "",
         "foco_values": foco_values,
+        "larva_visualizada": normalize_larva_filter(args.get("larva_visualizada"), strict=False),
         "midia": (args.get("midia") or "").strip(),
         "ok_uvis": (args.get("ok_uvis") or "").strip(),
         "ordenar": (args.get("ordenar") or "uvis_data").strip(),
@@ -567,6 +572,7 @@ def _build_coleta_imagens_query(
     busca="",
     foco="",
     foco_values=None,
+    larva_visualizada=None,
     midia="",
     ok_uvis="",
     equipe_id=None,
@@ -602,6 +608,8 @@ def _build_coleta_imagens_query(
     foco_values = list(foco_values or ([] if not foco else [foco]))
     if foco_values:
         query = query.filter(Solicitacao.foco.in_(foco_values))
+    if larva_visualizada:
+        query = query.filter(larva_answer_clause(OrdemServico.larva_visualizada, larva_visualizada))
     if equipe_id:
         query = query.filter(
             or_(
@@ -1635,6 +1643,7 @@ def build_coleta_imagens_uvis_ids_com_registro(user, args):
         data_fim=filtros["data_fim"],
         busca=filtros["busca"],
         foco_values=filtros["foco_values"],
+        larva_visualizada=filtros["larva_visualizada"],
         midia=filtros["midia"],
         ok_uvis=filtros["ok_uvis"],
         equipe_id=filtros["equipe_id"],
@@ -1669,6 +1678,7 @@ def build_relatorio_coleta_imagens_export_data(user, args, *, page=None, per_pag
     busca_selecionada = filtros["busca"]
     foco_selecionado = filtros["foco"]
     foco_values_selecionados = filtros["foco_values"]
+    larva_visualizada_selecionada = filtros["larva_visualizada"]
     midia_selecionada = filtros["midia"]
     ok_uvis_selecionado = filtros["ok_uvis"]
     ordenar_selecionado = filtros["ordenar"]
@@ -1691,6 +1701,7 @@ def build_relatorio_coleta_imagens_export_data(user, args, *, page=None, per_pag
         data_fim=data_fim_selecionada,
         busca=busca_selecionada,
         foco_values=foco_values_selecionados,
+        larva_visualizada=larva_visualizada_selecionada,
         midia=midia_selecionada,
         ok_uvis=ok_uvis_selecionado,
         equipe_id=equipe_id_selecionado,
@@ -1796,6 +1807,7 @@ def build_relatorio_coleta_imagens_export_data(user, args, *, page=None, per_pag
         "data_fim": data_fim_selecionada.isoformat() if data_fim_selecionada else "",
         "busca": busca_selecionada,
         "foco": multi_value_to_query(foco_values_selecionados),
+        "larva_visualizada": larva_visualizada_selecionada,
         "midia": midia_selecionada,
         "ok_uvis": ok_uvis_selecionado,
         "ordenar": ordenar_selecionado,
@@ -1815,6 +1827,7 @@ def build_relatorio_coleta_imagens_export_data(user, args, *, page=None, per_pag
         data_fim_selecionada,
         busca_selecionada,
         foco_values_selecionados,
+        larva_visualizada_selecionada,
         midia_selecionada,
         ok_uvis_selecionado,
         ordenar_selecionado != "uvis_data",
@@ -1853,6 +1866,7 @@ def build_relatorio_coleta_imagens_export_data(user, args, *, page=None, per_pag
         "busca_selecionada": busca_selecionada,
         "foco_selecionado": foco_selecionado,
         "foco_values_selecionados": foco_values_selecionados,
+        "larva_visualizada_selecionada": larva_visualizada_selecionada,
         "midia_selecionada": midia_selecionada,
         "ok_uvis_selecionado": ok_uvis_selecionado,
         "ordenar_selecionado": ordenar_selecionado,

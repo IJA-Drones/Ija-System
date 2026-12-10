@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+{% from "_filters.html" import render_larva_visualizada_select %}
+{% from "_larvascan_media.html" import render_stage, render_live_tools, render_workspace_script, render_review_dialog, render_openai_panel %}
+
+{% block title %}Central LarvaScan | IJA System{% endblock %}
+
+{% block extra_styles %}
+  {{ super() }}
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/components/forms.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/components/buttons.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/larvascan.css') }}">
+{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-4 larvascan">
+  <header class="mb-4">
+    <h1 class="h2 text-dark m-0"><i class="bi bi-bounding-box me-2 text-primary" aria-hidden="true"></i>Central LarvaScan</h1>
+    <p class="small text-muted mt-1 mb-0">Analise água e possíveis larvas em um arquivo, na câmera ou na mídia de uma OS.</p>
+  </header>
+
+  <section class="card larvascan-panel mb-3" aria-labelledby="larvascan-file-title">
+    <div class="card-body p-3 p-md-4">
+      <header class="d-flex align-items-center gap-3 mb-3">
+        <span class="larvascan-media-icon"><i class="bi bi-image" aria-hidden="true"></i></span>
+        <div>
+          <h2 class="h5 mb-1" id="larvascan-file-title">Arquivo para análise</h2>
+          <p class="small text-muted mb-0">Abra um vídeo do drone, uma foto ou a câmera.</p>
+        </div>
+      </header>
+      <input id="larvascan-file" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif,video/mp4,video/quicktime,video/webm,video/x-m4v,.mp4,.mov,.webm,.m4v" hidden>
+      <input id="larvascan-capture" type="file" accept="image/*" capture="environment" hidden>
+      <div id="larvascan-dropzone" class="larvascan-dropzone">
+        <span class="larvascan-media-icon"><i class="bi bi-upload" aria-hidden="true"></i></span>
+        <p class="fw-semibold mb-0">Arraste seu arquivo aqui</p>
+        <p class="small text-muted mb-0">Foto ou vídeo · JPG, PNG, WebP, MP4, MOV ou WebM</p>
+        <div class="d-flex flex-wrap justify-content-center gap-2 mt-1">
+          <button type="button" class="btn btn-primary" id="larvascan-pick">Selecionar arquivo</button>
+          <button type="button" class="btn btn-outline-primary" id="larvascan-camera">
+            <i class="bi bi-camera-video me-1" aria-hidden="true"></i><span>Abrir câmera</span>
+          </button>
+          <button type="button" class="btn btn-outline-secondary" id="larvascan-capture-button">
+            <i class="bi bi-camera me-1" aria-hidden="true"></i>Tirar foto
+          </button>
+        </div>
+      </div>
+      {{ render_stage('Foto selecionada para análise', 'Prévia do vídeo selecionado') }}
+      <div id="larvascan-file-details" class="d-flex align-items-center justify-content-between gap-3 py-2" hidden>
+        <div class="larvascan-file-label">
+          <strong class="d-block text-truncate" id="larvascan-file-name"></strong>
+          <span class="d-block small text-muted" id="larvascan-file-info"></span>
+        </div>
+        <button type="button" class="btn btn-outline-secondary" id="larvascan-file-remove" aria-label="Remover arquivo" title="Remover arquivo">
+          <i class="bi bi-x-lg" aria-hidden="true"></i>
+        </button>
+      </div>
+      <select class="form-select w-auto mw-100 mb-2" id="larvascan-camera-device" aria-label="Dispositivo de vídeo" hidden></select>
+      {{ render_live_tools(panel_class='larvascan-live-panel mt-2', review_url=review_url) }}
+      {{ render_openai_panel(openai_url) }}
+      <p id="larvascan-media-message" class="small text-muted mt-2 mb-0" role="status"></p>
+      <noscript><p>Ative o JavaScript para abrir o detector.</p></noscript>
+    </div>
+  </section>
+
+  <section class="card larvascan-panel mb-3" aria-label="Buscar ordem de serviço">
+    <div class="card-body p-3">
+      <form method="get" action="{{ url_for('main.larvascan_central') }}">
+        <div class="d-flex flex-wrap align-items-end gap-2">
+          <div>
+            <label for="larvascan-os-id" class="form-label mb-1">Número da OS</label>
+            <input id="larvascan-os-id" name="os_id" class="form-control{% if error %} is-invalid{% endif %}"
+                   value="{{ search }}" maxlength="20" inputmode="numeric" type="search"
+                   {% if error %}aria-invalid="true" aria-describedby="larvascan-search-error"{% endif %}>
+          </div>
+          <div>
+            {{ render_larva_visualizada_select('larvascan-larva-visualizada', larva_visualizada_selecionada, label_class='form-label mb-1') }}
+          </div>
+          <button type="submit" class="btn btn-primary"><i class="bi bi-search me-1" aria-hidden="true"></i>Buscar</button>
+        </div>
+        {% if error %}<p class="small text-danger mt-2 mb-0" id="larvascan-search-error" role="alert">{{ error }}</p>{% endif %}
+      </form>
+    </div>
+  </section>
+
+  <section class="card larvascan-panel" aria-labelledby="larvascan-recent-title">
+    <div class="card-header p-3">
+      <h2 id="larvascan-recent-title" class="h5 mb-0">Ordens recentes com mídia</h2>
+    </div>
+    <div class="card-body px-3 py-0">
+      <ul class="list-group list-group-flush" id="larvascan-recent-orders">
+        {% for order in orders %}
+          <li class="list-group-item px-0 py-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
+            <div>
+              <span class="fw-semibold">OS #{{ order.os_id }}</span>
+              <div class="small text-muted">
+                {% if order.nome_uvis %}{{ order.nome_uvis }}{% endif %}
+                {% if order.data_agendamento %}{% if order.nome_uvis %} · {% endif %}{{ order.data_agendamento.strftime('%d/%m/%Y') }}{% endif %}
+              </div>
+              <div class="small text-muted d-flex flex-wrap gap-3 mt-1">
+                {% if order.tem_foto %}<span><i class="bi bi-image me-1" aria-hidden="true"></i>Foto</span>{% endif %}
+                {% if order.tem_video %}<span><i class="bi bi-camera-video me-1" aria-hidden="true"></i>Vídeo</span>{% endif %}
+              </div>
+            </div>
+            <a class="btn btn-sm btn-outline-primary" href="{{ url_for('main.larvascan_os', os_id=order.os_id) }}" aria-label="Analisar OS {{ order.os_id }}">Analisar</a>
+          </li>
+        {% else %}
+          <li class="list-group-item px-0 py-3 small text-muted">
+            {% if larva_visualizada_selecionada %}Nenhuma ordem com foto ou vídeo corresponde ao filtro.{% else %}Nenhuma ordem recente com foto ou vídeo.{% endif %}
+          </li>
+        {% endfor %}
+      </ul>
+    </div>
+  </section>
+  {% if review_url %}{{ render_review_dialog() }}{% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+  {{ super() }}
+  {{ render_workspace_script(review_url=review_url, openai_url=openai_url) }}
+{% endblock %}

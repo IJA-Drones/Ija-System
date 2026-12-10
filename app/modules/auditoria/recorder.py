@@ -30,7 +30,10 @@ VISIBLE_FIELDS = {
     'endereco_bloqueado',
 }
 LOGIN_ENDPOINTS = {'auth.login', 'auth.login_piloto_agro', 'auth.login_uvis_operacional'}
-QUIET_ENDPOINTS = {'static', 'healthz', 'healthz_full', 'main.site_icon'}
+QUIET_ENDPOINTS = {
+    'static', 'healthz', 'healthz_full', 'main.site_icon',
+    'main.larvascan_asset', 'main.larvascan_status',
+}
 
 
 def utcnow():

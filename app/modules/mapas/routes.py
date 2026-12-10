@@ -11,8 +11,8 @@ from app.modules.mapas.service import (
     build_uvis_territory_links,
     get_consulta_geolocalizacao_key,
     get_mapa_relatorio_key,
-    normalize_larva_filter,
 )
+from app.shared.query_filters import normalize_larva_filter
 
 BRAZIL_TZ = ZoneInfo("America/Sao_Paulo")
 
