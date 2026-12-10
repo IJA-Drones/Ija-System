@@ -11,7 +11,7 @@ class Config:
     PORTAL_CHATBOT_WEB_SEARCH_ENABLED = os.getenv("PORTAL_CHATBOT_WEB_SEARCH_ENABLED", "1").strip().lower() in {"1", "true", "yes", "on"}
     OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
     OPENAI_LARVASCAN_MODEL = os.getenv("OPENAI_LARVASCAN_MODEL", "gpt-6.1-terra")
-    OPENAI_LARVASCAN_MOTION_MODEL = os.getenv("OPENAI_LARVASCAN_MOTION_MODEL", "")
+    OPENAI_LARVASCAN_VIDEO_MODEL = os.getenv("OPENAI_LARVASCAN_VIDEO_MODEL", "gpt-6.2-sol")
     AZUL_HELP_DAILY_LIMIT = int(os.getenv("AZUL_HELP_DAILY_LIMIT", "500"))
     AZUL_VOICE_ENABLED = os.getenv("AZUL_VOICE_ENABLED", "1").strip().lower() in {"1", "true", "yes", "on"}
     AZUL_VOICE_MODEL = os.getenv("AZUL_VOICE_MODEL", "gpt-realtime-2.1-mini")

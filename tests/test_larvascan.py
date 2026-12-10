@@ -165,20 +165,22 @@ def test_recorded_openai_analysis_uses_motion_boxes_and_preserves_water(applicat
     from app.modules.larvascan import motion_crops
 
     application.config.update(OPENAI_API_KEY="test-api-key", OPENAI_LARVASCAN_MODEL="gpt-6.1-terra",
-                              OPENAI_LARVASCAN_MOTION_MODEL="gpt-6.2-sol")
+                              OPENAI_LARVASCAN_VIDEO_MODEL="")
     sink = BytesIO()
     Image.new("RGB", (96, 72), "#397d80").save(sink, format="JPEG")
     jpeg = b64encode(sink.getvalue()).decode()
     frames = [{"tempo_ms": ms, "jpeg": jpeg} for ms in (580, 710, 840, 970, 1100)]
     calls = []
 
+    aligned = 3
+
     def crops(images, seconds):
         assert len(images) == 5 and images[-1].shape == (72, 96, 3)
         assert seconds == 1.1
-        return [
+        return motion_crops.MotionCrops([
             {"id": "R01", "box": [.58, .42, .02, .03]},
             {"id": "G01", "box": [.5, .35, .2, .25], "group": True},
-        ], [sink.getvalue(), sink.getvalue()]
+        ], [sink.getvalue(), sink.getvalue()], [images[-1]] * aligned)
 
     def answer(key, model, content, instructions, schema, name):
         calls.append((name, model))
@@ -213,8 +215,22 @@ def test_recorded_openai_analysis_uses_motion_boxes_and_preserves_water(applicat
         {"classe": "larva", "caixa": [.58, .42, .02, .03]},
         {"classe": "foco_larvas", "caixa": [.5, .35, .2, .25]},
     ]
-    assert result.json["modelo_movimento"] == "gpt-6.2-sol"
-    assert calls == [("larvascan", "gpt-6.1-terra"), ("larvas_por_movimento", "gpt-6.2-sol")]
+    assert result.json["modelo"] == result.json["modelo_movimento"] == "gpt-6.2-sol"
+    assert calls == [("larvascan", "gpt-6.2-sol"), ("larvas_por_movimento", "gpt-6.2-sol")]
+
+    calls.clear()
+    assert browser.post(url, json={"modo": "video_movimento", "quadros": distant}, headers=CSRF).status_code == 400
+    motion = browser.post(url, json={"modo": "video_movimento", "quadros": frames}, headers=CSRF)
+    assert motion.status_code == 200 and motion.json["tempo_ms"] == 1100
+    assert motion.json["marcacoes"] == result.json["marcacoes"][2:]
+    assert motion.json["modelo"] == "gpt-6.2-sol"
+    assert calls == [("larvas_por_movimento", "gpt-6.2-sol")]
+
+    aligned = 2
+    calls.clear()
+    uncertain = browser.post(url, json={"modo": "video_movimento", "quadros": frames}, headers=CSRF)
+    assert uncertain.status_code == 200 and uncertain.json["marcacoes"] == []
+    assert calls == []
     assert b'Analisar v\xc3\xaddeo com OpenAI' in browser.get(CENTRAL).data
 
 
@@ -224,16 +240,104 @@ def test_recorded_motion_crops_include_a_small_displaced_body(monkeypatch):
 
     from app.modules.larvascan import motion_crops
 
-    monkeypatch.setattr(motion_crops, "registration", lambda earlier, current: earlier)
+    region = np.float32([[0, 0], [1, 0], [1, 1], [0, 1]])
+    monkeypatch.setattr(motion_crops, "registration",
+                        lambda earlier, current: motion_crops.RegisteredFrame(earlier, region))
     frames = []
     for offset in (0, 12, 24):
         image = np.full((144, 192, 3), 150, dtype=np.uint8)
         cv2.line(image, (66 + offset, 68), (82 + offset, 74), (43, 43, 43), 3)
         frames.append(image)
 
-    proposals, sheets = motion_crops.motion_crops(frames, 1.1)
+    proposals, sheets, _ = motion_crops.motion_crops(frames, 1.1)
     assert sheets and proposals
     assert any(x <= .52 <= x + w and y <= .5 <= y + h for x, y, w, h in (p["box"] for p in proposals))
+
+
+def test_recorded_analysis_keeps_water_and_hides_unconfirmed_larva_boxes(application, monkeypatch):
+    from app.modules.larvascan import motion_crops
+
+    image = BytesIO()
+    Image.new("RGB", (96, 72), "#397d80").save(image, format="JPEG")
+    jpeg = image.getvalue()
+    water = {"classe": "agua_visivel", "caixa": [.1, .2, .5, .4]}
+    larva = {"classe": "larva", "caixa": [.56, .4, .03, .02]}
+    monkeypatch.setattr(openai_vision, "_full_frame", lambda *args: {
+        "agua": "agua_visivel", "larvas": "possivel", "observacao": "Indício.", "marcacoes": [water, larva],
+    })
+    monkeypatch.setattr(motion_crops, "motion_crops",
+                        lambda *args: motion_crops.MotionCrops([{"id": "R01", "box": larva["caixa"]}], [jpeg], []))
+    monkeypatch.setattr(openai_vision, "_request", lambda *args: '{"confirmadas":[]}')
+
+    with application.app_context():
+        result = openai_vision.analyze([(0, jpeg), (200, jpeg)], "test-api-key", detailed=True)
+
+    assert result["larvas"] == "inconclusivo"
+    assert result["agua"] == "agua_visivel"
+    assert result["marcacoes"] == [water]
+
+
+def test_recorded_analysis_rechecks_many_individual_boxes(application, monkeypatch):
+    from app.modules.larvascan import motion_crops
+
+    image = BytesIO()
+    Image.new("RGB", (96, 72), "#397d80").save(image, format="JPEG")
+    jpeg = image.getvalue()
+    water = {"classe": "agua_visivel", "caixa": [.1, .2, .5, .4]}
+    group = {"id": "G01", "box": [.11, .21, .35, .3], "group": True}
+    proposals = [{"id": f"R{i:02}", "box": [i/10, .25, .02, .03]} for i in range(6)] + [group]
+    monkeypatch.setattr(openai_vision, "_full_frame", lambda *args: {
+        "agua": "agua_visivel", "larvas": "inconclusivo", "observacao": "Água.", "marcacoes": [water],
+    })
+    monkeypatch.setattr(motion_crops, "motion_crops",
+                        lambda *args: motion_crops.MotionCrops(proposals, [jpeg], []))
+    sheets = []
+    def make_sheet(items, _frames, _when, *, closeup):
+        assert closeup
+        sheets.append(len(items))
+        return jpeg
+    monkeypatch.setattr(motion_crops, "make_sheet", make_sheet)
+
+    def answer(key, model, content, instructions, schema, name):
+        boxes = schema["properties"]["confirmadas"]["items"]["enum"]
+        if name == "larvas_por_movimento":
+            return json.dumps({"confirmadas": boxes})
+        assert name == "validacao_larva"
+        assert len(content) == 2 and "G01" not in boxes
+        return json.dumps({"confirmadas": ["R03", "R03"]})
+    monkeypatch.setattr(openai_vision, "_request", answer)
+
+    with application.app_context():
+        result = openai_vision.analyze([(0, jpeg), (200, jpeg)], "test-api-key", detailed=True)
+
+    assert sheets == [5, 1]
+    assert result["marcacoes"] == [
+        water, {"classe": "larva", "caixa": proposals[3]["box"]},
+        {"classe": "foco_larvas", "caixa": group["box"]},
+    ]
+
+
+def test_recorded_motion_crops_ignore_the_extrapolated_border(monkeypatch):
+    import cv2
+    import numpy as np
+
+    from app.modules.larvascan import motion_crops
+
+    region = np.float32([[.40, 0], [1, 0], [1, 1], [.40, 1]])
+    monkeypatch.setattr(motion_crops, "registration",
+                        lambda earlier, current: motion_crops.RegisteredFrame(earlier, region))
+    frames = []
+    for offset in (0, 12, 24):
+        image = np.full((144, 240, 3), 150, dtype=np.uint8)
+        cv2.line(image, (26 + offset, 38), (42 + offset, 44), (43, 43, 43), 3)
+        cv2.line(image, (146 + offset, 88), (162 + offset, 94), (43, 43, 43), 3)
+        frames.append(image)
+
+    proposals, _, _ = motion_crops.motion_crops(frames, 1.1)
+    individual = [item for item in proposals if not item.get("group")]
+    assert individual
+    assert all(item["x"] > 96 for item in individual)
+    assert any(x <= .74 <= x + w and y <= .63 <= y + h for x, y, w, h in (p["box"] for p in individual))
 
 
 def test_central_lists_recent_media_and_opens_the_existing_workspace(application):

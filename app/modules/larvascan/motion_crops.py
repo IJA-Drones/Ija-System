@@ -1,7 +1,8 @@
-"""Recortes estabilizados para revisão de movimento pelo Terra."""
+"""Recortes estabilizados para revisão de movimento pela OpenAI."""
 
 import math
 from io import BytesIO
+from typing import NamedTuple
 
 import cv2
 import numpy as np
@@ -9,26 +10,74 @@ from PIL import Image, ImageDraw
 
 cv2.setNumThreads(2)
 
+class RegisteredFrame(NamedTuple):
+    image: np.ndarray
+    coverage: np.ndarray
+
+
+class MotionCrops(NamedTuple):
+    proposals: list
+    sheets: list
+    frames: list
+
+
 def gray(frame):
     return cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY)
 
 def registration(previous, current):
     height, width = current.shape[:2]
     shape = (min(640, width), min(360, height))
-    a = np.eye(2, 3, dtype=np.float32)
     older, fresh = (cv2.resize(gray(f), shape, interpolation=cv2.INTER_AREA) for f in (previous, current))
-    try:
-        agreement, a = cv2.findTransformECC(fresh, older, a, cv2.MOTION_AFFINE,
-            (cv2.TERM_CRITERIA_COUNT | cv2.TERM_CRITERIA_EPS, 35, .00014), None, 5)
-    except cv2.error:
+    criteria = (cv2.TERM_CRITERIA_COUNT | cv2.TERM_CRITERIA_EPS, 35, .00014)
+
+    def fit(initial):
+        try:
+            agreement, transform = cv2.findTransformECC(fresh, older, initial, cv2.MOTION_AFFINE, criteria, None, 5)
+        except cv2.error:
+            return None
+        if agreement >= .90 and .75 < np.linalg.det(transform[:, :2]) < 1.33:
+            return transform
         return None
-    if agreement < .86 or not .82 < np.linalg.det(a[:, :2]) < 1.18:
+
+    a = fit(np.eye(2, 3, dtype=np.float32))
+    if a is None:
+        window = cv2.createHanningWindow(shape, cv2.CV_32F)
+        (dx, dy), response = cv2.phaseCorrelate(fresh.astype(np.float32), older.astype(np.float32), window)
+        if response >= .06 and abs(dx) < shape[0] * .18 and abs(dy) < shape[1] * .18:
+            a = fit(np.float32([[1, 0, dx], [0, 1, dy]]))
+    if a is None:
         return None
     scale = np.float32([width / shape[0], height / shape[1]])
     a[:, :2] *= scale[:, None] / scale[None, :]
     a[:, 2] *= scale
-    return cv2.warpAffine(previous, a, (width, height), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
-                          borderMode=cv2.BORDER_REPLICATE)
+    image = cv2.warpAffine(previous, a, (width, height), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+                           borderMode=cv2.BORDER_REPLICATE)
+    limits = np.float32([[[0, 0], [width-1, 0], [width-1, height-1], [0, height-1]]])
+    coverage = cv2.transform(limits, cv2.invertAffineTransform(a))[0] / np.float32([width, height])
+    return RegisteredFrame(image, coverage)
+
+
+def coverage_mask(registered, size, *, origin=(0, 0), dimensions=None):
+    width, height = size
+    vertices = np.round(registered.coverage * (dimensions or size) - origin).astype(np.int32)
+    mask = np.zeros((height, width), dtype=np.uint8)
+    cv2.fillConvexPoly(mask, vertices, 1)
+    return mask
+
+
+def motion_coverage(registered, size):
+    # O filtro de contraste usa a vizinhança do alvo. Exclui a transição na borda da sobreposição.
+    return cv2.erode(coverage_mask(registered, size), np.ones((17, 17), np.uint8),
+                     borderType=cv2.BORDER_CONSTANT, borderValue=0) > 0
+
+
+def crop_frame(frame, x, y, width, height, dimensions):
+    if not isinstance(frame, RegisteredFrame):
+        return Image.fromarray(frame[y:y+height, x:x+width])
+    region = frame.image[y:y+height, x:x+width].copy()
+    valid = coverage_mask(frame, (width, height), origin=(x, y), dimensions=dimensions)
+    region[valid == 0] = (40, 44, 48)
+    return Image.fromarray(region)
 
 def refine(frame, point, expected):
     """Ajusta a caixa aos pixels do corpo no último quadro."""
@@ -69,8 +118,10 @@ def candidates(current, recent, limit):
     dark = cv2.GaussianBlur(target,(0,0),10)-target
     ranked = []
     for old in recent:
-        diff = target - reduced(old)
+        valid = motion_coverage(old, size)
+        diff = target - reduced(old.image)
         diff -= cv2.GaussianBlur(diff,(0,0),8)
+        diff[~valid] = 0
         mask = ((diff < -2.9) & (dark > 4.8)).astype(np.uint8)
         _, components, stats, centers = cv2.connectedComponentsWithStats(mask, 8)
         for j,(x,y,w,h,area) in enumerate(stats[1:],1):
@@ -134,22 +185,23 @@ def extend_box(current, box):
         return box
     return [X/width,Y/height,(right-X)/width,(bottom-Y)/height]
 
-def make_sheet(proposals, frames, when):
-    panel_width,panel_height=168,118
+def make_sheet(proposals, frames, when, *, closeup=False):
+    panel_width, panel_height = (236, 176) if closeup else (168, 118)
+    minimum, width_factor, height_factor = (112, 3.9, 5) if closeup else (160, 3.6, 4.7)
     heading=21
     height,width=frames[-1].shape[:2]
     canvas=Image.new('RGB',(len(frames)*panel_width,len(proposals)*(heading+panel_height)), '#12171b')
     draw=ImageDraw.Draw(canvas)
     for row,proposal in enumerate(proposals):
         X,Y,W,H=proposal['box']
-        rw=min(width,max(160,round(width*W*3.6),round(height*H*4.7)))
+        rw=min(width,max(minimum,round(width*W*width_factor),round(height*H*height_factor)))
         rh=min(height,round(rw*panel_height/panel_width))
         x=max(0,min(width-rw,round(width*(X+W/2)-rw/2)))
         y=max(0,min(height-rh,round(height*(Y+H/2)-rh/2)))
         top=row*(heading+panel_height)
         draw.text((4,top+3),f'{proposal["id"]} · {when:.3f} s',fill='white')
         for i,frame in enumerate(frames):
-            img=Image.fromarray(frame[y:y+rh,x:x+rw])
+            img=crop_frame(frame,x,y,rw,rh,(width,height))
             thumb=img.resize((panel_width-2,panel_height-2),Image.Resampling.BILINEAR)
             left=i*panel_width
             canvas.paste(thumb,(left,top+heading))
@@ -180,8 +232,10 @@ def shape_candidates(current, registered):
     dark = cv2.GaussianBlur(now, (0, 0), 9) - now
     motion = np.zeros_like(now)
     for earlier in registered:
-        delta = reduced(earlier) - now
-        motion = np.maximum(motion, delta - cv2.GaussianBlur(delta, (0, 0), 9))
+        delta = reduced(earlier.image) - now
+        change = delta - cv2.GaussianBlur(delta, (0, 0), 9)
+        change[~motion_coverage(earlier, size)] = 0
+        motion = np.maximum(motion, change)
     mask = cv2.morphologyEx((dark > 6).astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
     _, components, stats, centers = cv2.connectedComponentsWithStats(mask, 8)
     ranked = []
@@ -235,7 +289,8 @@ def group_crops(shapes, frames):
         top = row * (panel_height + 22)
         draw.text((4, top + 4), marking["id"], fill="white")
         for column, frame in enumerate((frames[0], frames[len(frames) // 2], frames[-1])):
-            crop = Image.fromarray(frame).crop(bounds)
+            left, top, right, bottom = bounds
+            crop = crop_frame(frame, left, top, right-left, bottom-top, (width, height))
             crop.thumbnail((panel_width - 2, panel_height - 2), Image.Resampling.LANCZOS)
             sheet.paste(crop, (column * panel_width, top + 22))
     stream = BytesIO()
@@ -244,17 +299,18 @@ def group_crops(shapes, frames):
 
 
 def motion_crops(frames, time, limit=10):
-    """Procura deslocamentos curtos e longos e fornece contexto temporal ao Terra."""
+    """Procura deslocamentos curtos e longos e mantém as caixas no último quadro."""
     current=frames[-1]
     height, width = current.shape[:2]
     if len(frames) < 2 or min(height, width) < 64:
-        return [], []
+        return MotionCrops([], [], [])
     aligned = [registration(frame, current) for frame in frames[-5:-1]]
     registered = [frame for frame in aligned if frame is not None]
     if not registered:
-        return [], []
+        return MotionCrops([], [], [])
     short = [frame for frame in aligned[-2:] if frame is not None]
-    proposals = candidates(current, short, limit=min(limit, 8))
+    ranked = candidates(current, short, limit=40)
+    proposals = ranked[:min(limit, 8)]
     if len(frames)>3:
         distant = [frame for frame in aligned[:2] if frame is not None]
         more = candidates(current, distant, limit=6)
@@ -265,18 +321,38 @@ def motion_crops(frames, time, limit=10):
             if len(proposals)>=limit:
                 break
     shapes, texture = shape_candidates(current, registered)
-    # Mantém propostas de forma mesmo que os reflexos liderem o ranking de movimento.
-    proposals = shapes[:6] + [p for p in proposals if all(
-        math.dist((p["x"], p["y"]), (s["x"], s["y"])) > width * .008 for s in shapes[:6]
+    # Reserva espaço para diferentes regiões, inclusive quando uma área com reflexo domina o ranking.
+    shape_regions = set()
+    shape_picks = []
+    for shape in shapes:
+        region = (shape["x"] * 6 // width, shape["y"] * 5 // height)
+        if region in shape_regions:
+            continue
+        shape_picks.append(shape)
+        shape_regions.add(region)
+        if len(shape_picks) == 10:
+            break
+    proposals = shape_picks + [p for p in proposals if all(
+        math.dist((p["x"], p["y"]), (s["x"], s["y"])) > width * .008 for s in shape_picks
     )]
+    motion_regions = set()
+    for item in ranked:
+        region = (item["x"] * 4 // width, item["y"] * 3 // height)
+        if region in motion_regions:
+            continue
+        motion_regions.add(region)
+        if all(math.dist((item["x"], item["y"]), (p["x"], p["y"])) > width * .008 for p in proposals):
+            proposals.append(item)
     for index,proposal in enumerate(proposals,1):
         proposal['id']=f'R{index:02}'
         proposal['box']=extend_box(current,proposal['box'])
     aligned_frames = [*registered, current]
-    sheets = [make_sheet(proposals, aligned_frames, time)] if proposals else []
+    sheet_rows = 8
+    sheets = [make_sheet(proposals[index:index + sheet_rows], aligned_frames, time)
+              for index in range(0, len(proposals), sheet_rows)]
     if texture <= 2.6:
         groups, group_sheet = group_crops(shapes, aligned_frames)
         if groups:
             proposals.extend(groups)
             sheets.append(group_sheet)
-    return proposals, sheets
+    return MotionCrops(proposals, sheets, aligned_frames)

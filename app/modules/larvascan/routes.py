@@ -204,8 +204,9 @@ def register_routes(bp):
         if not key:
             return jsonify(erro="Configure a chave da OpenAI no servidor para usar esta análise."), 503
         try:
-            frames, detailed = openai_vision.frames_from_request()
-            response = jsonify(openai_vision.analyze(frames, key, detailed=detailed))
+            frames, mode = openai_vision.frames_from_request()
+            response = jsonify(openai_vision.analyze(frames, key, detailed=mode == "video",
+                                                     motion_only=mode == "video_movimento"))
             response.cache_control.no_store = True
             return response
         except openai_vision.AnalysisError as exc:

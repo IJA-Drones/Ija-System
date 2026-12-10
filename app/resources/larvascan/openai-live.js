@@ -38,7 +38,9 @@ function drawBoxes(ctx, width, height, marks) {
   ctx.font = `bold ${font}px sans-serif`;
   ctx.textBaseline = 'top';
   ctx.lineWidth = Math.max(3, width / 320);
-  for (const { classe, caixa } of marks) {
+  ctx.save();
+  for (const { classe, caixa, opacity = 1 } of marks) {
+    ctx.globalAlpha = opacity;
     const [x, y, w, h] = caixa.map((v, i) => v * (i % 2 ? height : width));
     const label = classe === 'foco_larvas' ? 'Área com possíveis larvas' :
       classe === 'larva' ? LARVAE.possivel : WATER[classe];
@@ -51,6 +53,7 @@ function drawBoxes(ctx, width, height, marks) {
     ctx.fillStyle = '#132024';
     ctx.fillText(label, labelX + 6, labelY + 2);
   }
+  ctx.restore();
 }
 
 export function bindOpenAIAnalysis({ video, photo, stage, url, pauseLocal }) {

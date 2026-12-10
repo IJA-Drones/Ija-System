@@ -12,7 +12,14 @@ const sampleHeight = 72;
 const motionReferenceSize = 1440;
 const motionReferenceInterval = 100;
 
-function sampleScene(context, source) {
+export function createSceneContext() {
+  const canvas = document.createElement('canvas');
+  canvas.width = sampleWidth;
+  canvas.height = sampleHeight;
+  return canvas.getContext('2d', { willReadFrequently: true });
+}
+
+export function sampleScene(context, source) {
   context.drawImage(source, 0, 0, sampleWidth, sampleHeight);
   const { data } = context.getImageData(0, 0, sampleWidth, sampleHeight);
   const luma = new Uint8Array(sampleWidth * sampleHeight);
@@ -57,6 +64,11 @@ function matchScene(previous, current) {
     return curvature > 0 ? Math.max(-.5, Math.min(.5, (before - after) / (2 * curvature))) : 0;
   };
   return { x: x + refine(costAt(x - 1, y), costAt(x + 1, y)), y: y + refine(costAt(x, y - 1), costAt(x, y + 1)) };
+}
+
+export function sceneDisplacement(previous, current) {
+  const shift = matchScene(previous, current);
+  return shift && [shift.x / sampleWidth, shift.y / sampleHeight];
 }
 
 function translateBoxes(boxes, shift, { width, height }) {
@@ -480,12 +492,7 @@ export function createLiveMonitor(video, { statusUrl, workerUrl }) {
     show(source = video) {
       media = source;
       sceneContext = null;
-      if (media === video && video.srcObject) {
-        const sample = document.createElement('canvas');
-        sample.width = sampleWidth;
-        sample.height = sampleHeight;
-        sceneContext = sample.getContext('2d', { willReadFrequently: true });
-      }
+      if (media === video && video.srcObject) sceneContext = createSceneContext();
       tool.hidden = false;
       closeup.checked = true;
       closeup.disabled = false;
