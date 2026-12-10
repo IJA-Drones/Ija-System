@@ -12,7 +12,10 @@ from flask import Flask, Response, render_template_string
 from flask_login import LoginManager, UserMixin, login_user
 
 from app.extensions import db
-from app.models import Prefeitura, FinanceiroAgroCaixaDiario, FinanceiroEmpresaPerfil, ClienteAgro, OrcamentoAgro, ContratoAgro
+from app.models import (
+    BancoAgro, Prefeitura, FinanceiroAgroCaixaDiario, FinanceiroAgroSaida, FinanceiroEmpresaPerfil,
+    ClienteAgro, ContratoAgro, FornecedorAgro, OrcamentoAgro,
+)
 from app.modules.auth.routes import bp as auth_bp
 from app.modules.auth.service import get_authenticated_redirect_endpoint
 from app.modules.financeiro.service import build_financeiro_empresas
@@ -412,6 +415,63 @@ class FinanceiroCentralTests(unittest.TestCase):
             self.assertEqual(self.client.get("/agro/fornecedores/cadastrar").status_code, 403)
             stored.add.assert_not_called()
             stored.commit.assert_not_called()
+
+    def test_supplier_actions_keep_the_selected_financial_company(self):
+        self.login("financeiro_admin", trabalha_agro=False)
+        with self.app.app_context():
+            BancoAgro.__table__.create(db.engine)
+            ClienteAgro.__table__.create(db.engine)
+            FornecedorAgro.__table__.create(db.engine)
+            FinanceiroAgroSaida.__table__.create(db.engine)
+        company = self.client.post("/financeiro/empresas/cadastrar", data={
+            "nome": "Outra Empresa", "razao_social": "Outra Ltda", "cnpj": "11222333000181",
+        }).location
+        slug = company.rsplit("/", 1)[-1]
+        company_list = f"{company}/fornecedores"
+        ija_list = "/financeiro/empresas/ija/fornecedores"
+        legacy_list = "/agro/fornecedores"
+        create_url = f"{legacy_list}/cadastrar?empresa={slug}"
+
+        for path in (company_list, f"{company}/relacionamentos"):
+            self.assertIn(f'href="{create_url}"', self.client.get(path).get_data(as_text=True))
+        self.assertIn("Financeiro · Outra Empresa", self.client.get(create_url).get_data(as_text=True))
+
+        invalid = self.client.post(create_url, data={"nome": "Fornecedor Outra Empresa"})
+        self.assertIn("Informe o documento do fornecedor", invalid.get_data(as_text=True))
+        self.assertIn(f'href="{company_list}"', invalid.get_data(as_text=True))
+
+        # Opening IJA in another tab must not change where the form is saved.
+        self.assertIn(f'href="{legacy_list}/cadastrar?empresa=ija"', self.client.get(ija_list).get_data(as_text=True))
+        saved = self.client.post(create_url, data={"nome": "Fornecedor Outra Empresa", "documento": "52998224725"})
+        self.assertEqual(saved.status_code, 302)
+        self.assertEqual(saved.location, f"{legacy_list}?empresa={slug}")
+        with self.app.app_context():
+            fornecedor = FornecedorAgro.query.one()
+            self.assertEqual(fornecedor.prefeitura_id, db.session.get(FinanceiroEmpresaPerfil, slug).prefeitura_id)
+            item = f"{legacy_list}/{fornecedor.id}"
+
+        edit_url = f"{item}/editar?empresa={slug}"
+        delete_url = f"{item}/deletar?empresa={slug}"
+        listing = self.client.get(saved.location).get_data(as_text=True)
+        self.assertIn("Fornecedor Outra Empresa", listing)
+        self.assertIn(f'href="{edit_url}"', listing)
+        self.assertIn(f'action="{delete_url}"', listing)
+        self.assertNotIn("Fornecedor Outra Empresa", self.client.get(ija_list).get_data(as_text=True))
+        self.assertEqual(self.client.post(f"{item}/editar?empresa=ija", data={}).status_code, 404)
+        self.assertEqual(self.client.post(f"{item}/deletar?empresa=ija").status_code, 404)
+
+        self.login("dev", trabalha_agro=False)
+        edited = self.client.post(edit_url, data={"nome": "Fornecedor Atualizado", "documento": "52998224725"})
+        self.assertEqual(edited.location, saved.location)
+        self.assertIn("Fornecedor Atualizado", self.client.get(company_list).get_data(as_text=True))
+
+        self.login("diretor")
+        self.assertEqual(self.client.get(create_url).status_code, 403)
+        self.login("financeiro_admin")
+        self.assertEqual(self.client.get(f"{legacy_list}/cadastrar?empresa=inexistente").status_code, 404)
+        self.assertEqual(self.client.post(delete_url).location, saved.location)
+        with self.app.app_context():
+            self.assertEqual(FornecedorAgro.query.count(), 0)
 
     def test_agro_dashboard_no_longer_contains_financial_shortcuts(self):
         self.login("diretor")

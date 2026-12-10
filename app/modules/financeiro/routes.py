@@ -31,13 +31,15 @@ COMPANY_CONSULTATION_ENDPOINTS = {
     "mapeamentos": "main.agro_orcamentos_template_mapeamento",
     "contratos": "main.agro_contratos_listar",
 }
-SHARED_FINANCE_ENDPOINTS = {
+SHARED_SUPPLIER_ENDPOINTS = {
+    "main.agro_fornecedores_listar", "main.agro_fornecedor_novo",
+    "main.agro_fornecedor_editar", "main.agro_fornecedor_deletar",
+}
+SHARED_FINANCE_ENDPOINTS = SHARED_SUPPLIER_ENDPOINTS | {
     "main.agro_contrato_comprovante_pagamento",
     "main.agro_contrato_comprovante_pagamento_upload",
     "main.agro_contrato_comprovante_pagamento_remover",
     "main.agro_contrato_pdf", "main.agro_orcamento_pdf", "main.agro_orcamento_anexo",
-    "main.agro_fornecedores_listar", "main.agro_fornecedor_novo",
-    "main.agro_fornecedor_editar", "main.agro_fornecedor_deletar",
 }
 PREFEITURA_MAP_ENDPOINTS = {
     "main.mapa_relatorio", "main.heatmap_data", "main.consultar_endereco_geolocalizacao",
@@ -80,9 +82,15 @@ def _consulta_url(endpoint, **values):
 def register_routes(bp):
     @bp.before_request
     def restrict_financial_users_to_finance():
-        if not current_user.is_authenticated or not is_agro_finance_user(current_user):
+        if not current_user.is_authenticated:
             return None
         endpoint = request.endpoint or ""
+        if endpoint in SHARED_SUPPLIER_ENDPOINTS and "empresa" in request.args:
+            # O formulário pertence à empresa da URL, mesmo em outra aba.
+            g.financeiro_empresa = _resolve_empresa(request.args["empresa"], existing_data=True)
+            return None
+        if not is_agro_finance_user(current_user):
+            return None
         if endpoint in SHARED_FINANCE_ENDPOINTS:
             # Shared files/suppliers are needed by the existing finance screens.
             if active_configuration(current_user) is None or can_access_financeiro_panel(current_user):
@@ -109,7 +117,9 @@ def register_routes(bp):
     @bp.url_defaults
     def preserve_financeiro_empresa_context(endpoint, values):
         empresa = getattr(g, "financeiro_empresa", None)
-        if empresa and is_financeiro_legacy_endpoint(endpoint) and empresa["slug"] != "ija":
+        if empresa and (endpoint in SHARED_SUPPLIER_ENDPOINTS or (
+            is_financeiro_legacy_endpoint(endpoint) and empresa["slug"] != "ija"
+        )):
             values.setdefault("empresa", empresa["slug"])
 
     @bp.app_context_processor
