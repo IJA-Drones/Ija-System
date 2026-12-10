@@ -76,7 +76,7 @@ def seed(app, count=6):
     ids = []
     with app.app_context():
         for n in range(1, count + 1):
-            item = routes._create_video_upload_session(os_id=n, user_id=2 if n % 2 else 3,
+            item = routes._create_video_upload_session(os_id=n, user_id=(2, 3, 4, 5)[(n - 1) % 4],
                 file_name=f'video-{n}.mp4', original_name=f'vídeo-{n}.mp4',
                 content_type='video/mp4', total_bytes=100, total_chunks=1)
             ids.append(item['id'])
@@ -201,6 +201,33 @@ def test_stale_leases_are_only_labelled_never_renewed_expired_or_reordered(app, 
     assert items[ids[0]]['message'] == 'Aguardando uma atualização do processamento no servidor.'
     assert items[ids[5]]['queue_position'] == 1
     assert queue.snapshot() == before
+
+
+def test_fresh_signal_without_new_parts_does_not_look_like_receiving(app, monkeypatch):
+    now = time.time()
+    monkeypatch.setattr(upload_monitor, 'time', SimpleNamespace(time=lambda: now))
+    queue, ids = seed(app)
+    last_part = now - LEASE_SECONDS - 5
+    with app.app_context():
+        monkeypatch.setattr(routes, '_now_epoch', lambda: last_part)
+        routes._set_video_upload_session(ids[0], uploaded_bytes=40)
+
+    data = client(app).get(PAGE + '/data').json
+    items = {item['id']: item for item in data['items']}
+    assert items[ids[0]]['status'] == 'stalled'
+    assert items[ids[0]]['queue_state'] == 'active'
+    assert items[ids[0]]['last_part_at'] == last_part
+    assert items[ids[0]]['last_activity'] > last_part
+    assert items[ids[0]]['progress'] == 40
+    assert items[ids[4]]['message'] == 'Aguardando o envio atual desta conta.'
+    assert queue.get(ids[0])['state'] == 'active'
+
+    with app.app_context():
+        monkeypatch.setattr(routes, '_now_epoch', lambda: now)
+        routes._set_video_upload_session(ids[0], uploaded_bytes=60)
+    data = client(app).get(PAGE + '/data').json
+    assert data['items'][0]['status'] == 'active'
+    assert data['items'][0]['progress'] == 60
 
 
 def test_queue_entry_time_and_duration_survive_completion_and_session_cleanup(app, monkeypatch):

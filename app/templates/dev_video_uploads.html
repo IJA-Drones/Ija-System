@@ -37,6 +37,7 @@
               <option value="all">Todas</option>
               <option value="ongoing">Em andamento</option>
               <option value="waiting">Na fila</option>
+              <option value="stalled">Sem partes novas</option>
               <option value="inactive">Sem atualização</option>
               <option value="error">Com erro</option>
               <option value="success">Concluídos</option>
@@ -59,12 +60,12 @@
       <p class="mb-1">Atualização automática a cada 5 segundos enquanto esta página estiver visível. A porcentagem se refere à etapa indicada.</p>
       <p class="mb-1">A duração inclui a espera na fila, o recebimento e o processamento até a conclusão. Em registros antigos, pode contar apenas desde o processamento, conforme indicado.</p>
       <p class="mb-1">Exibimos todos os envios pendentes registrados no servidor e os últimos 100 finalizados. Vídeos guardados apenas no aparelho aparecem após a conexão do piloto.</p>
-      <p class="mb-0">Sem atualização significa ausência de sinal recente; não confirma uma falha de rede. O painel apenas consulta os registros. A contagem de vagas reflete a última situação registrada, incluindo envios sem atualização.</p>
+      <p class="mb-0">“Sem atualização” indica ausência de sinal recente do aparelho ou do processamento. “Sem partes novas” indica que o aparelho ainda dá sinal e nenhuma parte foi confirmada nos últimos dois minutos. A contagem de vagas reflete a última situação registrada.</p>
     </div>
   </section>
   <noscript><p class="alert alert-warning mt-3">Ative o JavaScript para acompanhar os envios.</p></noscript>
 </div>
 {% endblock %}
 {% block scripts %}
-<script src="{{ url_for('static', filename='js/dev-video-uploads.js', v='20261210a') }}" defer></script>
+<script src="{{ url_for('static', filename='js/dev-video-uploads.js', v='20261210b') }}" defer></script>
 {% endblock %}

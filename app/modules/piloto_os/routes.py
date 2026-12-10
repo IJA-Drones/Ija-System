@@ -652,12 +652,17 @@ def _upload_queue():
 
 
 def _queue_response(ticket):
+    message = 'Enviando vídeo. Você pode continuar usando o Sistema. Mantenha o Sistema aberto.'
+    if ticket['state'] == 'waiting':
+        if ticket['waiting_for_own_upload']:
+            message = 'Este vídeo começa depois do envio atual desta conta. Mantenha o Sistema aberto.'
+        else:
+            message = QUEUE_MESSAGE.format(position=ticket['position'])
     return {
         'success': True, 'session_id': ticket['id'], 'os_id': ticket['os_id'],
         'status': ticket['state'], 'queue_position': ticket.get('position', 0),
         'job_id': ticket.get('job_id'), 'max_active': 4,
-        'message': QUEUE_MESSAGE.format(position=ticket['position']) if ticket['state'] == 'waiting' else
-            'Enviando vídeo. Você pode continuar usando o Sistema. Mantenha o Sistema aberto.',
+        'message': message,
     }
 
 

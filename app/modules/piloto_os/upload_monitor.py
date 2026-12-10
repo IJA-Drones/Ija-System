@@ -63,6 +63,8 @@ def build_upload_monitor(root):
     items = []
     position = 0
     counts = dict(active=0, waiting=0, inactive=0, errors=0, success=0)
+    receiving_accounts = {ticket['user_id'] for ticket in tickets
+                          if ticket['state'] == 'active' and ticket['seen'] >= now - LEASE_SECONDS}
     for ticket in tickets:
         sid = ticket['id']
         # Persisted identifiers must never be treated as arbitrary file paths.
@@ -91,13 +93,17 @@ def build_upload_monitor(root):
             counts['inactive'] += 1
         total = int(_number(job.get('total_bytes') or session.get('total_bytes')))
         received = min(total, int(_number(session.get('uploaded_bytes')))) if session else None
+        last_part_at = None
+        if received and session.get('status') != 'assembled':
+            last_part_at = _number(session.get('updated_at')) or None
         status = state
         error = None
         progress = None
         progress_label = 'Recebimento no servidor'
         message = ''
         if state == 'waiting':
-            message = 'Aguardando uma vaga na fila.'
+            message = ('Aguardando o envio atual desta conta.' if ticket['user_id'] in receiving_accounts
+                       else 'Aguardando uma vaga na fila.')
             progress = round(100 * (received or 0) / total, 1) if total else None
         elif state == 'active':
             message = 'Recebendo o vídeo do piloto.'
@@ -134,6 +140,9 @@ def build_upload_monitor(root):
                 message = 'Aguardando o aparelho que iniciou o envio. As partes recebidas continuam salvas.'
             else:
                 message = 'Aguardando o aparelho que iniciou o envio.'
+        elif status == 'active' and last_part_at and received < total and last_part_at < now - LEASE_SECONDS:
+            status = 'stalled'
+            message = 'O aparelho continua enviando sinal. A última parte foi confirmada há mais de 2 minutos.'
         terminal = status in {'success', 'error'}
         finished_at = None
         if terminal:
@@ -164,7 +173,7 @@ def build_upload_monitor(root):
             message=message, error=error, notice=job_notice or notice,
             started_at=started_at, start_label=start_label,
             finished_at=finished_at, duration_seconds=duration_seconds, duration_scope=duration_scope,
-            last_activity=ticket['seen'],
+            last_activity=ticket['seen'], last_part_at=last_part_at,
             stale=stale,
         ))
     return dict(items=items, counts=counts, max_active=LIMIT, generated_at=now,

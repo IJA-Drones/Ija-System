@@ -24,7 +24,7 @@ def register(queue, n, user=1):
 
 def test_four_slots_shared_by_separate_processes_and_fifo_positions(tmp_path):
     queue = UploadQueue(str(tmp_path))
-    ids = [register(queue, n) for n in range(1, 11)]
+    ids = [register(queue, n, user=n) for n in range(1, 11)]
     with multiprocessing.get_context('spawn').Pool(4) as pool:
         pool.map(poll_in_process, [(str(tmp_path), sid) for sid in ids])
     assert sum(queue.get(sid)['state'] == 'active' for sid in ids) == 4
@@ -40,7 +40,7 @@ def test_four_slots_shared_by_separate_processes_and_fifo_positions(tmp_path):
 
 def test_stale_receivers_and_disconnected_waiters_do_not_hold_slots(tmp_path):
     queue = UploadQueue(str(tmp_path))
-    ids = [register(queue, n) for n in range(1, 7)]
+    ids = [register(queue, n, user=n) for n in range(1, 7)]
     queue.poll(ids[0])
     with queue.connection() as conn:
         conn.execute('UPDATE tickets SET seen=? WHERE id IN (?,?)',
@@ -52,7 +52,7 @@ def test_stale_receivers_and_disconnected_waiters_do_not_hold_slots(tmp_path):
 
 def test_processing_keeps_slot_and_blocks_replacement_until_recovery_finishes(tmp_path):
     queue = UploadQueue(str(tmp_path))
-    ids = [register(queue, n) for n in range(1, 6)]
+    ids = [register(queue, n, user=n) for n in range(1, 6)]
     queue.poll(ids[0]); queue.processing(ids[0], 'job')
     assert queue.poll(ids[4])['state'] == 'waiting'
     with queue.connection() as conn:
@@ -87,21 +87,38 @@ def init(c, oid, cid=None):
 
 
 def test_fifth_cannot_send_parts_until_slot_is_free_and_other_user_cannot_poll(queued_app):
-    c = client(queued_app)
-    ids = [init(c, n).json['session_id'] for n in range(1, 7)]
-    fifth = c.get(f'/api/video-upload-sessions/{ids[4]}/status')
+    clients = [client(queued_app, n) for n in range(1, 7)]
+    ids = [init(c, n).json['session_id'] for n, c in enumerate(clients, 1)]
+    fifth = clients[4].get(f'/api/video-upload-sessions/{ids[4]}/status')
     assert fifth.json['queue_position'] == 1
-    assert c.get(f'/api/video-upload-sessions/{ids[5]}/status').json['queue_position'] == 2
-    refused = c.put(f'/api/video-upload-sessions/{ids[4]}/chunks/0', data=b'abc')
+    assert clients[5].get(f'/api/video-upload-sessions/{ids[5]}/status').json['queue_position'] == 2
+    refused = clients[4].put(f'/api/video-upload-sessions/{ids[4]}/chunks/0', data=b'abc')
     assert refused.status_code == 409 and refused.json['code'] == 'video_upload_queued'
     with queued_app.app_context():
         assert not Path(routes._video_upload_chunk_file_path(ids[4], 0)).exists()
     outsider = client(queued_app, 2)
     for method, suffix in [('get','status'), ('post','cancel'), ('post','complete'), ('put','chunks/0')]:
         assert getattr(outsider, method)(f'/api/video-upload-sessions/{ids[0]}/{suffix}').status_code == 403
-    assert c.post(f'/api/video-upload-sessions/{ids[0]}/cancel').status_code == 200
-    assert c.get(f'/api/video-upload-sessions/{ids[4]}/status').json['status'] == 'active'
-    assert c.put(f'/api/video-upload-sessions/{ids[4]}/chunks/0', data=b'abc').status_code == 200
+    assert clients[0].post(f'/api/video-upload-sessions/{ids[0]}/cancel').status_code == 200
+    assert clients[4].get(f'/api/video-upload-sessions/{ids[4]}/status').json['status'] == 'active'
+    assert clients[4].put(f'/api/video-upload-sessions/{ids[4]}/chunks/0', data=b'abc').status_code == 200
+
+
+def test_receiving_slots_are_shared_across_accounts_and_processing_can_overlap(queued_app):
+    sender = client(queued_app, 1)
+    first, second, third, fourth = [init(sender, n).json for n in range(1, 5)]
+    assert first['status'] == 'active'
+    assert [second['status'], third['status'], fourth['status']] == ['waiting'] * 3
+    assert 'envio atual desta conta' in second['message']
+    assert sender.put(f"/api/video-upload-sessions/{second['session_id']}/chunks/0", data=b'abc').status_code == 409
+
+    another_account = client(queued_app, 2)
+    fifth = init(another_account, 5).json
+    assert fifth['status'] == 'active'
+
+    UploadQueue(queued_app.instance_path).processing(first['session_id'], 'a' * 32)
+    assert sender.get(f"/api/video-upload-sessions/{second['session_id']}/status").json['status'] == 'active'
+    assert sender.get(f"/api/video-upload-sessions/{third['session_id']}/status").json['status'] == 'waiting'
 
 
 def test_navigation_recovers_parts_and_complete_retry_does_not_create_second_job(queued_app, monkeypatch):

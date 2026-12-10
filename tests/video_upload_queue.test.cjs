@@ -131,6 +131,15 @@ test('waiting message is exact and a waiter sends no bytes',async()=>{
   assert.equal(f.items.get('local').message,queueMessage(2));assert(f.files.has('local'));
 });
 
+test('a second video for the same account displays the admission reason', async () => {
+  const f = fixture();
+  const message = 'Este vídeo começa depois do envio atual desta conta. Mantenha o Sistema aberto.';
+  f.api.status = async () => ({status:'waiting', queue_position:1, message});
+  await step(f.runner());
+  assert.equal(f.items.get('local').message, message);
+  assert.deepEqual(f.calls, []);
+});
+
 test('a missing session during the completion request stops automatic replay', async () => {
   const f = fixture();
   f.received.add(0);

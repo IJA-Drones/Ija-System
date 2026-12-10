@@ -161,6 +161,16 @@ test('a paused upload shows duration up to its last activity', async () => {
   assert.match(row.children[6].textContent, /11 min 24 s.*Até a última atividade/);
 });
 
+test('a connected upload with no new parts stays discoverable among ongoing uploads', async () => {
+  const b = browser();
+  await b.reply(0, payload([item(1, {status:'stalled', last_part_at:1796810100})]));
+  b.nodes.monitorFilter.value = 'ongoing';
+  b.nodes.monitorFilter.fire('change');
+  const row = b.nodes.monitorRows.children[0];
+  assert.match(row.children[3].textContent, /Sem partes novas/);
+  assert.match(row.children[7].textContent, /Último sinal.*Última parte confirmada em/);
+});
+
 test('legacy and missing start dates are labelled without breaking existing rows', async () => {
   const b = browser();
   await b.reply(0, payload([

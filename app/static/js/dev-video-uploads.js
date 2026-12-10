@@ -13,6 +13,7 @@
   var labels = {
     waiting: ['Na fila', 'bg-secondary'], active: ['Recebendo vídeo', 'bg-primary'],
     processing: ['Processando / Skybox', 'bg-primary'], inactive: ['Sem atualização', 'bg-warning text-dark'],
+    stalled: ['Sem partes novas', 'bg-warning text-dark'],
     success: ['Concluído', 'bg-success'], error: ['Com erro', 'bg-danger']
   };
   var dates = new Intl.DateTimeFormat('pt-BR', {
@@ -46,7 +47,7 @@
       item.team_name, item.municipality, item.file_name].join(' ').toLocaleLowerCase('pt-BR');
     var state = filter.value;
     return (!term || text.indexOf(term) !== -1) && (state === 'all' ||
-      (state === 'ongoing' ? item.status === 'active' || item.status === 'processing' : item.status === state));
+      (state === 'ongoing' ? ['active', 'processing', 'stalled'].includes(item.status) : item.status === state));
   }
   function render() {
     var fragment = document.createDocumentFragment();
@@ -111,7 +112,10 @@
       }
       row.appendChild(elapsed);
       var activity = element('td', dates.format(new Date(item.last_activity * 1000)));
-      detail(activity, 'Horário de Brasília');
+      detail(activity, 'Último sinal · horário de Brasília');
+      if (Number.isFinite(item.last_part_at) && item.last_part_at > 0) {
+        detail(activity, 'Última parte confirmada em ' + dates.format(new Date(item.last_part_at * 1000)));
+      }
       row.appendChild(activity);
       fragment.appendChild(row);
     });

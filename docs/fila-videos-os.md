@@ -15,6 +15,10 @@ A implementação usa uma instância web com vários processos Gunicorn.
 - Há quatro vagas globais, compartilhadas entre processos. Uma vaga cobre
   recebimento, montagem, espera de conversão e envio ao Skybox até a conclusão.
   Portanto, também há proteção contra acumular conversões/trabalhos no servidor.
+- Cada conta envia um arquivo por vez a partir do aparelho. Entre as contas
+  disponíveis, a fila admite o envio mais antigo primeiro. O próximo arquivo
+  da conta pode começar quando o anterior entra em processamento no servidor
+  e ainda há vaga global.
 - Apenas uma conversão roda por vez em toda a instância, com uma thread ffmpeg.
   MP4 mantém o caminho existente sem conversão. Não foi adicionada inspeção de
   codecs nem mudado o critério de compatibilidade de MP4.
@@ -49,6 +53,9 @@ se o vídeo já está vinculado à OS antes de transferir novamente.
 Envios sem sinal aparecem como “Sem atualização”, com a duração até a última
 atividade. Durante o recebimento, a fila aguarda a volta do aparelho para pedir
 as partes restantes. Durante o processamento, aguarda uma atualização do servidor.
+Se o aparelho continua fazendo consultas e nenhuma parte foi confirmada nos
+últimos dois minutos, o painel mostra “Sem partes novas” e a hora da última
+confirmação.
 
 ### Ativação no Render
 

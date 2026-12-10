@@ -112,7 +112,7 @@
           return;
         }
         if (state.status === 'waiting') {
-          await report(item.id, {state: 'waiting', position: state.queue_position, message: queueMessage(state.queue_position)});
+          await report(item.id, {state: 'waiting', position: state.queue_position, message: state.message || queueMessage(state.queue_position)});
           activity();
           return;
         }

@@ -116,11 +116,16 @@ class UploadQueue:
             conn.execute("UPDATE tickets SET seen=? WHERE id=? AND state IN ('waiting','active')", (now, sid))
             active = conn.execute("SELECT COUNT(*) FROM tickets WHERE state IN ('active','processing')").fetchone()[0]
             free = max(0, LIMIT - active)
-            # Disconnected waiting browsers do not reserve slots forever.
-            ready = conn.execute("SELECT id FROM tickets WHERE state='waiting' AND seen>=? ORDER BY sequence LIMIT ?",
-                                 (now - LEASE_SECONDS, free)).fetchall()
-            for row in ready:
-                conn.execute("UPDATE tickets SET state='active' WHERE id=?", (row['id'],))
+            # One receiving video per account. Skybox processing can overlap
+            # with the next receipt, within the global limit.
+            if free:
+                conn.execute("""UPDATE tickets SET state='active' WHERE sequence IN (
+                    SELECT MIN(sequence) FROM tickets
+                    WHERE state='waiting' AND seen>=? AND user_id NOT IN (
+                        SELECT user_id FROM tickets WHERE state='active'
+                    )
+                    GROUP BY user_id ORDER BY MIN(sequence) LIMIT ?
+                )""", (now - LEASE_SECONDS, free))
             row = conn.execute('SELECT * FROM tickets WHERE id=?', (sid,)).fetchone()
             if not row:
                 return None
@@ -129,6 +134,9 @@ class UploadQueue:
             if row['state'] == 'waiting':
                 result['position'] = conn.execute("SELECT COUNT(*) FROM tickets WHERE state='waiting' AND seen>=? AND sequence<=?",
                                                   (now - LEASE_SECONDS, row['sequence'])).fetchone()[0]
+                result['waiting_for_own_upload'] = conn.execute(
+                    "SELECT 1 FROM tickets WHERE user_id=? AND state='active' LIMIT 1", (row['user_id'],),
+                ).fetchone() is not None
             return result
 
     @contextmanager
