@@ -22,13 +22,16 @@
   </div>
 </header>
 {% if is_dev %}
+{% set contadores = suporte_interno_contadores() %}
 <nav class="sup-tabs" aria-label="Área de atendimento">
   <a href="{{ url_for('suporte_interno.index') }}" {% if not fila %}aria-current="page"{% endif %}>
     {{ ui.icon('person') }} Meus chamados
-    {% set novidades = suporte_interno_nao_lidos() %}
-    {% if novidades %}<span class="sup-unread">{{ novidades }}<span class="visually-hidden"> com atualização</span></span>{% endif %}
+    {% if contadores.atualizacoes %}<span class="sup-unread">{{ contadores.atualizacoes }}<span class="visually-hidden"> {{ 'atualização não lida' if contadores.atualizacoes == 1 else 'atualizações não lidas' }}</span></span>{% endif %}
   </a>
-  <a href="{{ url_for('suporte_interno.fila') }}" {% if fila %}aria-current="page"{% endif %}>{{ ui.icon('inboxes') }} Fila de triagem</a>
+  <a href="{{ url_for('suporte_interno.fila') }}" {% if fila %}aria-current="page"{% endif %}>
+    {{ ui.icon('inboxes') }} Fila de triagem
+    {% if contadores.triagem %}<span class="sup-unread">{{ contadores.triagem }}<span class="visually-hidden"> {{ 'chamado aguardando triagem' if contadores.triagem == 1 else 'chamados aguardando triagem' }}</span></span>{% endif %}
+  </a>
 </nav>
 {% endif %}
 <section class="sup-panel">
@@ -78,7 +81,11 @@
     <li>
       <a class="sup-ticket" href="{{ url_for('suporte_interno.detalhe', ticket_id=t.id) }}">
         <div class="sup-ticket-main">
-          <div class="sup-ticket-meta"><span class="sup-id">#{{ t.id }}</span>{{ ui.categoria(t.categoria, CATEGORIAS) }}{% if t.novidade and not fila %}<span class="sup-unread">Nova atualização</span>{% endif %}</div>
+          <div class="sup-ticket-meta">
+            <span class="sup-id">#{{ t.id }}</span>{{ ui.categoria(t.categoria, CATEGORIAS) }}
+            {% if fila and t.aguarda_triagem %}<span class="sup-unread">Aguardando triagem</span>{% endif %}
+            {% if not fila and t.nao_lidas %}<span class="sup-unread">{{ 'Nova atualização' if t.nao_lidas == 1 else t.nao_lidas ~ ' atualizações não lidas' }}</span>{% endif %}
+          </div>
           <h3>{{ t.titulo }}</h3>
           <div class="sup-ticket-byline">
             {% if fila %}<span>{{ t.solicitante_nome }} · {{ ui.tipo_perfil(t.solicitante_tipo) }}</span>{% else %}<span>Aberto em {{ t.criado_em.strftime('%d/%m/%Y') }}</span>{% endif %}

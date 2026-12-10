@@ -356,14 +356,24 @@
             </a>
           </li>
           {% if suporte_interno_disponivel|default(false) %}
+          {% set suporte_contadores = suporte_interno_contadores() %}
+          {% set suporte_total = suporte_contadores.triagem + suporte_contadores.atualizacoes %}
+          {% set suporte_alertas = [] %}
+          {% if suporte_contadores.triagem %}
+            {% set suporte_alertas = suporte_alertas + [suporte_contadores.triagem ~ (' chamado' if suporte_contadores.triagem == 1 else ' chamados') ~ ' aguardando triagem'] %}
+          {% endif %}
+          {% if suporte_contadores.atualizacoes %}
+            {% set suporte_alertas = suporte_alertas + [suporte_contadores.atualizacoes ~ (' atualização não lida' if suporte_contadores.atualizacoes == 1 else ' atualizações não lidas')] %}
+          {% endif %}
+          {% set suporte_label = 'Suporte e melhorias' ~ (' (' ~ suporte_alertas|join(', ') ~ ')' if suporte_total else '') %}
           <li class="nav-item">
-            <a class="nav-link{% if request.blueprint == 'suporte_interno' %} active{% endif %}"
+            <a class="nav-link sidebar-suporte{% if request.blueprint == 'suporte_interno' %} active{% endif %}"
                href="{{ url_for('suporte_interno.fila' if is_dev_user(current_user) else 'suporte_interno.index') }}"
+               aria-label="{{ suporte_label }}" title="{{ suporte_label }}"
                {% if request.blueprint == 'suporte_interno' %}aria-current="page"{% endif %}>
               <i class="bi bi-headset me-2" aria-hidden="true"></i><span>Suporte e melhorias</span>
-              {% set chamados_com_novidade = 0 if is_dev_user(current_user) else suporte_interno_nao_lidos() %}
-              {% if chamados_com_novidade %}
-              <span class="badge rounded-pill bg-primary ms-auto">{{ chamados_com_novidade }}<span class="visually-hidden"> com atualização</span></span>
+              {% if suporte_total %}
+              <span class="badge rounded-pill bg-danger ms-auto" data-suporte-contador>{{ suporte_total }}</span>
               {% endif %}
             </a>
           </li>

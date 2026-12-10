@@ -4,10 +4,10 @@ import secrets
 from io import BytesIO
 from pathlib import Path
 
-from flask import Blueprint, abort, current_app, flash, jsonify, redirect, render_template, request, send_file, session, url_for
+from flask import Blueprint, abort, current_app, flash, g, jsonify, redirect, render_template, request, send_file, session, url_for
 from flask_login import current_user, login_required
 from requests import RequestException
-from sqlalchemy import case, or_
+from sqlalchemy import case, func, or_
 from sqlalchemy.orm import joinedload
 from werkzeug.wsgi import get_input_stream
 
@@ -65,17 +65,25 @@ def manter_privado(response):
     return response
 
 
-def _novidades():
-    if not service.is_member(current_user):
-        return 0
-    return ChamadoInterno.query.filter_by(solicitante_id=current_user.id, novidade=True).count()
+def _contadores_sidebar():
+    if 'suporte_contadores' not in g:
+        atualizacoes = triagem = 0
+        if service.is_member(current_user):
+            atualizacoes = (
+                ChamadoInterno.query.filter_by(solicitante_id=current_user.id, novidade=True)
+                .with_entities(func.coalesce(func.sum(ChamadoInterno.nao_lidas), 0)).scalar()
+            )
+            if service.is_dev(current_user):
+                triagem = ChamadoInterno.query.filter(ChamadoInterno.aguarda_triagem).count()
+        g.suporte_contadores = {'atualizacoes': atualizacoes, 'triagem': triagem}
+    return g.suporte_contadores
 
 
 @bp.app_context_processor
 def navegacao_suporte():
     return {
         "suporte_interno_disponivel": service.is_member(current_user),
-        "suporte_interno_nao_lidos": _novidades,
+        "suporte_interno_contadores": _contadores_sidebar,
     }
 
 

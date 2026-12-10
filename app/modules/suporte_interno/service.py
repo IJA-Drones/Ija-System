@@ -150,6 +150,7 @@ def _event(ticket, user, text, *, kind='historico', internal=False):
     if not internal:
         ticket.atualizado_em = now_brazil_naive()
         if ticket.solicitante_id != user.id:
+            ticket.atualizacoes_nao_lidas = ticket.nao_lidas + 1
             ticket.novidade = True
             # A leitura concorrente pode limpar o indicador sem alterar a versão da triagem.
             flag_modified(ticket, 'novidade')
@@ -360,5 +361,5 @@ def mark_read(ticket, user):
     db.session.execute(update(ChamadoInterno).where(
         ChamadoInterno.id == ticket.id, ChamadoInterno.solicitante_id == user.id,
         ChamadoInterno.versao == ticket.versao, ChamadoInterno.novidade.is_(True),
-    ).values(novidade=False))
+    ).values(novidade=False, atualizacoes_nao_lidas=0))
     db.session.commit()

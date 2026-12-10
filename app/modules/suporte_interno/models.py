@@ -1,5 +1,8 @@
 """Chamados exclusivos dos colaboradores da Oceano Azul."""
 
+from sqlalchemy import and_, case
+from sqlalchemy.ext.hybrid import hybrid_property
+
 from app.extensions import db
 from app.shared.timezone import now_brazil_naive
 
@@ -24,6 +27,7 @@ class ChamadoInterno(db.Model):
     duplicado_de_id = db.Column(db.Integer, db.ForeignKey('chamados_internos.id'))
     vaga = db.Column(db.SmallInteger)
     novidade = db.Column(db.Boolean, nullable=False, default=False)
+    atualizacoes_nao_lidas = db.Column(db.Integer, nullable=False, server_default='0')
     versao = db.Column(db.Integer, nullable=False, default=1)
     criado_em = db.Column(db.DateTime, nullable=False, default=now_brazil_naive)
     atualizado_em = db.Column(db.DateTime, nullable=False, default=now_brazil_naive)
@@ -42,6 +46,26 @@ class ChamadoInterno(db.Model):
         db.Index('ix_chamados_internos_fila', 'status', 'categoria', 'prioridade', 'criado_em'),
         db.Index('ix_chamados_internos_duplicado', 'duplicado_de_id'),
     )
+
+    @hybrid_property
+    def nao_lidas(self):
+        return (self.atualizacoes_nao_lidas or 1) if self.novidade else 0
+
+    @nao_lidas.expression
+    def nao_lidas(cls):
+        return case(
+            (cls.novidade.is_(False), 0),
+            (cls.atualizacoes_nao_lidas == 0, 1),
+            else_=cls.atualizacoes_nao_lidas,
+        )
+
+    @hybrid_property
+    def aguarda_triagem(self):
+        return self.status == 'em_analise' and self.responsavel_id is None
+
+    @aguarda_triagem.expression
+    def aguarda_triagem(cls):
+        return and_(cls.status == 'em_analise', cls.responsavel_id.is_(None))
 
 
 class ChamadoInternoEvento(db.Model):

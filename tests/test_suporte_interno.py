@@ -351,12 +351,65 @@ def test_concurrent_requests_for_the_last_slot(app):
         assert sorted(row.vaga for row in ChamadoInterno.query.all()) == [1, 2]
 
 
+def test_requester_sidebar_counts_each_unread_public_update(app):
+    member, peer, dev = [logged_in(app, i) for i in (1, 2, 3)]
+    first = open_ticket(member, "Primeiro chamado").location
+    second = open_ticket(member, "Segundo chamado").location
+    other = open_ticket(peer, "Chamado de outra conta").location
+    assert "data-suporte-contador" not in member.get("/treinamentos").text
+
+    assert message(member, first, "Mais detalhes do solicitante.").status_code == 303
+    assert message(dev, first, "Conversa interna.", "interna").status_code == 303
+    assert "data-suporte-contador" not in member.get("/treinamentos").text
+
+    assert message(dev, first, "Primeiro retorno.").status_code == 303
+    assert message(dev, first, "Segundo retorno.").status_code == 303
+    assert message(dev, second, "Outra atualização.").status_code == 303
+    assert message(dev, other, "Atualização de outro solicitante.").status_code == 303
+    assert member.head(first).status_code == 200
+    assert "data-suporte-contador>3</span>" in member.get("/treinamentos").text
+    assert "data-suporte-contador>1</span>" in peer.get(BASE + "/").text
+    assert "2 atualizações não lidas" in member.get(BASE + "/").text
+
+    assert "data-suporte-contador>1</span>" in member.get(first).text
+    assert "data-suporte-contador" not in member.get(second).text
+    assert message(dev, first, "Retorno após a leitura.").status_code == 303
+    assert "data-suporte-contador>1</span>" in member.get(BASE + "/").text
+
+
+def test_dev_sidebar_counts_tickets_awaiting_triage(app):
+    member, peer, dev, outsider, other_dev = [logged_in(app, i) for i in (1, 2, 3, 4, 5)]
+    suggestion = open_ticket(member, "Novo filtro", "sugestao").location
+    open_ticket(member, "Erro ao exportar")
+    open_ticket(peer, "Ajustar relatório", "ajuste")
+
+    assert "data-suporte-contador" not in member.get("/treinamentos").text
+    assert "sidebar-suporte" not in outsider.get("/treinamentos").text
+    queue = dev.get(BASE + "/fila").text
+    assert "data-suporte-contador>3</span>" in queue
+    assert queue.count(">Aguardando triagem</span>") == 3
+    assert "3 chamados aguardando triagem" in queue
+    assert "data-suporte-contador>3</span>" in other_dev.get("/treinamentos").text
+
+    assert "data-suporte-contador>3</span>" in dev.get(suggestion).text
+    assert triage(app, dev, suggestion, status="em_andamento").status_code == 422
+    assert "data-suporte-contador>3</span>" in dev.get(BASE + "/fila").text
+
+    assert triage(app, dev, suggestion).status_code == 303
+    queue = other_dev.get(BASE + "/fila").text
+    assert "data-suporte-contador>2</span>" in queue
+    assert queue.count(">Aguardando triagem</span>") == 2
+    assert "data-suporte-contador>1</span>" in member.get(BASE + "/").text
+
+
 def test_dev_requester_sees_updates_and_head_keeps_notification(app):
     requester, dev = logged_in(app, 5), logged_in(app, 3)
     path = open_ticket(requester, "Revisar exportação", "ajuste").location
     assert message(dev, path, "O ajuste está em análise.").status_code == 303
     assert requester.head(path).status_code == 200
-    assert " com atualização" in requester.get(BASE + "/fila").text
+    queue = requester.get(BASE + "/fila").text
+    assert "1 chamado aguardando triagem, 1 atualização não lida" in queue
+    assert "data-suporte-contador>2</span>" in queue
     assert "Nova atualização" in requester.get(BASE + "/").text
     assert "O ajuste está em análise." in requester.get(path).text
     assert "Nova atualização" not in requester.get(BASE + "/").text
