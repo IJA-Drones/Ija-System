@@ -4,6 +4,7 @@ from flask_login import current_user, login_required
 
 from app.extensions import db
 from app.models import Equipe, EquipePiloto, Pilotos
+from app.modules.equipamentos.controles import control_operators, controls_for_team, lock_control_teams, record_control_changes
 from app.modules.equipes.service import (
     build_equipes_export,
     build_equipes_filters,
@@ -294,6 +295,9 @@ def register_routes(bp):
             .filter(Equipe.id == equipe_id)
             .first_or_404()
         )
+        if request.method == "POST":
+            lock_control_teams(equipe.id)
+            db.session.expire(equipe, ["membros"])
         piloto_atual = equipe.piloto_titular
         aux_atual = equipe.piloto_auxiliar
         errors = {}
@@ -378,6 +382,7 @@ def register_routes(bp):
                 errors["piloto_id"] = str(exc)
 
             if not errors:
+                before_operators = control_operators(equipe.id, equipe.prefeitura_id)
                 equipe.nome_equipe = nome_equipe
                 equipe.regiao = regiao or None
                 equipe.ativa = ativa
@@ -428,6 +433,11 @@ def register_routes(bp):
                     )
 
                 try:
+                    after_operators = control_operators(equipe.id, equipe.prefeitura_id)
+                    if before_operators != after_operators:
+                        for control in controls_for_team(equipe):
+                            record_control_changes(control, before_operators, after_operators,
+                                user=current_user, tipo="equipe", prefeitura_id=equipe.prefeitura_id)
                     db.session.commit()
                     flash("Equipe atualizada com sucesso.", "success")
                     return redirect(url_for("main.listar_equipes", equipe_id=equipe.id))
@@ -457,6 +467,11 @@ def register_routes(bp):
         equipe = apply_prefeitura_scope(Equipe.query, current_user, Equipe.prefeitura_id).filter(Equipe.id == equipe_id).first_or_404()
 
         try:
+            lock_control_teams(equipe.id)
+            before_operators = control_operators(equipe.id, equipe.prefeitura_id)
+            for control in controls_for_team(equipe):
+                record_control_changes(control, before_operators, dict(piloto=None, auxiliar=None),
+                    user=current_user, tipo="equipe", prefeitura_id=equipe.prefeitura_id)
             sync_equipe_supervisores(equipe, [], user=current_user)
             db.session.delete(equipe)
             db.session.commit()

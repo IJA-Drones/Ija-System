@@ -29,11 +29,11 @@
       <label for="historico-equipamento" class="form-label fw-semibold">Filtrar por equipamento</label>
       <select id="historico-equipamento" name="equipamento_id" class="form-select">
         <option value="">Todos os equipamentos</option>
-        {% for group, items in [('Drones', drones), ('Veículos', veiculos)] if items %}
+        {% for group, items in [('Drones', drones), ('Controles remotos', controles), ('Veículos', veiculos)] if items %}
         <optgroup label="{{ group }}">
           {% for equipment in items %}
           <option value="{{ equipment.id }}" {% if equipamento_selecionado and equipamento_selecionado.id == equipment.id %}selected{% endif %}>
-            {{ equipment.placa if equipment.tipo_equipamento == 'veiculos' else equipment.renomacao }} · {{ equipment.modelo }}{% if equipment.tipo_equipamento == 'drones' and equipment.numero_serie %} · S/N {{ equipment.numero_serie }}{% endif %}
+            {{ equipment.placa if equipment.tipo_equipamento == 'veiculos' else equipment.renomacao }} · {{ equipment.modelo }}{% if equipment.tipo_equipamento != 'veiculos' and equipment.numero_serie %} · S/N {{ equipment.numero_serie }}{% endif %}
           </option>
           {% endfor %}
         </optgroup>

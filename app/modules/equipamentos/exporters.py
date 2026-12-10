@@ -224,8 +224,12 @@ def _pecas_table(usos):
     return table
 
 
+EQUIPMENT_LABELS = {"drones": "Drone", "veiculos": "Veículo", "controles_remotos": "Controle remoto"}
+
+
 def build_manutencao_pdf(equipment, usos, manutencao=None):
     is_vehicle = equipment.tipo_equipamento == "veiculos"
+    source = equipment.drone_vinculado if equipment.tipo_equipamento == "controles_remotos" else equipment
     name = equipment.renomacao or str(equipment.id)
     tmp_pdf = tempfile.NamedTemporaryFile(delete=False, suffix=".pdf")
     path = tmp_pdf.name
@@ -277,7 +281,7 @@ def build_manutencao_pdf(equipment, usos, manutencao=None):
     encerrada_em = _fmt_dt(getattr(manutencao, "encerrada_em", None)) if manutencao else "-"
     status_manutencao = _safe(getattr(manutencao, "status", None)).capitalize() if manutencao else "Aberta"
     identity_rows = [
-        ["Veículo" if is_vehicle else "Drone", _safe(name), "Modelo", _safe(equipment.modelo)],
+        [EQUIPMENT_LABELS[equipment.tipo_equipamento], _safe(name), "Modelo", _safe(equipment.modelo)],
         ["Nº de série", _safe(equipment.numero_serie), "Status atual", _safe(equipment.status)],
     ]
     if is_vehicle:
@@ -291,7 +295,7 @@ def build_manutencao_pdf(equipment, usos, manutencao=None):
         ),
         _info_table([
             *identity_rows,
-            ["Equipe", _safe(getattr(getattr(equipment, "equipe", None), "nome_equipe", None)), "Status manutenção", status_manutencao],
+            ["Equipe", _safe(getattr(getattr(source, "equipe", None), "nome_equipe", None)), "Status manutenção", status_manutencao],
             ["Abertura", aberta_em, "Encerramento", encerrada_em],
             ["Resp. técnico", _safe(getattr(manutencao, "responsavel_manutencao", None)), "Resp. avaria", _safe(getattr(manutencao, "responsavel_avaria", None))],
             ["Condutor responsável" if is_vehicle else "Piloto responsável", _safe(getattr(manutencao, "piloto_responsavel_avaria", None)), "Equipamento testado", "Sim" if getattr(manutencao, "drone_testado", False) else "Não"],
@@ -378,13 +382,14 @@ def build_manutencoes_excel(manutencoes):
 
     for manutencao in manutencoes:
         equipment = manutencao.equipamento
+        source = equipment.drone_vinculado if manutencao.controle_id else equipment
         usos = list(manutencao.pecas_usadas)
         ws.append([
             manutencao.numero_os,
             _excel_safe(equipment.renomacao),
             _excel_safe(equipment.modelo),
             _excel_safe(equipment.numero_serie),
-            _excel_safe(getattr(equipment.equipe, "nome_equipe", None)),
+            _excel_safe(getattr(source.equipe, "nome_equipe", None)),
             "Aberta" if manutencao.status == "aberta" else "Encerrada",
             _fmt_dt(manutencao.aberta_em),
             _fmt_dt(manutencao.encerrada_em),
@@ -398,7 +403,7 @@ def build_manutencoes_excel(manutencoes):
             _excel_safe(manutencao.servicos_realizados), _excel_safe(manutencao.observacoes_teste),
             _excel_safe(manutencao.condicao_final),
             "; ".join(f"{row['nome']}: {row['descricao']}" for row in (manutencao.pecas_avariadas or [])),
-            "Veículo" if manutencao.veiculo_id else "Drone",
+            EQUIPMENT_LABELS[equipment.tipo_equipamento],
             _excel_safe(getattr(equipment, "placa", None)),
             manutencao.km_recebimento,
         ])

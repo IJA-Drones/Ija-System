@@ -1,33 +1,43 @@
 {% extends "base.html" %}
+{% block extra_styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/controles.css') }}">
+{% endblock %}
 {% block content %}
-<div class="container-fluid py-4">
+<div class="container-fluid py-4 control-page">
     <header class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
         <div>
-            <h2 class="mb-1 text-primary">Histórico do controle remoto</h2>
+            <h2 class="mb-1 text-primary">Histórico de movimentações</h2>
             <p class="text-muted mb-0">{{ controle.renomacao }} · {{ controle.modelo }} · S/N {{ controle.numero_serie }}</p>
         </div>
         <a href="{{ url_for('main.listar_controles') }}" class="btn btn-outline-secondary">Voltar para controles</a>
     </header>
     <div class="card border-0 shadow-sm rounded-4">
-        <div class="table-responsive">
-            <table class="table align-middle mb-0">
-                <thead><tr><th scope="col">Data e responsável</th><th scope="col">Registro</th><th scope="col">Alterações</th></tr></thead>
-                <tbody>
-                    {% for registro in registros.items %}
-                    <tr>
-                        <td><strong>{{ registro.criado_em|maintenance_datetime }}</strong><div class="small text-muted">{{ registro.usuario_nome }}</div></td>
-                        <td>{{ 'Cadastro' if registro.tipo == 'cadastro' else 'Edição' }}</td>
-                        <td><ul class="list-unstyled mb-0">
-                            {% for campo, valores in registro.alteracoes.items() %}
-                            <li><strong>{{ campos.get(campo, campo) }}</strong> · {% if registro.tipo == 'edicao' %}{{ valores.antes or '—' }} → {% endif %}{{ valores.depois or '—' }}</li>
-                            {% endfor %}
-                        </ul></td>
-                    </tr>
-                    {% else %}
-                    <tr><td colspan="3" class="text-center text-muted py-4">Nenhuma alteração registrada para este controle.</td></tr>
-                    {% endfor %}
-                </tbody>
-            </table>
+        <div class="card-body p-4">
+            {% set tipos = {'cadastro': 'Cadastro', 'edicao': 'Edição', 'equipe': 'Alteração de operadores',
+                            'abertura_os': 'Abertura de OS', 'conclusao_os': 'Conclusão de OS'} %}
+            {% if registros.items %}
+            <ol class="list-unstyled control-timeline mb-0" aria-label="Movimentações do controle">
+                {% for registro in registros.items %}
+                <li class="control-timeline-event">
+                    <div class="d-flex flex-wrap justify-content-between gap-2">
+                        <strong>{{ tipos.get(registro.tipo, 'Alteração') }}</strong>
+                        <span class="small text-muted">
+                            <time datetime="{{ registro.criado_em.isoformat() }}Z">{{ registro.criado_em|maintenance_datetime }}</time>
+                            · {{ registro.usuario_nome }}
+                        </span>
+                    </div>
+                    <ul class="list-unstyled mb-0 mt-2">
+                        {% for campo, valores in registro.alteracoes.items() %}
+                        <li><strong>{{ campos.get(campo, campo) }}</strong> · {% if registro.tipo != 'cadastro' and campo != 'ordem_servico' %}{{ valores.antes or '—' }} → {% endif %}{{ valores.depois or '—' }}</li>
+                        {% endfor %}
+                    </ul>
+                </li>
+                {% endfor %}
+            </ol>
+            <p class="mb-0 mt-3 small text-muted">Horários de São Paulo</p>
+            {% else %}
+            <p class="text-center text-muted mb-0">Nenhuma alteração registrada para este controle.</p>
+            {% endif %}
         </div>
         {% if registros.pages > 1 %}
         <nav class="p-3 d-flex flex-wrap justify-content-between gap-2" aria-label="Páginas do histórico">

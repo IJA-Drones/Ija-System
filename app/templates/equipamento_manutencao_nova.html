@@ -24,6 +24,7 @@
 
     <form method="post" id="os-opening-form">
       {% if ija_csrf_enabled %}<input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">{% endif %}
+      {% if errors.get('geral') %}<div class="alert alert-warning" role="alert">{{ errors.geral }}</div>{% endif %}
       {% if checklist %}
       <input type="hidden" name="checklist_veiculo_id" value="{{ checklist.id }}">
       <div class="alert alert-info">
@@ -39,10 +40,11 @@
             <label for="equipamento_id" class="form-label">Equipamento *</label>
             <select id="equipamento_id" name="equipamento_id" class="form-select {% if errors.get('equipamento_id') %}is-invalid{% endif %}" required>
               {% if not checklist %}<option value="">Selecione o equipamento</option>{% endif %}
-              {% for group, items in [('Drones', drones), ('Veículos', veiculos)] if items %}
+              {% for group, items in [('Drones', drones), ('Controles remotos', controles), ('Veículos', veiculos)] if items %}
               <optgroup label="{{ group }}">
                 {% for equipment in items %}
                 {% set is_vehicle = equipment.tipo_equipamento == 'veiculos' %}
+                {% set is_control = equipment.tipo_equipamento == 'controles_remotos' %}
                 {% set assignment = alocacoes.get(equipment.id, {}) %}
                 {% set pilot = assignment.get('piloto') %}
                 {% set team = assignment.get('equipe') %}
@@ -50,12 +52,15 @@
                 {% set responsible = equipment.responsavel_exibicao if is_vehicle else none %}
                 <option value="{{ equipment.id }}" data-model="{{ equipment.modelo }}"
                         data-vehicle="{{ 'true' if is_vehicle else 'false' }}"
+                        {% if is_control %}data-control-notes="{{ equipment.observacoes or '' }}"{% endif %}
                         data-serial="{{ equipment.placa if is_vehicle else (equipment.numero_serie or 'Não informado') }}"
                         data-identification="{{ equipment.renomacao }}"
                         data-responsible="{{ responsible or (pilot.nome_piloto if pilot else team.nome_equipe if team else 'Sem responsável vinculado') }}"
                         data-photo="{{ url_for('static', filename=photo) if photo else '' }}"
                         {% if form.get('equipamento_id')|string == equipment.id|string %}selected{% endif %}>
-                  {% if is_vehicle %}{{ equipment.placa }} — {{ equipment.modelo }}{% else %}{{ equipment.renomacao }} — {{ equipment.modelo }} — S/N {{ equipment.numero_serie or 'Não informado' }}{% endif %}
+                  {% if is_control %}{{ equipment.renomacao }} – {{ equipment.drone_vinculado.renomacao }} – {{ pilot.nome_piloto if pilot else 'Sem piloto vinculado' }} · S/N {{ equipment.numero_serie or 'Não informado' }}
+                  {% elif is_vehicle %}{{ equipment.placa }} — {{ equipment.modelo }}
+                  {% else %}{{ equipment.renomacao }} — {{ equipment.modelo }} — S/N {{ equipment.numero_serie or 'Não informado' }}{% endif %}
                   ({{ equipment.status }})
                 </option>
                 {% endfor %}
@@ -64,6 +69,18 @@
             </select>
             {% if errors.get('equipamento_id') %}<div class="invalid-feedback">{{ errors.equipamento_id }}</div>{% endif %}
             <small>Se o equipamento já estiver em manutenção, a ficha da OS existente será aberta.</small>
+          </div>
+          <div data-os-control-notes {% if not controle_selecionado %}hidden{% endif %} class="mt-3">
+            {% set notas_atuais = controle_selecionado.observacoes or '' if controle_selecionado else '' %}
+            <label for="observacoes_controle" class="form-label">Observações do controle</label>
+            <textarea id="observacoes_controle" name="observacoes_controle" rows="3" maxlength="{{ limite_observacoes_controle }}" aria-describedby="os-notes-help"
+                      class="form-control {% if errors.get('observacoes_controle') %}is-invalid{% endif %}" {% if not controle_selecionado %}disabled{% endif %}>{{ form.get('observacoes_controle', notas_atuais) }}</textarea>
+            <input type="hidden" name="observacoes_controle_originais" value="{{ form.get('observacoes_controle_originais', notas_atuais) }}" {% if not controle_selecionado %}disabled{% endif %}>
+            {% if errors.get('observacoes_controle') %}<div class="invalid-feedback">{{ errors.observacoes_controle }}</div>{% endif %}
+            <div class="form-text d-flex justify-content-between gap-2" id="os-notes-help">
+              <span>Ao abrir a OS, as observações serão salvas no cadastro do controle.</span>
+              <span data-notes-count></span>
+            </div>
           </div>
         </div>
       </section>
@@ -133,5 +150,5 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ url_for('static', filename='js/manutencao-nova.js', v='20261127-veiculos') }}" defer></script>
+<script src="{{ url_for('static', filename='js/manutencao-nova.js', v='20261210-controles') }}" defer></script>
 {% endblock %}

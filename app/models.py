@@ -2812,13 +2812,14 @@ class ManutencaoPecaUso(db.Model):
 
     @property
     def equipamento(self):
-        return self.veiculo if self.veiculo_id else self.drone
+        return self.controle or self.veiculo or self.drone
 
     id = db.Column(db.Integer, primary_key=True)
     prefeitura_id = db.Column(db.Integer, db.ForeignKey("prefeituras.id"), nullable=True, index=True)
     manutencao_id = db.Column(db.Integer, db.ForeignKey("manutencoes_equipamentos.id"), nullable=True, index=True)
     drone_id = db.Column(db.Integer, db.ForeignKey("drones.id"), nullable=True, index=True)
     veiculo_id = db.Column(db.Integer, db.ForeignKey("veiculos.id"), nullable=True, index=True)
+    controle_id = db.Column(db.Integer, db.ForeignKey("controles_remotos.id"), nullable=True, index=True)
     peca_id = db.Column(db.Integer, db.ForeignKey("estoque_pecas.id"), nullable=False, index=True)
     usuario_id = db.Column(db.Integer, db.ForeignKey("usuarios.id"), nullable=True, index=True)
 
@@ -2833,11 +2834,17 @@ class ManutencaoPecaUso(db.Model):
     manutencao = db.relationship("ManutencaoEquipamento", back_populates="pecas_usadas", lazy="joined")
     drone = db.relationship("Drones", back_populates="manutencoes_pecas_usadas", lazy="joined", foreign_keys=[drone_id])
     veiculo = db.relationship("Veiculos", lazy="joined", foreign_keys=[veiculo_id])
+    controle = db.relationship("ControlesRemotos", lazy="joined", foreign_keys=[controle_id])
     peca = db.relationship("EstoquePeca", back_populates="usos_manutencao", lazy="joined")
     usuario = db.relationship("Usuario", lazy="joined")
 
     __table_args__ = (
-        db.CheckConstraint("(drone_id IS NOT NULL) <> (veiculo_id IS NOT NULL)", name="ck_manutencao_peca_equipamento"),
+        db.CheckConstraint(
+            "(CASE WHEN drone_id IS NULL THEN 0 ELSE 1 END + "
+            "CASE WHEN veiculo_id IS NULL THEN 0 ELSE 1 END + "
+            "CASE WHEN controle_id IS NULL THEN 0 ELSE 1 END) = 1",
+            name="ck_manutencao_peca_equipamento",
+        ),
         db.CheckConstraint("quantidade_usada > 0", name="ck_manutencao_pecas_usadas_quantidade_positiva"),
         db.Index("ix_manutencao_pecas_usadas_drone_criado", "drone_id", "criado_em"),
     )
@@ -2852,12 +2859,13 @@ class ManutencaoEquipamento(db.Model):
 
     @property
     def equipamento(self):
-        return self.veiculo if self.veiculo_id else self.drone
+        return self.controle or self.veiculo or self.drone
 
     id = db.Column(db.Integer, primary_key=True)
     prefeitura_id = db.Column(db.Integer, db.ForeignKey("prefeituras.id"), nullable=True, index=True)
     drone_id = db.Column(db.Integer, db.ForeignKey("drones.id"), nullable=True, index=True)
     veiculo_id = db.Column(db.Integer, db.ForeignKey("veiculos.id"), nullable=True, index=True)
+    controle_id = db.Column(db.Integer, db.ForeignKey("controles_remotos.id"), nullable=True, index=True)
     checklist_veiculo_id = db.Column(db.Integer, db.ForeignKey("checklists_semanais_veiculo.id", ondelete="SET NULL"))
     km_recebimento = db.Column(db.Float, nullable=True)
     aberta_por_id = db.Column(db.Integer, db.ForeignKey("usuarios.id"), nullable=True, index=True)
@@ -2891,6 +2899,7 @@ class ManutencaoEquipamento(db.Model):
     prefeitura = db.relationship("Prefeitura", back_populates="manutencoes_equipamentos", lazy="joined")
     drone = db.relationship("Drones", back_populates="manutencoes", lazy="joined", foreign_keys=[drone_id])
     veiculo = db.relationship("Veiculos", lazy="joined", foreign_keys=[veiculo_id])
+    controle = db.relationship("ControlesRemotos", lazy="joined", foreign_keys=[controle_id])
     checklist_veiculo = db.relationship("ChecklistSemanalVeiculo", foreign_keys=[checklist_veiculo_id])
     aberta_por = db.relationship("Usuario", foreign_keys=[aberta_por_id], lazy="joined")
     encerrada_por = db.relationship("Usuario", foreign_keys=[encerrada_por_id], lazy="joined")
@@ -2903,7 +2912,12 @@ class ManutencaoEquipamento(db.Model):
 
     __table_args__ = (
         db.UniqueConstraint("checklist_veiculo_id", name="uq_manutencao_checklist_veiculo"),
-        db.CheckConstraint("(drone_id IS NOT NULL) <> (veiculo_id IS NOT NULL)", name="ck_manutencao_equipamento"),
+        db.CheckConstraint(
+            "(CASE WHEN drone_id IS NULL THEN 0 ELSE 1 END + "
+            "CASE WHEN veiculo_id IS NULL THEN 0 ELSE 1 END + "
+            "CASE WHEN controle_id IS NULL THEN 0 ELSE 1 END) = 1",
+            name="ck_manutencao_equipamento",
+        ),
         db.CheckConstraint("checklist_veiculo_id IS NULL OR veiculo_id IS NOT NULL", name="ck_manutencao_checklist_veiculo"),
         db.Index("ix_manutencoes_equipamentos_drone_status", "drone_id", "status"),
         db.Index("ix_manutencoes_equipamentos_periodo", "aberta_em", "encerrada_em"),
@@ -2952,6 +2966,8 @@ class ControlesRemotos(Equipamentos):
 
     id = db.Column(db.Integer, db.ForeignKey("equipamentos.id"), primary_key=True)
     drone_id = db.Column(db.Integer, db.ForeignKey("drones.id", ondelete="RESTRICT"), nullable=False, index=True)
+    localizacao = db.Column(db.String(150), nullable=True)
+    observacoes = db.Column(db.Text, nullable=True)
     drone_vinculado = db.relationship(
         "Drones", back_populates="controles_remotos", foreign_keys=[drone_id],
     )

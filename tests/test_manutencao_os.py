@@ -230,7 +230,7 @@ class ManutencaoOsTests(unittest.TestCase):
 
     def test_requires_equipment_and_reason_without_changing_equipment(self):
         response = self.client.post('/equipamentos/manutencoes/nova', data={})
-        self.assertIn('Selecione o drone ou veículo.', response.text)
+        self.assertIn('Selecione o equipamento.', response.text)
         self.assertIn('Informe o motivo', response.text)
         self.assertEqual(ManutencaoEquipamento.query.count(), 0)
         self.assertEqual(self.drones[0].status, 'Ativo')

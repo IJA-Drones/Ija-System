@@ -1,21 +1,28 @@
 """Remote control registration and tenant hierarchy in disposable SQLite only."""
 import importlib.util
+from io import BytesIO
 from pathlib import Path
 import unittest
 from unittest.mock import patch
 
 from flask import g
+from openpyxl import load_workbook
+from pypdf import PdfReader
 from sqlalchemy.exc import IntegrityError
 import sqlalchemy as sa
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 
 from app.extensions import db
-from app.models import CentralTiSelecao, ControleRemotoAtualizacao, ControlesRemotos, Equipe
+from app.models import (
+    CentralTiSelecao, ControleRemotoAtualizacao, ControlesRemotos, Equipe,
+    EstoquePeca, ManutencaoEquipamento, ManutencaoPecaUso, Pilotos,
+)
 from app.modules.equipamentos.controles import list_controles, validate_controle_form
-from app.modules.equipamentos.service import delete_drone, equipment_team_assignments, list_equipamentos_dashboard
+from app.modules.equipamentos.service import build_drone_edit_form, delete_drone, equipment_team_assignments, list_equipamentos_dashboard
 from app.modules.gestao_ti.permissions import validate_route_policy
 from tests import test_equipamentos_busca as fixture
+from tests.maintenance_helpers import worksheet_data
 
 
 class ControlesTests(unittest.TestCase):
@@ -87,6 +94,120 @@ class ControlesTests(unittest.TestCase):
         self.assertEqual(assignment['piloto'], other_pilot)
         self.assertIsNone(controle.equipe_id)
         self.assertNotIn('Piloto Norte', self.client.get('/equipamentos/controles').text)
+
+    def test_control_order_opens_reopens_and_completes_with_its_own_stock_and_history(self):
+        north, _ = self.make_team('Norte')
+        drone = self.drones[0]
+        drone.equipe_id = north.id
+        part = EstoquePeca(prefeitura_id=1, modelo_peca='Joystick', modelos_compativeis='DJI RC Plus', quantidade=3)
+        db.session.add_all([part, CentralTiSelecao(perfil_codigo='manutencao', codigo='prefeitura.equipamentos.exportar')])
+        db.session.commit()
+        g.pop('_central_ti_permissions', None)
+        controle = self.create(status='Inativo', observacoes='Nota anterior')
+
+        opening = '/equipamentos/manutencoes/nova'
+        page = self.client.get(opening, query_string={'equipamento_id': controle.id})
+        self.assertIn('Controle Norte – Drone 0 – Piloto Norte', page.text)
+        self.assertIn('maxlength="500"', page.text)
+        self.assertIn('Nota anterior', page.text)
+        payload = dict(equipamento_id=controle.id, avarias_identificadas='Falha no joystick',
+                       observacoes_controle='Nota nova', observacoes_controle_originais='Nota anterior')
+        response = self.client.post(opening, data=payload)
+        self.assertEqual(response.status_code, 302, response.text)
+        self.assertEqual(self.client.post(opening, data=payload).location, response.location)
+        order = ManutencaoEquipamento.query.one()
+        self.assertEqual((order.controle_id, order.drone_id, order.veiculo_id), (controle.id, None, None))
+        self.assertEqual((controle.status, drone.status, controle.observacoes), ('Em Manutenção', 'Ativo', 'Nota nova'))
+        self.assertIn(order.numero_os, self.client.get('/equipamentos/em-manutencao').text)
+        detail = f'/equipamentos/manutencoes/{order.id}'
+        self.assertIn(response.location, self.client.get(detail).text)
+        self.assertIn('Dados do controle remoto', self.client.get(response.location).text)
+
+        edited = self.payload()
+        edited['status'] = 'Inativo'
+        self.assertEqual(self.client.post(f'/controles/{controle.id}/editar', data=edited).status_code, 302)
+        self.assertEqual((controle.status, controle.observacoes), ('Em Manutenção', 'Nota nova'))
+        self.assertEqual(self.client.post(response.location, data=worksheet_data(order, [(part, 1)])).status_code, 302)
+        self.assertEqual(part.quantidade, 3)
+        completed = worksheet_data(order, [(part, 1)], complete=True)
+        self.assertEqual(self.client.post(response.location, data=completed).location, detail)
+        self.assertEqual(self.client.post(response.location, data=completed).location, detail)
+        self.assertEqual((order.status, controle.status, drone.status, part.quantidade), ('encerrada', 'Ativo', 'Ativo', 2))
+        use = ManutencaoPecaUso.query.one()
+        self.assertEqual((use.controle_id, use.drone_id, use.veiculo_id), (controle.id, None, None))
+        events = ControleRemotoAtualizacao.query.filter_by(controle_id=controle.id).order_by(ControleRemotoAtualizacao.id).all()
+        self.assertEqual([event.tipo for event in events], ['cadastro', 'abertura_os', 'conclusao_os'])
+        self.assertEqual(events[1].alteracoes['status'], {'antes': 'Inativo', 'depois': 'Em Manutenção'})
+        self.assertEqual(events[2].alteracoes['status'], {'antes': 'Em Manutenção', 'depois': 'Ativo'})
+        history = self.client.get(f'/equipamentos/controles/{controle.id}/historico').text
+        self.assertIn('<time datetime=', history)
+        self.assertIn(order.numero_os, history)
+        self.assertLess(history.index('Conclusão de OS'), history.index('Abertura de OS'))
+        excel = self.client.get('/equipamentos/manutencoes/historico/excel', query_string={'equipamento_id': controle.id})
+        self.assertIn('Controle remoto', list(load_workbook(BytesIO(excel.data)).active.values)[2])
+        pdf = self.client.get(f'{detail}/pdf')
+        self.assertIn('Controle remoto', PdfReader(BytesIO(pdf.data)).pages[0].extract_text())
+
+    def test_control_order_respects_scope_and_rejects_stale_notes(self):
+        north, _ = self.make_team('Norte')
+        south, _ = self.make_team('Sul')
+        self.drones[0].equipe_id = north.id
+        db.session.commit()
+        controle = self.create(observacoes='Atualizado por outra pessoa')
+        foreign = ControlesRemotos(modelo='RC', renomacao='Outro município', numero_serie='RC-FOR-OS',
+                                  prefeitura_id=2, drone_id=self.drones[3].id)
+        db.session.add(foreign)
+        db.session.commit()
+        opening = '/equipamentos/manutencoes/nova'
+        payload = dict(equipamento_id=controle.id, avarias_identificadas='Falha',
+                       observacoes_controle='Nova edição', observacoes_controle_originais='Versão velha')
+        self.assertNotIn('RC-FOR-OS', self.client.get(opening).text)
+        self.assertEqual(self.client.post(opening, data={**payload, 'equipamento_id': foreign.id}).status_code, 404)
+        page = self.client.post(opening, data=payload)
+        self.assertIn('observações do controle foram alteradas', page.text)
+        self.assertEqual(ManutencaoEquipamento.query.count(), 0)
+        self.assertEqual(controle.observacoes, 'Atualizado por outra pessoa')
+        self.assertEqual(self.client.post(opening, data={
+            **payload, 'observacoes_controle': 'Versão velha',
+        }).status_code, 302)
+        order = ManutencaoEquipamento.query.one()
+        self.assertEqual(controle.observacoes, 'Atualizado por outra pessoa')
+        with patch('app.shared.access.central_ti_team_ids', return_value=[south.id]):
+            self.assertNotIn('RC-TESTE-001', self.client.get(opening).text)
+            self.assertNotIn(order.numero_os, self.client.get('/equipamentos/manutencoes/historico').text)
+            self.assertEqual(self.client.get(f'/equipamentos/manutencoes/{order.id}').status_code, 404)
+
+    def test_timeline_records_locations_and_inherited_operators(self):
+        north, pilot = self.make_team('Norte')
+        south, south_pilot = self.make_team('Sul')
+        drone = self.drones[0]
+        drone.equipe_id = north.id
+        replacement = Pilotos(nome_piloto='Novo titular', prefeitura_id=1)
+        db.session.add(replacement)
+        db.session.commit()
+        controle = self.create(localizacao='Base', observacoes='Texto livre')
+        other = self.create(numero_serie='RC-OTHER', drone_id=str(self.drones[1].id))
+        edit = f'/controles/{controle.id}/editar'
+        self.assertIn('Drone 0 – Piloto Norte', self.client.get(edit).text)
+        self.assertIn('Use no máximo 500 caracteres', self.client.post(edit, data=self.payload(observacoes='a' * 501)).text)
+        self.assertEqual(self.client.post(edit, data=self.payload(localizacao='Em campo', observacoes='Texto atualizado')).status_code, 302)
+
+        self.login('dev')
+        equipe_payload = dict(nome_equipe=north.nome_equipe, ativa='1', piloto_id=replacement.id,
+                              auxiliar_id=north.piloto_auxiliar.id)
+        equipe_path = f'/equipes/{north.id}/editar'
+        self.assertEqual(self.client.post(equipe_path, data=equipe_payload).status_code, 302)
+        self.assertEqual(self.client.post(equipe_path, data=equipe_payload).status_code, 302)
+        drone_form = {key: value if value is not None else '' for key, value in build_drone_edit_form(drone).items()}
+        drone_form['equipe_id'] = south.id
+        self.assertEqual(self.client.post(f'/drones/{drone.id}/editar', data=drone_form).status_code, 302)
+        events = ControleRemotoAtualizacao.query.filter_by(controle_id=controle.id).order_by(ControleRemotoAtualizacao.id).all()
+        self.assertEqual([row.tipo for row in events], ['cadastro', 'edicao', 'equipe', 'equipe'])
+        self.assertEqual(events[1].alteracoes['localizacao'], {'antes': 'Base', 'depois': 'Em campo'})
+        self.assertEqual(events[2].alteracoes['piloto']['antes'], f'{pilot.nome_piloto} (#{pilot.id})')
+        self.assertEqual(events[2].alteracoes['piloto']['depois'], f'{replacement.nome_piloto} (#{replacement.id})')
+        self.assertEqual(events[3].alteracoes['piloto']['depois'], f'{south_pilot.nome_piloto} (#{south_pilot.id})')
+        self.assertEqual(ControleRemotoAtualizacao.query.filter_by(controle_id=other.id).count(), 1)
 
     def test_foreign_drone_cannot_be_forged_or_shown_in_select(self):
         data = self.payload()

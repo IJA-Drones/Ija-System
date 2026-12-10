@@ -8,6 +8,7 @@
 <div class="container-fluid py-4 control-page">
     <h2 class="text-dark mb-2"><i class="bi bi-controller text-primary me-2" aria-hidden="true"></i>{{ 'Editar' if controle else 'Cadastrar' }} controle remoto</h2>
     <p class="text-muted mb-4">O controle acompanha a equipe do drone selecionado.</p>
+    {% if controle %}<a href="{{ url_for('main.historico_controle', controle_id=controle.id) }}" class="btn btn-outline-secondary mb-3"><i class="bi bi-clock-history me-1" aria-hidden="true"></i>Histórico de movimentações</a>{% endif %}
     <form method="post" class="card border-0 shadow-sm rounded-4 p-4">
         <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
         <div class="row g-4">
@@ -20,20 +21,37 @@
             {% endfor %}
             <div class="col-md-6">
                 <label for="status" class="form-label fw-semibold">Status *</label>
-                <select id="status" name="status" required class="form-select {{ 'is-invalid' if errors.get('status') else '' }}">
+                <select id="status" name="status" required class="form-select {{ 'is-invalid' if errors.get('status') else '' }}" {% if em_manutencao %}disabled{% endif %}>
+                    {% if em_manutencao %}<option selected>Em Manutenção</option>{% else %}
                     {% for status in ['Ativo', 'Inativo'] %}<option value="{{ status }}" {{ 'selected' if form.get('status', 'Ativo') == status else '' }}>{{ status }}</option>{% endfor %}
+                    {% endif %}
                 </select>
+                {% if em_manutencao %}<div class="form-text">A situação é atualizada ao concluir a OS de manutenção.</div>{% endif %}
                 {% if errors.get('status') %}<div class="invalid-feedback">{{ errors.status }}</div>{% endif %}
             </div>
             <div class="col-12">
                 <label for="drone_id" class="form-label fw-semibold">Drone vinculado *</label>
                 <select id="drone_id" name="drone_id" required class="form-select {{ 'is-invalid' if errors.get('drone_id') else '' }}" aria-describedby="drone-help">
                     <option value="">Selecione um drone</option>
-                    {% for drone in drones %}<option value="{{ drone.id }}" {{ 'selected' if form.get('drone_id')|string == drone.id|string else '' }}>{{ drone.renomacao }} · {{ drone.modelo }} · S/N {{ drone.numero_serie or 'Não informado' }}{% if drone.equipe %} · {{ drone.equipe.nome_equipe }}{% endif %}</option>{% endfor %}
+                    {% for drone in drones %}
+                    {% set alocacao = responsabilidades.get(drone.id, {}) %}
+                    {% set pilot = alocacao.get('piloto') %}
+                    <option value="{{ drone.id }}" {{ 'selected' if form.get('drone_id')|string == drone.id|string else '' }}>{{ drone.renomacao }} – {{ pilot.nome_piloto if pilot else 'Sem piloto vinculado' }} · {{ drone.modelo }} · S/N {{ drone.numero_serie or 'Não informado' }}{% if alocacao.equipe %} · {{ alocacao.equipe.nome_equipe }}{% endif %}</option>
+                    {% endfor %}
                 </select>
                 {% if errors.get('drone_id') %}<div class="invalid-feedback">{{ errors.drone_id }}</div>{% endif %}
                 <div class="form-text" id="drone-help">Equipe, piloto titular, auxiliar e veículos seguem o cadastro do drone. A seleção respeita as permissões e a prefeitura da sua conta.</div>
                 {% if not drones %}<div class="alert alert-info mt-3 mb-0">Nenhum drone disponível para sua conta. Solicite a revisão do cadastro e do acesso.</div>{% endif %}
+            </div>
+            <div class="col-md-6">
+                <label for="localizacao" class="form-label fw-semibold">Localização</label>
+                <input id="localizacao" name="localizacao" class="form-control {{ 'is-invalid' if errors.get('localizacao') else '' }}" maxlength="150" value="{{ form.get('localizacao', '') }}" placeholder="Ex.: Base">
+                {% if errors.get('localizacao') %}<div class="invalid-feedback">{{ errors.localizacao }}</div>{% endif %}
+            </div>
+            <div class="col-12">
+                <label for="observacoes" class="form-label fw-semibold">Observações do controle</label>
+                <textarea id="observacoes" name="observacoes" class="form-control {{ 'is-invalid' if errors.get('observacoes') else '' }}" maxlength="{{ limite_observacoes }}" rows="3">{{ form.get('observacoes', '') }}</textarea>
+                {% if errors.get('observacoes') %}<div class="invalid-feedback">{{ errors.observacoes }}</div>{% endif %}
             </div>
         </div>
         <div class="d-flex flex-wrap justify-content-end gap-2 mt-4">

@@ -74,6 +74,8 @@
                                         <i class="bi bi-truck text-primary" title="Veículo"></i>
                                     {% elif eq.tipo_equipamento == 'baterias' %}
                                         <i class="bi bi-battery-half text-warning" title="Bateria"></i>
+                                    {% elif eq.tipo_equipamento == 'controles_remotos' %}
+                                        <i class="bi bi-controller text-info" title="Controle remoto"></i>
                                     {% else %}
                                         <i class="bi bi-box text-secondary"></i>
                                     {% endif %}
@@ -92,9 +94,10 @@
                                 </td>
 
                                 <td data-label="Equipe">
-                                    {% if eq.equipe %}
+                                    {% set equipe = equipes_por_equipamento.get(eq.id) %}
+                                    {% if equipe %}
                                         <span class="badge bg-light border text-dark">
-                                            {{ eq.equipe.nome_equipe }}
+                                            {{ equipe.nome_equipe }}
                                         </span>
                                     {% else %}
                                         <span class="text-muted small">—</span>
@@ -111,7 +114,7 @@
                                 </td>
 
                                 <td class="text-end pe-3" data-label="Ações">
-                                    {% if eq.tipo_equipamento in ('drones', 'veiculos') %}
+                                    {% if eq.tipo_equipamento in ('drones', 'veiculos', 'controles_remotos') %}
                                       <div class="manutencao-actions">
                                         <a href="{{ url_for('main.equipamento_manutencao_pecas', drone_id=eq.id) }}"
                                            class="btn btn-sm btn-primary" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.equipamento_manutencao_pecas', drone_id=eq.id)) if central_ti_url_allowed is defined else true) else 'false' }}">

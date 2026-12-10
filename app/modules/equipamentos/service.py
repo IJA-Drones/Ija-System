@@ -53,16 +53,27 @@ def can_open_maintenance_os(user):
 
 
 def scope_maintenance_records(query, model, user):
+    from app.modules.equipamentos.controles import maintenance_controls_query
+
     scoped = apply_prefeitura_scope(query, user, model.prefeitura_id)
     vehicle_ids = maintenance_vehicles_query(user).with_entities(Veiculos.id)
-    return scoped.filter(db.or_(model.veiculo_id.is_(None), model.veiculo_id.in_(vehicle_ids)))
+    control_ids = maintenance_controls_query(user).with_entities(ControlesRemotos.id)
+    return scoped.filter(
+        db.or_(model.veiculo_id.is_(None), model.veiculo_id.in_(vehicle_ids)),
+        db.or_(model.controle_id.is_(None), model.controle_id.in_(control_ids)),
+    )
 
 
 def maintenance_equipment_key(equipment):
+    if isinstance(equipment, ControlesRemotos):
+        return "controle_id"
     return "veiculo_id" if isinstance(equipment, Veiculos) else "drone_id"
 
 
 def maintenance_prefeitura_id(equipment):
+    if isinstance(equipment, ControlesRemotos) and equipment.prefeitura_id is None:
+        from app.modules.equipamentos.controles import drone_prefeitura
+        return drone_prefeitura(equipment.drone_vinculado)
     if isinstance(equipment, Veiculos) and equipment.prefeitura_id is None and equipment.equipe:
         return equipment.equipe.prefeitura_id
     return equipment.prefeitura_id
@@ -198,10 +209,13 @@ def list_drones_for_baterias(user=None):
 def list_equipamentos_manutencao(user=None):
     query = Equipamentos.query
     if user is not None:
+        from app.modules.equipamentos.controles import maintenance_controls_query
         vehicle_ids = maintenance_vehicles_query(user).with_entities(Veiculos.id)
-        query = apply_prefeitura_scope(query, user, Equipamentos.prefeitura_id).filter(db.or_(
-            Equipamentos.tipo_equipamento != "veiculos", Equipamentos.id.in_(vehicle_ids),
-        ))
+        control_ids = maintenance_controls_query(user).with_entities(ControlesRemotos.id)
+        query = apply_prefeitura_scope(query, user, Equipamentos.prefeitura_id).filter(
+            db.or_(Equipamentos.tipo_equipamento != "veiculos", Equipamentos.id.in_(vehicle_ids)),
+            db.or_(Equipamentos.tipo_equipamento != "controles_remotos", Equipamentos.id.in_(control_ids)),
+        )
     return (
         query
         .filter(Equipamentos.status.in_(MANUTENCAO_STATUS_ALIASES))
@@ -336,7 +350,7 @@ def lock_maintenance_equipment(equipment):
     db.session.refresh(equipment, attribute_names=["status"])
 
 
-def list_historico_manutencoes(user=None, *, drone_id=None, veiculo_id=None):
+def list_historico_manutencoes(user=None, *, drone_id=None, veiculo_id=None, controle_id=None):
     query = ManutencaoEquipamento.query
     if user is not None:
         query = scope_maintenance_records(query, ManutencaoEquipamento, user)
@@ -344,6 +358,8 @@ def list_historico_manutencoes(user=None, *, drone_id=None, veiculo_id=None):
         query = query.filter(ManutencaoEquipamento.drone_id == drone_id)
     if veiculo_id is not None:
         query = query.filter(ManutencaoEquipamento.veiculo_id == veiculo_id)
+    if controle_id is not None:
+        query = query.filter(ManutencaoEquipamento.controle_id == controle_id)
     return query.order_by(ManutencaoEquipamento.aberta_em.desc(), ManutencaoEquipamento.id.desc()).all()
 
 
@@ -578,7 +594,18 @@ def create_drone(cleaned_data, *, prefeitura_id=None):
     return drone
 
 
-def update_drone(drone, cleaned_data):
+def update_drone(drone, cleaned_data, *, user=None):
+    from app.modules.equipamentos.controles import control_operators, lock_control_teams, record_control_changes
+
+    lock_maintenance_equipment(drone)
+    db.session.refresh(drone)
+    previous_team = drone.equipe_id
+    next_team = cleaned_data["equipe_id"]
+    if previous_team != next_team:
+        lock_control_teams(previous_team, next_team)
+        before_tenant = drone.prefeitura_id or (drone.equipe.prefeitura_id if drone.equipe else None)
+        before_operators = control_operators(previous_team, before_tenant)
+        controls = list(drone.controles_remotos)
     if cleaned_data["equipe_id"]:
         drone.prefeitura_id = resolve_linked_prefeitura(drone.prefeitura_id, db.session.get(Equipe, cleaned_data["equipe_id"]))
     drone.modelo = cleaned_data["modelo"]
@@ -592,6 +619,16 @@ def update_drone(drone, cleaned_data):
     drone.registro_anatel = cleaned_data["registro_anatel"]
     drone.registro_anac = cleaned_data["registro_anac"]
     drone.pmd_kg = cleaned_data["pmd_kg"]
+    if previous_team != next_team:
+        after_operators = control_operators(next_team, drone.prefeitura_id)
+        for control in controls:
+            tenant = control.prefeitura_id or drone.prefeitura_id or before_tenant
+            if tenant is not None and tenant in (before_tenant, drone.prefeitura_id):
+                record_control_changes(
+                    control, before_operators if tenant == before_tenant else {},
+                    after_operators if tenant == drone.prefeitura_id else dict(piloto=None, auxiliar=None),
+                    user=user, tipo="equipe", prefeitura_id=tenant,
+                )
     db.session.commit()
     return drone
 
@@ -638,6 +675,19 @@ def open_equipment_maintenance(equipment, *, user, form_data=None, checklist=Non
     if existing or (isinstance(equipment, Drones) and (equipment.status or "").strip() in MANUTENCAO_STATUS_ALIASES):
         return existing, False
 
+    previous_status = equipment.status
+    if isinstance(equipment, ControlesRemotos):
+        from app.modules.equipamentos.controles import maintenance_controls_query
+        if maintenance_controls_query(user).filter_by(id=equipment.id).first() is None:
+            raise ValueError("O controle remoto não está mais disponível para sua conta.")
+        if form_data is not None and "observacoes_controle" in form_data:
+            db.session.refresh(equipment, attribute_names=["observacoes"])
+            notes = form_data["observacoes_controle"].replace("\r\n", "\n").strip()
+            original = form_data.get("observacoes_controle_originais", "").replace("\r\n", "\n").strip()
+            if notes != original:
+                if original != (equipment.observacoes or ""):
+                    raise ValueError("As observações do controle foram alteradas. Reabra a página para conferir o texto atualizado.")
+                equipment.observacoes = notes or None
     equipment.status = MANUTENCAO_STATUS
     manutencao = get_or_create_manutencao_aberta(equipment, user=user)
     if form_data is not None:
@@ -647,6 +697,13 @@ def open_equipment_maintenance(equipment, *, user, form_data=None, checklist=Non
     if checklist:
         manutencao.checklist_veiculo_id = checklist.id
         manutencao.km_recebimento = checklist.km_leitura
+    if isinstance(equipment, ControlesRemotos):
+        from app.modules.equipamentos.controles import record_control_changes
+        db.session.flush()
+        record_control_changes(
+            equipment, {"status": previous_status}, {"status": equipment.status, "ordem_servico": manutencao.numero_os},
+            user=user, tipo="abertura_os", prefeitura_id=manutencao.prefeitura_id,
+        )
     db.session.commit()
     return manutencao, True
 

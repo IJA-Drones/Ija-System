@@ -230,8 +230,15 @@ def salvar_atendimento_manutencao(equipment, data, *, user, files_data=None):
             now = datetime.now(timezone.utc).replace(tzinfo=None)
             order.status, order.encerrada_em, order.encerrada_por_id = "encerrada", now, getattr(user, "id", None)
             order.pecas_reparo = []
+            previous_status = equipment.status
             equipment.status = "Inativo" if order.condicao_final == "inapto" else "Ativo"
             equipment.ultima_manutencao = to_sao_paulo(now).date()
+            if order.controle_id:
+                from app.modules.equipamentos.controles import record_control_changes
+                record_control_changes(
+                    equipment, {"status": previous_status}, {"status": equipment.status, "ordem_servico": order.numero_os},
+                    user=user, tipo="conclusao_os", prefeitura_id=prefeitura_id,
+                )
         files = files_data.getlist("imagens_ocorrido") if files_data is not None else []
         uploaded = _upload_maintenance_images(order, files)
         if uploaded:

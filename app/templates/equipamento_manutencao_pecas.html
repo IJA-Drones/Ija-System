@@ -142,6 +142,7 @@
 {% block content %}
 {% set pode_editar = central_ti_url_allowed(request.full_path, 'POST') if central_ti_url_allowed is defined else true %}
 {% set is_vehicle = equipamento.tipo_equipamento == 'veiculos' %}
+{% set is_control = equipamento.tipo_equipamento == 'controles_remotos' %}
 <div class="equipamento-manutencao-pecas-page os-workspace">
   <div class="os-scroll">
     <div class="os-sheet">
@@ -192,12 +193,12 @@
           {% if foto_modelo %}
           <img src="{{ url_for('static', filename=foto_modelo) }}" alt="Imagem do modelo {{ equipamento.modelo }}" decoding="async">
           {% else %}
-          <span class="os-equipment-icon"><i class="bi {{ 'bi-truck' if is_vehicle else 'bi-airplane-engines' }}" aria-hidden="true"></i></span>
+          <span class="os-equipment-icon"><i class="bi {{ 'bi-controller' if is_control else 'bi-truck' if is_vehicle else 'bi-airplane-engines' }}" aria-hidden="true"></i></span>
           {% endif %}
         </div>
         <div class="os-equipment-info">
           <div class="os-equipment-heading">
-            <h3 id="titulo-equipamento">{{ 'Dados do veículo' if is_vehicle else 'Dados do drone' }}</h3>
+            <h3 id="titulo-equipamento">{{ 'Dados do controle remoto' if is_control else 'Dados do veículo' if is_vehicle else 'Dados do drone' }}</h3>
             <span class="os-result-badge"><i class="bi bi-check-circle" aria-hidden="true"></i> Cadastrado</span>
           </div>
           <dl class="os-equipment-data">
@@ -231,7 +232,7 @@
         <input type="hidden" name="versao" value="{{ form.versao }}">
 
         <details id="relato-entrada" class="os-panel" data-os-stage open>
-          {{ section_title(1, 'titulo-entrada', 'Relato de entrada', '(como o veículo chegou)' if is_vehicle else '(como o drone chegou)') }}
+          {{ section_title(1, 'titulo-entrada', 'Relato de entrada', '(como o controle chegou)' if is_control else '(como o veículo chegou)' if is_vehicle else '(como o drone chegou)') }}
           <div class="os-panel-body os-entry-grid{{ ' os-entry-grid--vehicle' if is_vehicle else '' }}">
             <div class="os-field">
               <label for="os-recebido_em">Data e hora do recebimento{{ required_mark() }}</label>

@@ -6,9 +6,11 @@ from app.extensions import db
 from app.models import ControleRemotoAtualizacao
 from app.modules.gestao_ti.permissions import can_access_endpoint, route_access
 from app.modules.equipamentos.controles import (
-    CONTROL_FIELDS, controle_form, controle_query, list_controles, save_controle, validate_controle_form,
+    CONTROL_FIELDS, CONTROL_NOTES_LIMIT, controle_form, controle_query, list_controles, save_controle, validate_controle_form,
 )
-from app.modules.equipamentos.service import equipment_team_assignments, list_drones_for_baterias
+from app.modules.equipamentos.service import (
+    MANUTENCAO_STATUS_ALIASES, equipment_team_assignments, list_drones_for_baterias, maintenance_prefeitura_id,
+)
 from app.shared.access import is_veiculos_supervisor, normalize_role
 
 
@@ -45,13 +47,21 @@ def register_controle_routes(bp):
                 except IntegrityError:
                     db.session.rollback()
                     errors['numero_serie'] = 'Não foi possível salvar. Confira se a série já foi cadastrada e se o drone ainda existe.'
+                except ValueError as exc:
+                    db.session.rollback()
+                    errors['drone_id'] = str(exc)
                 except Exception:
                     db.session.rollback()
                     current_app.logger.exception('Erro ao salvar controle remoto.')
                     flash('Não foi possível salvar o controle. Tente novamente.', 'danger')
             if errors:
                 flash('Revise os campos destacados.', 'warning')
-        return render_template('controle_form.html', controle=controle, form=form, errors=errors, drones=drones)
+        return render_template(
+            'controle_form.html', controle=controle, form=form, errors=errors, drones=drones,
+            responsabilidades=equipment_team_assignments(drones, user=current_user),
+            em_manutencao=controle is not None and controle.status in MANUTENCAO_STATUS_ALIASES,
+            limite_observacoes=CONTROL_NOTES_LIMIT,
+        )
 
     @bp.route('/controles/cadastrar', methods=['GET', 'POST'], endpoint='cadastrar_controle')
     @login_required
@@ -70,7 +80,11 @@ def register_controle_routes(bp):
         if not route_access(current_user, True):
             abort(403)
         controle = controle_query(current_user).filter_by(id=controle_id).first_or_404()
+        try:
+            tenant = maintenance_prefeitura_id(controle)
+        except ValueError:
+            tenant = None
         registros = ControleRemotoAtualizacao.query.filter_by(
-            controle_id=controle.id, prefeitura_id=controle.prefeitura_id,
-        ).order_by(ControleRemotoAtualizacao.id.desc()).paginate(per_page=25)
+            controle_id=controle.id, prefeitura_id=tenant,
+        ).order_by(ControleRemotoAtualizacao.criado_em.desc(), ControleRemotoAtualizacao.id.desc()).paginate(per_page=25)
         return render_template('controle_historico.html', controle=controle, registros=registros, campos=CONTROL_FIELDS)
