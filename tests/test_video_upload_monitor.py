@@ -176,12 +176,17 @@ def test_all_pilots_fifo_progress_and_errors_without_mutating_any_upload(app, mo
     assert next(item for item in result['items'] if item['id'] == ids[1])['error'] == job['error']
 
 
-def test_stale_leases_are_only_labelled_never_renewed_expired_or_reordered(app):
+def test_stale_leases_are_only_labelled_never_renewed_expired_or_reordered(app, monkeypatch):
     queue, ids = seed(app)
     queue.processing(ids[0], 'b' * 32)
+    now = time.time()
+    last_activity = now - LEASE_SECONDS - 5
+    monkeypatch.setattr(upload_monitor, 'time', SimpleNamespace(time=lambda: now))
+    with app.app_context():
+        routes._set_video_upload_session(ids[4], created_at=last_activity - 10, uploaded_bytes=40)
     with queue.connection() as conn:
         conn.execute('UPDATE tickets SET seen=? WHERE id IN (?,?,?)',
-                     (time.time() - LEASE_SECONDS - 5, ids[0], ids[1], ids[4]))
+                     (last_activity, ids[0], ids[1], ids[4]))
     before = queue.snapshot()
     data = client(app).get(PAGE + '/data').json
     items = {item['id']: item for item in data['items']}
@@ -189,6 +194,11 @@ def test_stale_leases_are_only_labelled_never_renewed_expired_or_reordered(app):
     assert data['counts']['inactive'] == 3
     assert data['counts']['active'] == 4
     assert items[ids[4]]['queue_position'] is None
+    assert items[ids[4]]['message'] == 'Aguardando o aparelho que iniciou o envio. As partes recebidas continuam salvas.'
+    assert items[ids[4]]['duration_seconds'] == 10
+    assert items[ids[4]]['received_bytes'] == 40
+    assert items[ids[4]]['finished_at'] is None
+    assert items[ids[0]]['message'] == 'Aguardando uma atualização do processamento no servidor.'
     assert items[ids[5]]['queue_position'] == 1
     assert queue.snapshot() == before
 

@@ -2,9 +2,10 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const source = fs.readFileSync('app/static/js/video-upload-queue.js', 'utf8');
 const ctx = {window:{}, document:{getElementById:()=>null}, crypto:require('node:crypto').webcrypto, Uint8Array, setInterval, clearInterval};
-vm.runInNewContext(fs.readFileSync('app/static/js/video-upload-queue.js','utf8'), ctx);
-const {createRunner, queueMessage, CHUNK_BYTES} = ctx.window.IjaVideoQueueCore;
+vm.runInNewContext(source, ctx);
+const {createRunner, queueMessage, retryUpload, CHUNK_BYTES, CHUNK_IDLE_MS} = ctx.window.IjaVideoQueueCore;
 
 function fixture() {
   const item = {id:'local',clientId:'c',osId:12,size:CHUNK_BYTES+1,name:'test.mp4',state:'waiting',progress:0};
@@ -27,6 +28,41 @@ function fixture() {
 }
 async function step(r){await r.tick();while(r.running.size)await new Promise(resolve=>setImmediate(resolve));}
 
+function chunkTransport() {
+  const timers = new Map(), requests = new Set();
+  let now = 0;
+  const browser = {
+    ...ctx, window: {},
+    XMLHttpRequest: class {
+      upload = {};
+      open() {}
+      setRequestHeader() {}
+      send() {}
+      abort() { this.onabort(); }
+    },
+    setTimeout(callback, delay) {
+      const id = Symbol();
+      timers.set(id, {callback, at: now + delay});
+      return id;
+    },
+    clearTimeout(id) { timers.delete(id); },
+  };
+  vm.runInNewContext(source, browser);
+  return {
+    requests,
+    send: (item, index, blob, progress) => browser.window.IjaVideoQueueCore.sendChunk({item, index, blob, progress, requests, csrfToken:'test'}),
+    advance(ms) {
+      now += ms;
+      for (const [id, timer] of timers) {
+        if (timer.at <= now) {
+          timers.delete(id);
+          timer.callback();
+        }
+      }
+    },
+  };
+}
+
 test('navigation resumes confirmed chunks and keeps the file until exact remote success',async()=>{
   const f=fixture(),first=f.runner();await step(first);assert.deepEqual(f.calls,[0]);assert(f.files.has('local'));
   first.stop();const next=f.runner('page2');await step(next);assert.deepEqual(f.calls,[0,1]);assert.equal(f.initCount,1);
@@ -34,10 +70,79 @@ test('navigation resumes confirmed chunks and keeps the file until exact remote 
   f.setState('success');await step(next);assert.equal(f.files.has('local'),false);assert.equal(f.completed[0].os_id,12);
 });
 
+test('a stalled request resumes from the parts confirmed by the server without new admission', async () => {
+  const f = fixture(), transport = chunkTransport(), runner = f.runner();
+  const send = f.api.chunk;
+  f.api.chunk = (item, index, blob, progress) => index === 0
+    ? transport.send(item, index, blob, progress) : send(item, index, blob, progress);
+  const sending = step(runner);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(transport.requests.size, 1);
+  // The part reached the server, but the browser never received the response.
+  f.received.add(0);
+  transport.advance(CHUNK_IDLE_MS);
+  await sending;
+  assert.equal(transport.requests.size, 0);
+  assert.equal(f.items.get('local').state, 'paused');
+  assert.equal(f.items.get('local').sessionId, 'session');
+  assert(f.files.has('local'));
+  f.items.get('local').nextAt = 0;
+  await step(runner);
+  assert.equal(f.initCount, 1);
+  assert.deepEqual(f.calls, [1]);
+});
+
+test('a slow part can exceed the idle limit while byte progress continues', async () => {
+  const transport = chunkTransport(), progress = [];
+  const sending = transport.send({sessionId:'session'}, 0, {}, bytes => progress.push(bytes));
+  const [xhr] = transport.requests;
+  transport.advance(CHUNK_IDLE_MS - 1);
+  xhr.upload.onprogress({loaded:1, lengthComputable:true});
+  transport.advance(CHUNK_IDLE_MS - 1);
+  assert.equal(transport.requests.size, 1);
+  xhr.status = 200;
+  xhr.responseText = '{"success":true}';
+  xhr.onload();
+  assert.equal((await sending).success, true);
+  transport.advance(CHUNK_IDLE_MS);
+  assert.deepEqual(progress, [1]);
+  assert.equal(transport.requests.size, 0);
+});
+
+test('manual retry reuses a resumable session and only restarts a terminal failure', async () => {
+  const item = {sessionId:'session', clientId:'original', completionRequested:false};
+  const canceled = [];
+  const api = {status: async () => ({status:'active'}), cancel: async sid => canceled.push(sid)};
+  const resumed = {...item, ...await retryUpload(item, api)};
+  assert.equal(resumed.sessionId, 'session');
+  assert.equal(resumed.clientId, 'original');
+  assert.deepEqual(canceled, []);
+
+  api.status = async () => ({status:'error'});
+  const restarted = await retryUpload(item, api);
+  assert.deepEqual(canceled, ['session']);
+  assert.equal(restarted.sessionId, null);
+  assert.notEqual(restarted.clientId, 'original');
+});
+
 test('waiting message is exact and a waiter sends no bytes',async()=>{
   const f=fixture();f.setState('waiting');await step(f.runner());assert.deepEqual(f.calls,[]);
   assert.equal(f.items.get('local').message,'Seu vídeo está na posição 2 da fila. O envio começará automaticamente quando houver uma vaga. Você pode continuar usando o Sistema. Mantenha o Sistema aberto.');
   assert.equal(f.items.get('local').message,queueMessage(2));assert(f.files.has('local'));
+});
+
+test('a missing session during the completion request stops automatic replay', async () => {
+  const f = fixture();
+  f.received.add(0);
+  f.received.add(1);
+  f.api.complete = async () => {throw Object.assign(new Error('missing'), {status:404, code:'video_upload_session_missing'});};
+  const runner = f.runner();
+  await step(runner);
+  await step(runner);
+  assert.equal(f.items.get('local').state, 'error');
+  assert.equal(f.items.get('local').sessionId, 'session');
+  assert.equal(f.initCount, 1);
+  assert(f.files.has('local'));
 });
 
 test('uncertain completion polls the same session instead of creating a replacement job',async()=>{

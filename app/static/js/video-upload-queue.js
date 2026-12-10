@@ -2,8 +2,70 @@
 (() => {
   'use strict';
   const CHUNK_BYTES = 16 * 1024 * 1024;
+  const CHUNK_IDLE_MS = 60000;
+  const missingSessionCode = 'video_upload_session_missing';
   const queueMessage = position => `Seu vídeo está na posição ${position} da fila. O envio começará automaticamente quando houver uma vaga. Você pode continuar usando o Sistema. Mantenha o Sistema aberto.`;
   const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+
+  function sendChunk({item, index, blob, progress, requests, csrfToken}) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('PUT', `/api/video-upload-sessions/${item.sessionId}/chunks/${index}`);
+      xhr.setRequestHeader('X-Video-Queue', '1');
+      xhr.setRequestHeader('Content-Type', item.type || 'application/octet-stream');
+      xhr.setRequestHeader('X-CSRFToken', csrfToken);
+      Object.entries(item.editHeaders || {}).forEach(([key, value]) => xhr.setRequestHeader(key, value));
+
+      let idleTimer, sentBytes = 0;
+      const watchProgress = () => {
+        clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => xhr.abort(), CHUNK_IDLE_MS);
+      };
+      const cleanup = () => {
+        clearTimeout(idleTimer);
+        requests.delete(xhr);
+      };
+      xhr.upload.onprogress = event => {
+        if (event.loaded > sentBytes) {
+          sentBytes = event.loaded;
+          watchProgress();
+        }
+        if (event.lengthComputable) progress(event.loaded);
+      };
+      xhr.onerror = xhr.onabort = xhr.ontimeout = () => {
+        cleanup();
+        reject(new Error('Conexão interrompida.'));
+      };
+      xhr.onload = () => {
+        cleanup();
+        let payload = {};
+        try { payload = JSON.parse(xhr.responseText); } catch (_) { /* handled below */ }
+        if (xhr.status >= 200 && xhr.status < 300 && payload.success) resolve(payload);
+        else reject(Object.assign(new Error(payload.error || payload.message || 'Não foi possível enviar esta parte do vídeo.'), {status: xhr.status, code: payload.code}));
+      };
+
+      requests.add(xhr);
+      watchProgress();
+      try { xhr.send(blob); }
+      catch (error) { cleanup(); reject(error); }
+    });
+  }
+
+  async function retryUpload(item, api) {
+    if (item.sessionId) {
+      try {
+        const state = await api.status(item.sessionId);
+        if (state.status !== 'error') {
+          return {state:'paused', nextAt:0, message:'Consultando as partes já recebidas para retomar o envio.'};
+        }
+        await api.cancel(item.sessionId);
+      } catch (error) {
+        if (error.code !== missingSessionCode) throw error;
+      }
+    }
+    return {sessionId:null, clientId:newId(), state:'waiting', completionRequested:false,
+      restarts:0, progress:0, nextAt:0, message:'Preparando nova tentativa com o vídeo salvo neste aparelho.'};
+  }
 
   function createRunner({store, api, userId, owner, tabId, changed = () => {}, completed = () => {}, activity = () => {}, wake = () => {}}) {
     const running = new Set();
@@ -78,13 +140,14 @@
           await report(item.id, {state: 'sending', progress: Math.min(80, Math.round(Math.min(item.size, start + CHUNK_BYTES) / item.size * 80)), nextAt: 0});
           continueNow = true;
         } else {
+          item = {...item, completionRequested:true};
           await report(item.id, {state: 'processing', completionRequested:true, progress: 80, message: 'Vídeo recebido. Preparando envio ao Skybox.'});
           heartbeat = setInterval(() => { store.renew(item.id, owner).catch(() => {}); api.status(item.sessionId).catch(() => {}); }, 20000);
           await api.complete(item);
         }
       } catch (error) {
         if (stopped) return;
-        if (error.code === 'video_upload_session_missing' && !item.completionRequested && (item.restarts || 0) < 2) {
+        if (error.code === missingSessionCode && !item.completionRequested && (item.restarts || 0) < 2) {
           // A missing temporary session cannot be resumed. Keep the source and
           // explicitly restart only this known-lost session with a fresh ID.
           await report(item.id, {sessionId: null, clientId: newId(), restarts:(item.restarts || 0) + 1, state: 'waiting', progress: 0,
@@ -125,7 +188,7 @@
     };
   }
   // The runner is also exercised with injected storage and transport in Node.
-  window.IjaVideoQueueCore = {createRunner, queueMessage, CHUNK_BYTES};
+  window.IjaVideoQueueCore = {createRunner, queueMessage, sendChunk, retryUpload, CHUNK_BYTES, CHUNK_IDLE_MS};
   const widget = document.getElementById('globalVideoUploadStatus');
   if (!widget || !widget.dataset.userId) return;
   const userId = widget.dataset.userId;
@@ -203,25 +266,8 @@
       total_bytes: item.size, total_chunks: Math.ceil(item.size / CHUNK_BYTES), client_upload_id: item.clientId})}),
     status: sid => json(`/api/video-upload-sessions/${sid}/status`),
     complete: item => json(`/api/video-upload-sessions/${item.sessionId}/complete`, {method: 'POST', headers: item.editHeaders}),
-    chunk: (item, index, blob, progress) => new Promise((resolve, reject) => {
-      const xhr = new XMLHttpRequest(); requests.add(xhr);
-      xhr.open('PUT', `/api/video-upload-sessions/${item.sessionId}/chunks/${index}`);
-      xhr.timeout = 0;
-      xhr.setRequestHeader('X-Video-Queue', '1');
-      xhr.setRequestHeader('Content-Type', item.type || 'application/octet-stream');
-      xhr.setRequestHeader('X-CSRFToken', csrf());
-      Object.entries(item.editHeaders || {}).forEach(([k, v]) => xhr.setRequestHeader(k, v));
-      xhr.upload.onprogress = e => { if (e.lengthComputable) progress(e.loaded); };
-      const fail = () => { requests.delete(xhr); reject(new Error('Conexão interrompida.')); };
-      xhr.onerror = xhr.onabort = xhr.ontimeout = fail;
-      xhr.onload = () => {
-        requests.delete(xhr);
-        let payload = {}; try { payload = JSON.parse(xhr.responseText); } catch (_) { /* handled below */ }
-        if (xhr.status >= 200 && xhr.status < 300 && payload.success) resolve(payload);
-        else reject(Object.assign(new Error(payload.error || payload.message || 'Não foi possível enviar esta parte do vídeo.'), {status: xhr.status, code: payload.code}));
-      };
-      xhr.send(blob);
-    }),
+    cancel: sid => json(`/api/video-upload-sessions/${sid}/cancel`, {method:'POST'}),
+    chunk: (item, index, blob, progress) => sendChunk({item, index, blob, progress, requests, csrfToken:csrf()}),
   };
   const node = (tag, cls, text) => { const el = document.createElement(tag); el.className = cls; if (text) el.textContent = text; return el; };
   async function render(live) {
@@ -257,8 +303,10 @@
           retry.onclick = async () => {
             retry.disabled = true;
             try {
-              if (item.sessionId) await json(`/api/video-upload-sessions/${item.sessionId}/cancel`, {method:'POST'});
-              await mutate(item.id, (saved, table) => table.put({...saved, owner:null, sessionId:null, clientId:newId(), state:'waiting', completionRequested:false, restarts:0, progress:0, nextAt:0, message:'Preparando nova tentativa com o vídeo salvo neste aparelho.'}));
+              const patch = await retryUpload(item, api);
+              await mutate(item.id, (saved, table) => {
+                if (saved.state === 'error' && saved.clientId === item.clientId) table.put({...saved, ...patch, owner:null});
+              });
               render(); runner.tick();
             } catch (error) { message.textContent = error.message; retry.disabled = false; }
           };
@@ -268,7 +316,7 @@
             if (!window.confirm('Remover este envio da fila? A cópia temporária será descartada. Mantenha o arquivo original para enviar novamente.')) return;
             discard.disabled = true;
             try {
-              if (item.sessionId) await json(`/api/video-upload-sessions/${item.sessionId}/cancel`, {method:'POST'});
+              if (item.sessionId) await api.cancel(item.sessionId);
               await transaction(['items','files'], 'readwrite', tx => { tx.objectStore('items').delete(item.id); tx.objectStore('files').delete(item.id); });
               render();
             } catch (error) { message.textContent = error.message; discard.disabled = false; }
