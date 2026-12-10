@@ -74,3 +74,18 @@ class ChamadoInternoImagem(db.Model):
         db.UniqueConstraint('chamado_id', 'posicao', name='uq_chamado_interno_imagem_posicao'),
         db.CheckConstraint('posicao IN (1,2)', name='ck_chamado_interno_imagem_posicao'),
     )
+
+
+class ChamadoInternoRelatorio(db.Model):
+    __tablename__ = 'chamados_internos_relatorios'
+
+    id = db.Column(db.Integer, primary_key=True)
+    chamado_id = db.Column(db.Integer, db.ForeignKey('chamados_internos.id', ondelete='CASCADE'), nullable=False)
+    nome = db.Column(db.String(180), nullable=False)
+    arquivo_path = db.Column(db.String(300))
+    dados = db.deferred(db.Column(db.LargeBinary))
+
+    __table_args__ = (
+        db.Index('ix_chamados_internos_relatorios_chamado', 'chamado_id', 'id'),
+        db.CheckConstraint('(arquivo_path IS NULL) <> (dados IS NULL)', name='ck_chamado_relatorio_armazenamento'),
+    )

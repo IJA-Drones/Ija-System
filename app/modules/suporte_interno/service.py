@@ -2,18 +2,26 @@
 
 from datetime import timedelta
 from functools import wraps
+from os import SEEK_END
+from uuid import uuid4
 
+from flask import current_app
+from requests import RequestException
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 from sqlalchemy.orm.attributes import flag_modified
 from sqlalchemy.orm.exc import StaleDataError
+from werkzeug.datastructures import FileStorage
+from werkzeug.utils import secure_filename
 
 from app.extensions import db
 from app.models import Usuario
 from app.shared.access import is_dev_user, normalize_role
+from app.shared.file_recovery import FileRecoveryError
+from app.shared.skybox import SkyboxError, skybox_enabled, upload_file_to_skybox
 from app.shared.timezone import current_brazil_date, now_brazil_naive
 
-from .models import ChamadoInterno, ChamadoInternoEvento, ChamadoInternoImagem
+from .models import ChamadoInterno, ChamadoInternoEvento, ChamadoInternoImagem, ChamadoInternoRelatorio
 
 
 CATEGORIAS = {'erro': 'Erro', 'ajuste': 'Ajuste', 'sugestao': 'Sugestão'}
@@ -36,10 +44,15 @@ TRANSICOES = {
     'concluido': (), 'duplicado': (),
 }
 STALE_MESSAGE = 'O chamado foi atualizado por outra pessoa. Recarregue a página para conferir as alterações.'
+MAX_REPORT_BYTES = 10 * 1024 * 1024
 
 
 class ConflictError(ValueError):
     """Uma condição observada na tela mudou antes de gravar."""
+
+
+class ReportStorageError(ValueError):
+    """O armazenamento do relatório está temporariamente indisponível."""
 
 
 def is_member(user):
@@ -89,7 +102,7 @@ def _transaction(operation):
             if sqlstate in {'40P01', '40001', '55P03'} or 'database is locked' in str(exc.orig).lower():
                 raise ConflictError('Outra atualização está em curso. Tente novamente em instantes.') from exc
             raise
-        except (ValueError, SQLAlchemyError):
+        except (ValueError, SQLAlchemyError, FileRecoveryError):
             db.session.rollback()
             raise
     return wrapped
@@ -183,6 +196,43 @@ def add_message(ticket, user, *, texto, interna=False):
         ticket.status = 'em_analise'
         _event(ticket, user, 'O solicitante respondeu. O chamado voltou para análise.')
     return ticket
+
+
+@_transaction
+def publish_report(ticket, user, file):
+    if not is_dev(user):
+        raise ValueError('Somente devs podem publicar o relatório do chamado.')
+    ticket = _lock_tickets([ticket.id])[ticket.id]
+    if ticket.status != 'concluido':
+        raise ValueError('Conclua o chamado antes de publicar o relatório.')
+
+    if not file or not file.filename.lower().endswith('.pdf'):
+        raise ValueError('Selecione um arquivo PDF.')
+    stream = file.stream
+    size = stream.seek(0, SEEK_END)
+    if size > MAX_REPORT_BYTES:
+        raise ValueError('O PDF deve ter no máximo 10 MB.')
+    stream.seek(0)
+    header = stream.read(5)
+    stream.seek(max(0, size - 1024))
+    if header != b'%PDF-' or not stream.read().rstrip().endswith(b'%%EOF'):
+        raise ValueError('Selecione um PDF válido.')
+    stream.seek(0)
+
+    stem = secure_filename(file.filename[:-4])[:176] or 'relatorio'
+    report = ChamadoInternoRelatorio(chamado_id=ticket.id, nome=f'{stem}.pdf')
+    if skybox_enabled():
+        path = f'suporte-interno/chamados/{ticket.id}/{uuid4().hex}.pdf'
+        pdf = FileStorage(stream=stream, filename=report.nome, content_type='application/pdf')
+        try:
+            report.arquivo_path = upload_file_to_skybox(pdf, path, timeout=(5, 30))
+        except (SkyboxError, RequestException, FileRecoveryError):
+            current_app.logger.exception('Falha ao publicar PDF do chamado %s no Skybox.', ticket.id)
+            raise ReportStorageError('O Skybox está indisponível. Tente publicar o PDF novamente.') from None
+    else:
+        report.dados = stream.read()
+    db.session.add(report)
+    _event(ticket, user, f'Relatório de conclusão publicado: {report.nome}.')
 
 
 def _deadline(days):

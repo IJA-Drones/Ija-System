@@ -8,13 +8,17 @@ from threading import Barrier
 from types import SimpleNamespace
 
 from PIL import Image
+from pypdf import PdfWriter
 import pytest
 
 from app import create_app
 from app.extensions import db
 from app.models import FeedbackTopico, Usuario
-from app.modules.suporte_interno import azul, service
-from app.modules.suporte_interno.models import ChamadoInterno, ChamadoInternoEvento, ChamadoInternoImagem
+from app.modules.suporte_interno import azul, routes, service
+from app.modules.suporte_interno.models import (
+    ChamadoInterno, ChamadoInternoEvento, ChamadoInternoImagem, ChamadoInternoRelatorio,
+)
+from app.shared import skybox
 from config import Config
 
 
@@ -220,6 +224,73 @@ def test_public_conversation_deadline_history_and_completion(app, monkeypatch, t
     with app.app_context():
         ticket = ChamadoInterno.query.one()
         assert ticket.concluido_em and ticket.vaga is None and not ticket.novidade
+
+
+@pytest.mark.parametrize("use_skybox", [False, True])
+def test_completion_report_is_private_and_notifies_requester(app, monkeypatch, use_skybox):
+    member, peer, dev, outsider = [logged_in(app, i) for i in (1, 2, 3, 4)]
+    path = open_ticket(member, "Melhoria no filtro", "sugestao").location
+    target = f"{path}/relatorios"
+    report_file = BytesIO()
+    writer = PdfWriter()
+    writer.add_blank_page(width=200, height=200)
+    writer.write(report_file)
+    pdf = report_file.getvalue()
+
+    def publish(client, contents=pdf, token=TOKEN):
+        return client.post(target, data={"relatorio": (BytesIO(contents), "melhoria.pdf"), "_csrf_token": token})
+
+    assert publish(dev).status_code == 422
+    assert triage(app, dev, path, status="concluido", resumo="Filtro entregue.").status_code == 303
+    assert "Publicar PDF" in dev.get(path).text
+    assert "Relatórios de conclusão" not in member.get(path).text
+    assert publish(member).status_code == 403
+    assert publish(dev, token="inválido").status_code == 403
+    assert publish(dev, b"arquivo invalido").status_code == 422
+    assert publish(dev, b"0" * (service.MAX_REPORT_BYTES + 256 * 1024)).status_code == 413
+
+    monkeypatch.setattr(service, "skybox_enabled", lambda: use_skybox)
+    if use_skybox:
+        def unavailable(*args, **kwargs):
+            raise skybox.SkyboxError("Falha simulada no upload.")
+
+        monkeypatch.setattr(service, "upload_file_to_skybox", unavailable)
+        assert publish(dev).status_code == 503
+        with app.app_context():
+            assert ChamadoInternoRelatorio.query.count() == 0
+            assert not ChamadoInterno.query.one().novidade
+
+        def upload(file, remote_path, **kwargs):
+            assert file.mimetype == "application/pdf" and file.stream.read() == pdf
+            assert remote_path.startswith(f"suporte-interno/chamados/{path.rsplit('/', 1)[1]}/")
+            return skybox.build_skybox_marker(remote_path)
+
+        def download(marker, range_header, *, as_attachment):
+            assert skybox.is_skybox_path(marker) and as_attachment
+            return app.response_class(pdf)
+
+        monkeypatch.setattr(service, "upload_file_to_skybox", upload)
+        monkeypatch.setattr(routes, "stream_skybox_file", download)
+
+    published = publish(dev)
+    assert published.status_code == 303 and published.location.endswith("#relatorios-conclusao")
+    with app.app_context():
+        report = ChamadoInternoRelatorio.query.one()
+        assert bool(report.arquivo_path) == use_skybox
+        assert report.dados == (None if use_skybox else pdf)
+        assert ChamadoInterno.query.one().novidade
+        download_url = f"{target}/{report.id}"
+    detail = member.get(path).text
+    assert "Baixar melhoria.pdf" in detail and "Relatório de conclusão publicado" in detail
+    assert "Publicar PDF" not in detail
+    assert peer.get(download_url).status_code == 404
+    assert outsider.get(download_url).status_code == 403
+    for client in (member, dev):
+        response = client.get(download_url)
+        assert response.status_code == 200 and response.data == pdf
+        assert response.mimetype == "application/pdf"
+        assert response.headers["Content-Disposition"] == "attachment; filename=melhoria.pdf"
+        assert "no-store" in response.cache_control
 
 
 def test_two_slots_queue_order_and_planned_suggestions(app):

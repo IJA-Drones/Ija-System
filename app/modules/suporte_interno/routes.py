@@ -4,8 +4,9 @@ import secrets
 from io import BytesIO
 from pathlib import Path
 
-from flask import Blueprint, abort, flash, jsonify, redirect, render_template, request, send_file, session, url_for
+from flask import Blueprint, abort, current_app, flash, jsonify, redirect, render_template, request, send_file, session, url_for
 from flask_login import current_user, login_required
+from requests import RequestException
 from sqlalchemy import case, or_
 from sqlalchemy.orm import joinedload
 from werkzeug.wsgi import get_input_stream
@@ -13,8 +14,10 @@ from werkzeug.wsgi import get_input_stream
 from app.core.errors import _render_error
 from app.modules.configuracoes.service import MAX_IMAGE_BYTES, normalize_image
 from app.shared.csrf_security import CSRF_SESSION_KEY, csrf_token
+from app.shared.file_recovery import FileRecoveryError
+from app.shared.skybox import SkyboxError, SkyboxFileNotFoundError, stream_skybox_file
 from . import service
-from .models import ChamadoInterno, ChamadoInternoEvento, ChamadoInternoImagem
+from .models import ChamadoInterno, ChamadoInternoEvento, ChamadoInternoImagem, ChamadoInternoRelatorio
 
 bp = Blueprint("suporte_interno", __name__, url_prefix="/suporte-interno")
 
@@ -27,6 +30,8 @@ def limitar_formulario(endpoint, values):
         limite = 256 * 1024
         if endpoint == "suporte_interno.novo":
             limite += 2 * MAX_IMAGE_BYTES
+        elif endpoint == "suporte_interno.publicar_relatorio":
+            limite += service.MAX_REPORT_BYTES
         if request.max_content_length is not None:
             limite = min(limite, request.max_content_length)
         request.stream = get_input_stream(request.environ, max_content_length=limite)
@@ -34,11 +39,10 @@ def limitar_formulario(endpoint, values):
 
 @bp.errorhandler(413)
 def formulario_muito_grande(error):
-    mensagem = (
-        "Envie até duas imagens de no máximo 5 MB cada."
-        if request.endpoint == "suporte_interno.novo"
-        else "Reduza o texto enviado e tente novamente."
-    )
+    mensagem = {
+        "suporte_interno.novo": "Envie até duas imagens de no máximo 5 MB cada.",
+        "suporte_interno.publicar_relatorio": "Envie um PDF de no máximo 10 MB.",
+    }.get(request.endpoint, "Reduza o texto enviado e tente novamente.")
     return _render_error(413, "O formulário ultrapassou o limite", mensagem)
 
 
@@ -201,10 +205,15 @@ def _detalhe(ticket, *, erro=None, acao=None, conflito=False, analise=None):
     eventos = ChamadoInternoEvento.query.filter_by(chamado_id=ticket.id)
     if not dev:
         eventos = eventos.filter_by(interno=False)
+    relatorios = []
+    if ticket.status == "concluido":
+        relatorios = ChamadoInternoRelatorio.query.filter_by(chamado_id=ticket.id).order_by(
+            ChamadoInternoRelatorio.id.desc(),
+        ).all()
     return render_template(
         "suporte_interno/detalhe.html", ticket=ticket, eventos=eventos.order_by(ChamadoInternoEvento.id).all(),
         is_owner=ticket.solicitante_id == current_user.id, devs=service.eligible_devs() if dev else [],
-        erro=erro, acao=acao, conflito=conflito, form=request.form, analise=analise,
+        erro=erro, acao=acao, conflito=conflito, form=request.form, analise=analise, relatorios=relatorios,
         transicoes=[ticket.status, *service.TRANSICOES.get(ticket.status, ())],
     )
 
@@ -269,6 +278,47 @@ def triagem(ticket_id):
         return _detalhe(ticket, erro=str(exc), acao="triagem", conflito=conflito), 409 if conflito else 422
     flash("Triagem atualizada.", "success")
     return redirect(url_for(".detalhe", ticket_id=ticket_id), code=303)
+
+
+@bp.post("/chamados/<int:ticket_id>/relatorios")
+def publicar_relatorio(ticket_id):
+    if not service.is_dev(current_user):
+        abort(403)
+    ticket = _chamado_visivel(ticket_id)
+    arquivos = request.files.getlist("relatorio")
+    try:
+        if len(arquivos) != 1:
+            raise ValueError("Selecione um arquivo PDF por envio.")
+        service.publish_report(ticket, current_user, arquivos[0])
+    except (service.ReportStorageError, FileRecoveryError):
+        return _detalhe(ticket, erro="O Skybox está indisponível. Tente publicar o PDF novamente."), 503
+    except service.ConflictError as exc:
+        return _detalhe(ticket, erro=str(exc)), 409
+    except ValueError as exc:
+        return _detalhe(ticket, erro=str(exc)), 422
+    flash("Relatório publicado para o solicitante.", "success")
+    return redirect(url_for(".detalhe", ticket_id=ticket_id, _anchor="relatorios-conclusao"), code=303)
+
+
+@bp.get("/chamados/<int:ticket_id>/relatorios/<int:report_id>")
+def baixar_relatorio(ticket_id, report_id):
+    ticket = _chamado_visivel(ticket_id)
+    if ticket.status != "concluido":
+        abort(404)
+    report = ChamadoInternoRelatorio.query.filter_by(chamado_id=ticket.id, id=report_id).first_or_404()
+    if not report.arquivo_path:
+        return send_file(BytesIO(report.dados), mimetype="application/pdf", as_attachment=True,
+                         download_name=report.nome)
+    try:
+        response = stream_skybox_file(report.arquivo_path, request.headers.get("Range"), as_attachment=True)
+    except SkyboxFileNotFoundError:
+        abort(404)
+    except (SkyboxError, RequestException):
+        current_app.logger.exception("Falha ao baixar relatório %s do Skybox.", report.id)
+        abort(503)
+    response.mimetype = "application/pdf"
+    response.headers.set("Content-Disposition", "attachment", filename=report.nome)
+    return response
 
 
 @bp.get("/anexos/<int:anexo_id>")

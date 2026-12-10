@@ -60,6 +60,23 @@
       </form>
       {% endif %}
     </section>
+    {% if ticket.status == 'concluido' and (is_dev or relatorios) %}
+    <section class="sup-panel sup-pad sup-stack" id="relatorios-conclusao" aria-labelledby="titulo-relatorios">
+      <h2 class="sup-section-title" id="titulo-relatorios">{{ ui.icon('file-earmark-text') }} Relatórios de conclusão</h2>
+      {% for relatorio in relatorios %}
+      <a class="sup-link" href="{{ url_for('suporte_interno.baixar_relatorio', ticket_id=ticket.id, report_id=relatorio.id) }}" download>Baixar {{ relatorio.nome }}</a>
+      {% endfor %}
+      {% if is_dev %}
+      <form class="sup-composer" method="post" enctype="multipart/form-data" action="{{ url_for('suporte_interno.publicar_relatorio', ticket_id=ticket.id) }}">
+        {{ ui.csrf(suporte_csrf) }}
+        <label class="sup-field" for="relatorio-conclusao">PDF para o solicitante (até 10 MB)
+          <input type="file" id="relatorio-conclusao" name="relatorio" accept="application/pdf,.pdf" required>
+        </label>
+        <button type="submit" class="sup-button">{{ ui.icon('send') }} Publicar PDF</button>
+      </form>
+      {% endif %}
+    </section>
+    {% endif %}
     {% if is_dev %}
     <section class="sup-panel sup-pad sup-internal" aria-labelledby="notas">
       <h2 class="sup-section-title" id="notas">{{ ui.icon('lock') }} Notas internas</h2>
