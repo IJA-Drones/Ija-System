@@ -465,13 +465,27 @@ class FinanceiroCentralTests(unittest.TestCase):
         self.assertEqual(edited.location, saved.location)
         self.assertIn("Fornecedor Atualizado", self.client.get(company_list).get_data(as_text=True))
 
+        with self.app.app_context():
+            db.session.add(FornecedorAgro(nome="Fornecedor IJA", documento="11144477735"))
+            db.session.commit()
+        for action in (create_url, edit_url):
+            with self.subTest(duplicate_action=action):
+                duplicate = self.client.post(action, data={"nome": "Nome digitado", "documento": "11144477735"})
+                self.assertEqual(duplicate.status_code, 200)
+                html = duplicate.get_data(as_text=True)
+                self.assertIn("Já existe um fornecedor agro com esse documento.", html)
+                self.assertIn('value="Nome digitado"', html)
+                self.assertIn("Financeiro · Outra Empresa", html)
+        with self.app.app_context():
+            self.assertEqual(FornecedorAgro.query.filter_by(documento="52998224725").one().nome, "Fornecedor Atualizado")
+
         self.login("diretor")
         self.assertEqual(self.client.get(create_url).status_code, 403)
         self.login("financeiro_admin")
         self.assertEqual(self.client.get(f"{legacy_list}/cadastrar?empresa=inexistente").status_code, 404)
         self.assertEqual(self.client.post(delete_url).location, saved.location)
         with self.app.app_context():
-            self.assertEqual(FornecedorAgro.query.count(), 0)
+            self.assertEqual(FornecedorAgro.query.one().nome, "Fornecedor IJA")
 
     def test_agro_dashboard_no_longer_contains_financial_shortcuts(self):
         self.login("diretor")

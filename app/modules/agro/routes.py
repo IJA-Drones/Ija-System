@@ -10,6 +10,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from flask import abort, current_app, flash, g, jsonify, redirect, render_template, request, send_file, send_from_directory, url_for
 from flask_login import current_user, login_required
 from sqlalchemy import or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload, lazyload, selectinload
 from werkzeug.utils import secure_filename
 
@@ -1343,6 +1344,20 @@ def _validate_fornecedor_agro_form(form, *, fornecedor_atual=None):
             errors["documento"] = "Já existe um fornecedor agro com esse documento."
 
     return errors, doc_digits, doc_fmt, cep_digits
+
+
+def _save_fornecedor_agro(fornecedor, errors):
+    db.session.add(fornecedor)
+    try:
+        db.session.commit()
+    except IntegrityError as exc:
+        db.session.rollback()
+        constraint = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
+        if constraint not in {"ix_fornecedores_agro_documento", "fornecedores_agro_documento_key"} and (
+            str(exc.orig) != "UNIQUE constraint failed: fornecedores_agro.documento"
+        ):
+            raise
+        errors["documento"] = "Já existe um fornecedor agro com esse documento."
 
 
 def _validate_banco_agro_form(form, *, banco_atual=None):
@@ -4623,24 +4638,23 @@ def register_routes(bp):
 
         if request.method == "POST":
             errors, doc_digits, doc_fmt, cep_digits = _validate_fornecedor_agro_form(form)
+            if not errors:
+                fornecedor = FornecedorAgro(
+                    prefeitura_id=_active_agro_prefeitura_id(),
+                    documento=doc_digits or None,
+                    nome=form["nome"],
+                    cep=cep_digits or None,
+                    logradouro=form["logradouro"] or None,
+                    numero=form["numero"] or None,
+                    complemento=form["complemento"] or None,
+                    bairro=form["bairro"] or None,
+                    cidade=form["cidade"] or None,
+                    uf=form["uf"] or None,
+                )
+                _save_fornecedor_agro(fornecedor, errors)
             if errors:
                 flash("Corrija os campos destacados do fornecedor agro.", "warning")
                 return render_template("agro_fornecedor_form.html", form=form, errors=errors, modo="novo")
-
-            fornecedor = FornecedorAgro(
-                prefeitura_id=_active_agro_prefeitura_id(),
-                documento=doc_digits or None,
-                nome=form["nome"],
-                cep=cep_digits or None,
-                logradouro=form["logradouro"] or None,
-                numero=form["numero"] or None,
-                complemento=form["complemento"] or None,
-                bairro=form["bairro"] or None,
-                cidade=form["cidade"] or None,
-                uf=form["uf"] or None,
-            )
-            db.session.add(fornecedor)
-            db.session.commit()
 
             documento_msg = f" Documento salvo como {doc_fmt}." if doc_fmt else ""
             flash(f"Fornecedor agro cadastrado com sucesso.{documento_msg}", "success")
@@ -4661,6 +4675,17 @@ def register_routes(bp):
                 form,
                 fornecedor_atual=fornecedor,
             )
+            if not errors:
+                fornecedor.documento = doc_digits or None
+                fornecedor.nome = form["nome"]
+                fornecedor.cep = cep_digits or None
+                fornecedor.logradouro = form["logradouro"] or None
+                fornecedor.numero = form["numero"] or None
+                fornecedor.complemento = form["complemento"] or None
+                fornecedor.bairro = form["bairro"] or None
+                fornecedor.cidade = form["cidade"] or None
+                fornecedor.uf = form["uf"] or None
+                _save_fornecedor_agro(fornecedor, errors)
             if errors:
                 flash("Corrija os campos destacados do fornecedor agro.", "warning")
                 return render_template(
@@ -4670,17 +4695,6 @@ def register_routes(bp):
                     modo="editar",
                     fornecedor=fornecedor,
                 )
-
-            fornecedor.documento = doc_digits or None
-            fornecedor.nome = form["nome"]
-            fornecedor.cep = cep_digits or None
-            fornecedor.logradouro = form["logradouro"] or None
-            fornecedor.numero = form["numero"] or None
-            fornecedor.complemento = form["complemento"] or None
-            fornecedor.bairro = form["bairro"] or None
-            fornecedor.cidade = form["cidade"] or None
-            fornecedor.uf = form["uf"] or None
-            db.session.commit()
 
             documento_msg = f" Documento: {doc_fmt}" if doc_fmt else ""
             flash(f"Fornecedor agro atualizado com sucesso.{documento_msg}", "success")
