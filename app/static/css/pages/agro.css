@@ -698,10 +698,10 @@ body.agro-mode .agro-actions-table-wrap .table-responsive {
   overflow: visible !important;
 }
 
-/* O menu pode abrir fora da tabela, especialmente com apenas um fornecedor. */
-.agro-fornecedores-table-wrap:has(.dropdown-menu.show),
-.agro-fornecedores-table-wrap .table-responsive:has(.dropdown-menu.show),
-.agro-fornecedores-table-wrap tr:has(.dropdown-menu.show) {
+/* O menu pode abrir fora da tabela, especialmente em listas com uma única linha. */
+:is(.agro-clientes-table-wrap, .agro-fornecedores-table-wrap):has(.dropdown-menu.show),
+:is(.agro-clientes-table-wrap, .agro-fornecedores-table-wrap) .table-responsive:has(.dropdown-menu.show),
+:is(.agro-clientes-table-wrap, .agro-fornecedores-table-wrap) tr:has(.dropdown-menu.show) {
   overflow: visible !important;
 }
 

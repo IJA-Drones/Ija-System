@@ -38,8 +38,9 @@
         </div>
       </a>
 
-      {% if (central_ti_ui_guard(['main.agro_cliente_novo'], (can_edit_clientes)) if central_ti_ui_guard is defined else (can_edit_clientes)) %}
-        <a href="{{ url_for('main.agro_cliente_novo') }}" class="btn btn-success btn-sm mt-3 d-inline-flex align-items-center gap-2" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_cliente_novo')) if central_ti_url_allowed is defined else true) else 'false' }}">
+      {% if can_create_cliente %}
+        {% set novo_cliente_url = financeiro_consulta_url('main.agro_cliente_novo') %}
+        <a href="{{ novo_cliente_url }}" class="btn btn-success btn-sm mt-3 d-inline-flex align-items-center gap-2" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(novo_cliente_url) if central_ti_url_allowed is defined else true) else 'false' }}">
           <i class="bi bi-plus-lg"></i> Novo Cliente
         </a>
       {% endif %}

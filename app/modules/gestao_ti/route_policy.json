@@ -511,6 +511,13 @@
       "agro.clientes.criar"
     ]
   },
+  "main.financeiro_empresa_cliente_editar": {
+    "GET": "agro.clientes.editar",
+    "POST": "agro.clientes.editar"
+  },
+  "main.financeiro_empresa_cliente_deletar": {
+    "POST": "agro.clientes.excluir"
+  },
   "main.financeiro_empresa_relacionamentos": {
     "GET": [
       "financeiro.comercial.consultar",

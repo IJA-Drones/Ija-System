@@ -31,6 +31,11 @@ COMPANY_CONSULTATION_ENDPOINTS = {
     "mapeamentos": "main.agro_orcamentos_template_mapeamento",
     "contratos": "main.agro_contratos_listar",
 }
+COMPANY_CLIENT_ENDPOINTS = {
+    "main.agro_cliente_novo": "main.financeiro_empresa_cliente_novo",
+    "main.agro_cliente_editar": "main.financeiro_empresa_cliente_editar",
+    "main.agro_cliente_deletar": "main.financeiro_empresa_cliente_deletar",
+}
 SHARED_SUPPLIER_ENDPOINTS = {
     "main.agro_fornecedores_listar", "main.agro_fornecedor_novo",
     "main.agro_fornecedor_editar", "main.agro_fornecedor_deletar",
@@ -68,6 +73,8 @@ def _consulta_url(endpoint, **values):
         return url_for(endpoint, **values)
     if endpoint == "main.admin_agro":
         return url_for("main.financeiro_empresa", empresa_slug=empresa["slug"])
+    if endpoint in COMPANY_CLIENT_ENDPOINTS:
+        return url_for(COMPANY_CLIENT_ENDPOINTS[endpoint], **{**values, "empresa_slug": empresa["slug"]})
     tipo = next((tipo for tipo, original in COMPANY_CONSULTATION_ENDPOINTS.items() if original == endpoint), None)
     if tipo is None:
         return url_for(endpoint, **values)
@@ -323,6 +330,20 @@ def register_routes(bp):
     def financeiro_empresa_cliente_novo(empresa_slug):
         g.financeiro_empresa = _resolve_empresa(empresa_slug, existing_data=True)
         return current_app.view_functions["main.agro_cliente_novo"]()
+
+    @bp.route("/financeiro/empresas/<empresa_slug>/clientes/<int:cliente_id>/editar", methods=["GET", "POST"],
+              endpoint="financeiro_empresa_cliente_editar")
+    @login_required
+    def financeiro_empresa_cliente_editar(empresa_slug, cliente_id):
+        g.financeiro_empresa = _resolve_empresa(empresa_slug, existing_data=True)
+        return current_app.view_functions["main.agro_cliente_editar"](cliente_id)
+
+    @bp.route("/financeiro/empresas/<empresa_slug>/clientes/<int:cliente_id>/deletar", methods=["POST"],
+              endpoint="financeiro_empresa_cliente_deletar")
+    @login_required
+    def financeiro_empresa_cliente_deletar(empresa_slug, cliente_id):
+        g.financeiro_empresa = _resolve_empresa(empresa_slug, existing_data=True)
+        return current_app.view_functions["main.agro_cliente_deletar"](cliente_id)
 
     @bp.route("/financeiro/empresas/<empresa_slug>/relacionamentos", methods=["GET"], endpoint="financeiro_empresa_relacionamentos")
     @login_required

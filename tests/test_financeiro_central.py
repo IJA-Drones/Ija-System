@@ -720,6 +720,60 @@ class FinanceiroCentralTests(unittest.TestCase):
                     ClienteAgro.query.delete()
                     db.session.commit()
 
+    def test_finance_client_actions_keep_the_selected_company_and_allow_shared_documents(self):
+        self.login("financeiro_admin", trabalha_agro=False)
+        with self.app.app_context():
+            ClienteAgro.__table__.create(db.engine)
+            FornecedorAgro.__table__.create(db.engine)
+            ija = ClienteAgro(nome="Cliente IJA", documento="52998224725")
+            db.session.add(ija)
+            db.session.flush()
+            ija_id = ija.id
+            db.session.commit()
+
+        company = self.client.post("/financeiro/empresas/cadastrar", data={
+            "nome": "Outra Empresa", "razao_social": "Outra Ltda", "cnpj": "11222333000181",
+        }).location
+        slug = company.rsplit("/", 1)[-1]
+        listing_url = f"{company}/clientes"
+        create_url = f"{listing_url}/cadastrar"
+        ija_url = "/financeiro/empresas/ija/clientes"
+        document = "52998224725"
+        form = {"nome": "Cliente da Outra Empresa", "documento": document, "cep": "01001000",
+                "logradouro": "Praça da Sé", "numero": "1", "bairro": "Sé", "cidade": "São Paulo", "uf": "SP"}
+
+        for url in (listing_url, f"{company}/relacionamentos"):
+            self.assertIn(f'href="{create_url}"', self.client.get(url).get_data(as_text=True))
+        self.assertIn("Nenhum cliente encontrado", self.client.get(listing_url).get_data(as_text=True))
+        self.assertIn("Cliente IJA", self.client.get(ija_url).get_data(as_text=True))
+        created = self.client.post(create_url, data=form)
+        self.assertEqual((created.status_code, created.location), (302, listing_url))
+        with self.app.app_context():
+            customer = ClienteAgro.query.filter_by(empresa_slug=slug, documento=document).one()
+            customer_id = customer.id
+            self.assertEqual(customer.prefeitura_id, db.session.get(FinanceiroEmpresaPerfil, slug).prefeitura_id)
+            self.assertEqual(ClienteAgro.query.filter_by(documento=document).count(), 2)
+
+        duplicate = self.client.post(create_url, data=form)
+        self.assertEqual(duplicate.status_code, 200)
+        self.assertIn("Já existe um cliente com esse documento nesta empresa.", duplicate.get_data(as_text=True))
+        edit_url = f"{listing_url}/{customer_id}/editar"
+        self.assertEqual(self.client.get(edit_url).status_code, 403)
+
+        self.login("dev", trabalha_agro=True)
+        listing = self.client.get(f"{listing_url}?q={document}").get_data(as_text=True)
+        self.assertIn(form["nome"], listing)
+        self.assertNotIn("Cliente IJA", listing)
+        self.assertIn(f'href="{edit_url}"', listing)
+        self.assertIn(f'action="{listing_url}/{customer_id}/deletar"', listing)
+        self.assertIn(f'href="{listing_url}"', self.client.get(edit_url).get_data(as_text=True))
+        edited = self.client.post(edit_url, data={**form, "nome": "Cliente atualizado"})
+        self.assertEqual((edited.status_code, edited.location), (302, listing_url))
+        self.assertIn("Cliente atualizado", self.client.get(listing_url).get_data(as_text=True))
+        self.assertNotIn("Cliente atualizado", self.client.get("/agro/clientes").get_data(as_text=True))
+        self.assertEqual(self.client.get(f"{ija_url}/{customer_id}/editar").status_code, 404)
+        self.assertEqual(self.client.post(f"{listing_url}/{ija_id}/deletar").status_code, 404)
+
     def test_finance_client_registration_validates_fields_and_company_access(self):
         self.login(trabalha_agro=False)
         response = self.client.post("/financeiro/empresas/ija/clientes/cadastrar", data={})
@@ -789,7 +843,7 @@ class FinanceiroCentralTests(unittest.TestCase):
             for rule in self.app.url_map.iter_rules():
                 if not rule.endpoint.startswith("main.financeiro_"):
                     continue
-                path = rule.rule.replace("<empresa_slug>", "ija")
+                path = rule.rule.replace("<empresa_slug>", "ija").replace("<int:cliente_id>", "1")
                 for method in rule.methods & {"GET", "POST"}:
                     with self.subTest(path=path, method=method, trabalha_agro=flag):
                         self.assertEqual(self.client.open(path, method=method).status_code, 403)

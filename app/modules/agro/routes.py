@@ -77,7 +77,8 @@ from app.modules.agro.service import (
     build_financeiro_agro_query,
     build_financeiro_agro_saida_query,
     build_fornecedores_agro_query,
-    empresa_fornecedores_slug,
+    clientes_agro_scope,
+    empresa_cadastro_agro_slug,
     fornecedores_agro_scope,
     can_manage_agro_finance_settings,
     build_ordens_servico_agro_query,
@@ -386,15 +387,32 @@ def _require_piloto_agro():
 
 
 def _get_cliente_agro_or_404(cliente_id: int):
-    query = apply_prefeitura_scope(ClienteAgro.query, current_user, ClienteAgro.prefeitura_id)
-    return query.filter(ClienteAgro.id == cliente_id).first_or_404()
+    return clientes_agro_scope(current_user).filter_by(id=cliente_id).first_or_404()
 
 
 def _get_cliente_agro(cliente_id: int | None):
     if not cliente_id:
         return None
-    query = apply_prefeitura_scope(ClienteAgro.query, current_user, ClienteAgro.prefeitura_id)
-    return query.filter(ClienteAgro.id == cliente_id).first()
+    return clientes_agro_scope(current_user).filter_by(id=cliente_id).first()
+
+
+def _cliente_endpoint(acao):
+    prefixo = "main.financeiro_empresa_cliente_" if getattr(g, "financeiro_empresa", None) else "main.agro_cliente_"
+    return prefixo + acao
+
+
+def _can_create_cliente_agro(method="GET"):
+    allowed = can_edit_agro_panel(current_user)
+    if getattr(g, "financeiro_empresa", None):
+        allowed = allowed or can_edit_agro_finance_panel(current_user)
+    return can_access_endpoint(current_user, _cliente_endpoint("novo"), method, legacy=allowed)
+
+
+def _redirect_clientes_agro():
+    empresa = getattr(g, "financeiro_empresa", None)
+    if empresa:
+        return redirect(url_for("main.financeiro_empresa_clientes", empresa_slug=empresa["slug"]))
+    return redirect(url_for("main.agro_clientes_listar"))
 
 
 def _get_fornecedor_agro_or_404(fornecedor_id: int):
@@ -1301,12 +1319,12 @@ def _validate_cliente_agro_form(form, *, cliente_atual=None):
         errors["uf"] = "UF deve ter 2 letras."
 
     if doc_ok:
-        query = ClienteAgro.query.filter(ClienteAgro.documento == doc_digits)
+        empresa_slug = cliente_atual.empresa_slug if cliente_atual is not None else empresa_cadastro_agro_slug()
+        query = ClienteAgro.query.filter_by(empresa_slug=empresa_slug, documento=doc_digits)
         if cliente_atual is not None:
             query = query.filter(ClienteAgro.id != cliente_atual.id)
-        query = apply_prefeitura_scope(query, current_user, ClienteAgro.prefeitura_id)
         if query.first():
-            errors["documento"] = "Já existe um cliente agro com esse documento."
+            errors["documento"] = "Já existe um cliente com esse documento nesta empresa."
 
     return errors, doc_digits, doc_fmt, cep_digits
 
@@ -1336,7 +1354,7 @@ def _validate_fornecedor_agro_form(form, *, fornecedor_atual=None):
         errors["uf"] = "UF deve ter 2 letras."
 
     if doc_ok:
-        empresa_slug = fornecedor_atual.empresa_slug if fornecedor_atual is not None else empresa_fornecedores_slug()
+        empresa_slug = fornecedor_atual.empresa_slug if fornecedor_atual is not None else empresa_cadastro_agro_slug()
         query = FornecedorAgro.query.filter_by(empresa_slug=empresa_slug, documento=doc_digits)
         if fornecedor_atual is not None:
             query = query.filter(FornecedorAgro.id != fornecedor_atual.id)
@@ -1346,18 +1364,19 @@ def _validate_fornecedor_agro_form(form, *, fornecedor_atual=None):
     return errors, doc_digits, doc_fmt, cep_digits
 
 
-def _save_fornecedor_agro(fornecedor, errors):
-    db.session.add(fornecedor)
+def _save_cadastro_agro(cadastro, errors, *, tipo):
+    db.session.add(cadastro)
     try:
         db.session.commit()
     except IntegrityError as exc:
         db.session.rollback()
+        tabela = cadastro.__tablename__
         constraint = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
-        if constraint != "uq_fornecedores_agro_empresa_documento" and (
-            str(exc.orig) != "UNIQUE constraint failed: fornecedores_agro.empresa_slug, fornecedores_agro.documento"
+        if constraint != f"uq_{tabela}_empresa_documento" and (
+            str(exc.orig) != f"UNIQUE constraint failed: {tabela}.empresa_slug, {tabela}.documento"
         ):
             raise
-        errors["documento"] = "Já existe um fornecedor com esse documento nesta empresa."
+        errors["documento"] = f"Já existe um {tipo} com esse documento nesta empresa."
 
 
 def _validate_banco_agro_form(form, *, banco_atual=None):
@@ -4476,12 +4495,11 @@ def register_routes(bp):
             clientes_serializados=[serialize_cliente_agro(cliente) for cliente in clientes],
             filters={"q": q, "page": page, "total": total, "total_pages": total_pages},
             pagination_args=_query_args_without_page(),
-            is_editable=can_edit_agro_panel(current_user),
-            can_create_cliente=(can_access_endpoint(
-                                    current_user, "main.financeiro_empresa_cliente_novo",
-                                    legacy=can_edit_agro_finance_panel(current_user) or can_edit_agro_panel(current_user))
-                                if getattr(g, "financeiro_empresa", None) is not None
-                                else can_edit_agro_panel(current_user)),
+            can_create_cliente=_can_create_cliente_agro(),
+            can_edit_cliente=can_access_endpoint(current_user, _cliente_endpoint("editar"),
+                                                 legacy=can_edit_agro_panel(current_user)),
+            can_delete_cliente=can_access_endpoint(current_user, _cliente_endpoint("deletar"), "POST",
+                                                   legacy=can_edit_agro_panel(current_user)),
         )
 
     @bp.route("/agro/clientes-fornecedores", methods=["GET"], endpoint="agro_clientes_menu")
@@ -4489,55 +4507,49 @@ def register_routes(bp):
     def agro_clientes_menu():
         _require_agro_access()
 
-        clientes_query = apply_prefeitura_scope(ClienteAgro.query, current_user, ClienteAgro.prefeitura_id)
+        clientes_query = clientes_agro_scope(current_user)
         fornecedores_query = fornecedores_agro_scope(current_user)
 
         return render_template(
             "agro_clientes_menu.html",
             total_clientes=clientes_query.count(),
             total_fornecedores=fornecedores_query.count(),
-            can_edit_clientes=can_edit_agro_panel(current_user),
+            can_create_cliente=_can_create_cliente_agro(),
             can_edit_fornecedores=can_edit_agro_fornecedores(current_user),
         )
 
     @bp.route("/agro/clientes/cadastrar", methods=["GET", "POST"], endpoint="agro_cliente_novo")
     @login_required
     def agro_cliente_novo():
-        empresa = getattr(g, "financeiro_empresa", None)
-        if request.endpoint == "main.financeiro_empresa_cliente_novo" and empresa is not None:
-            if not route_access(current_user, can_edit_agro_finance_panel(current_user) or can_edit_agro_panel(current_user)):
-                abort(403)
-        else:
-            _require_agro_edit()
+        if not _can_create_cliente_agro(request.method):
+            abort(403)
 
         errors = {}
         form = _normalize_cliente_form(request.form if request.method == "POST" else {})
 
         if request.method == "POST":
             errors, doc_digits, doc_fmt, cep_digits = _validate_cliente_agro_form(form)
+            if not errors:
+                cliente = ClienteAgro(
+                    prefeitura_id=_active_agro_prefeitura_id(),
+                    empresa_slug=empresa_cadastro_agro_slug(),
+                    documento=doc_digits,
+                    nome=form["nome"],
+                    cep=cep_digits,
+                    logradouro=form["logradouro"],
+                    numero=form["numero"],
+                    complemento=form["complemento"] or None,
+                    bairro=form["bairro"],
+                    cidade=form["cidade"],
+                    uf=form["uf"],
+                )
+                _save_cadastro_agro(cliente, errors, tipo="cliente")
             if errors:
-                flash("Corrija os campos destacados do cliente agro.", "warning")
+                flash("Corrija os campos destacados do cliente.", "warning")
                 return render_template("agro_cliente_form.html", form=form, errors=errors, modo="novo")
 
-            cliente = ClienteAgro(
-                prefeitura_id=_active_agro_prefeitura_id(),
-                documento=doc_digits,
-                nome=form["nome"],
-                cep=cep_digits,
-                logradouro=form["logradouro"],
-                numero=form["numero"],
-                complemento=form["complemento"] or None,
-                bairro=form["bairro"],
-                cidade=form["cidade"],
-                uf=form["uf"],
-            )
-            db.session.add(cliente)
-            db.session.commit()
-
-            flash(f"Cliente agro cadastrado com sucesso. Documento salvo como {doc_fmt}.", "success")
-            if empresa is not None:
-                return redirect(url_for("main.financeiro_empresa_clientes", empresa_slug=empresa["slug"]))
-            return redirect(url_for("main.agro_clientes_listar"))
+            flash(f"Cliente cadastrado com sucesso. Documento salvo como {doc_fmt}.", "success")
+            return _redirect_clientes_agro()
 
         return render_template("agro_cliente_form.html", form=form, errors=errors, modo="novo")
 
@@ -4551,8 +4563,19 @@ def register_routes(bp):
         if request.method == "POST":
             form = _normalize_cliente_form(request.form)
             errors, doc_digits, doc_fmt, cep_digits = _validate_cliente_agro_form(form, cliente_atual=cliente)
+            if not errors:
+                cliente.documento = doc_digits
+                cliente.nome = form["nome"]
+                cliente.cep = cep_digits
+                cliente.logradouro = form["logradouro"]
+                cliente.numero = form["numero"]
+                cliente.complemento = form["complemento"] or None
+                cliente.bairro = form["bairro"]
+                cliente.cidade = form["cidade"]
+                cliente.uf = form["uf"]
+                _save_cadastro_agro(cliente, errors, tipo="cliente")
             if errors:
-                flash("Corrija os campos destacados do cliente agro.", "warning")
+                flash("Corrija os campos destacados do cliente.", "warning")
                 return render_template(
                     "agro_cliente_form.html",
                     form=form,
@@ -4561,19 +4584,8 @@ def register_routes(bp):
                     cliente=cliente,
                 )
 
-            cliente.documento = doc_digits
-            cliente.nome = form["nome"]
-            cliente.cep = cep_digits
-            cliente.logradouro = form["logradouro"]
-            cliente.numero = form["numero"]
-            cliente.complemento = form["complemento"] or None
-            cliente.bairro = form["bairro"]
-            cliente.cidade = form["cidade"]
-            cliente.uf = form["uf"]
-            db.session.commit()
-
-            flash(f"Cliente agro atualizado com sucesso. Documento: {doc_fmt}", "success")
-            return redirect(url_for("main.agro_clientes_listar"))
+            flash(f"Cliente atualizado com sucesso. Documento: {doc_fmt}", "success")
+            return _redirect_clientes_agro()
 
         form = {
             "nome": cliente.nome,
@@ -4596,12 +4608,12 @@ def register_routes(bp):
 
         if cliente.orcamentos:
             flash("Não é possível excluir este cliente porque ele já possui orçamentos vinculados.", "warning")
-            return redirect(url_for("main.agro_clientes_listar"))
+            return _redirect_clientes_agro()
 
         db.session.delete(cliente)
         db.session.commit()
-        flash("Cliente agro removido com sucesso.", "success")
-        return redirect(url_for("main.agro_clientes_listar"))
+        flash("Cliente removido com sucesso.", "success")
+        return _redirect_clientes_agro()
 
     @bp.route("/agro/fornecedores", methods=["GET"], endpoint="agro_fornecedores_listar")
     @login_required
@@ -4641,7 +4653,7 @@ def register_routes(bp):
             if not errors:
                 fornecedor = FornecedorAgro(
                     prefeitura_id=_active_agro_prefeitura_id(),
-                    empresa_slug=empresa_fornecedores_slug(),
+                    empresa_slug=empresa_cadastro_agro_slug(),
                     documento=doc_digits or None,
                     nome=form["nome"],
                     cep=cep_digits or None,
@@ -4652,7 +4664,7 @@ def register_routes(bp):
                     cidade=form["cidade"] or None,
                     uf=form["uf"] or None,
                 )
-                _save_fornecedor_agro(fornecedor, errors)
+                _save_cadastro_agro(fornecedor, errors, tipo="fornecedor")
             if errors:
                 flash("Corrija os campos destacados do fornecedor.", "warning")
                 return render_template("agro_fornecedor_form.html", form=form, errors=errors, modo="novo")
@@ -4686,7 +4698,7 @@ def register_routes(bp):
                 fornecedor.bairro = form["bairro"] or None
                 fornecedor.cidade = form["cidade"] or None
                 fornecedor.uf = form["uf"] or None
-                _save_fornecedor_agro(fornecedor, errors)
+                _save_cadastro_agro(fornecedor, errors, tipo="fornecedor")
             if errors:
                 flash("Corrija os campos destacados do fornecedor.", "warning")
                 return render_template(

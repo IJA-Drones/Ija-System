@@ -5,7 +5,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/components/tables.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/components/forms.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/components/listing.css') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/agro.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/agro.css', v='20261210-clientes') }}">
 {% endblock %}
 
 {% block content %}
@@ -29,7 +29,7 @@
       </a>
 
       {% if can_create_cliente %}
-        {% set novo_cliente_url = url_for('main.financeiro_empresa_cliente_novo', empresa_slug=empresa_financeiro.slug) if empresa_financeiro else url_for('main.agro_cliente_novo') %}
+        {% set novo_cliente_url = financeiro_consulta_url('main.agro_cliente_novo') %}
         <a href="{{ novo_cliente_url }}" class="btn btn-success d-flex align-items-center gap-2" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(novo_cliente_url) if central_ti_url_allowed is defined else true) else 'false' }}">
           <i class="bi bi-plus-lg"></i> Cadastrar cliente
         </a>
@@ -84,7 +84,8 @@
     </div>
   </div>
 
-  <div class="card shadow-sm rounded-4 border-0 overflow-hidden listing-table-wrap agro-actions-table-wrap">
+  {% set show_actions = can_edit_cliente or can_delete_cliente %}
+  <div class="card shadow-sm rounded-4 border-0 overflow-hidden listing-table-wrap agro-actions-table-wrap agro-clientes-table-wrap">
     <div class="card-body p-0">
       <div class="table-responsive">
         <table class="table table-hover align-middle mb-0 listing-table">
@@ -94,7 +95,7 @@
               <th>Cliente</th>
               <th>Documento</th>
               <th>Endereço</th>
-              {% if is_editable %}<th class="col-actions">Ações</th>{% endif %}
+              {% if show_actions %}<th class="col-actions">Ações</th>{% endif %}
             </tr>
           </thead>
           <tbody>
@@ -112,26 +113,32 @@
                   <span class="small d-block">{{ cliente.endereco_completo }}</span>
                 </td>
 
-                {% if is_editable %}
+                {% if show_actions %}
                   <td data-label="Ações" class="listing-cell-actions">
                     <div class="dropup agro-actions-dropdown">
                       <button class="btn btn-outline-secondary agro-actions-trigger" type="button" data-bs-toggle="dropdown" data-bs-offset="0,8" aria-expanded="false" title="Ações">
                         <i class="bi bi-three-dots-vertical"></i>
                       </button>
                       <ul class="dropdown-menu dropdown-menu-end shadow border-0">
+                        {% if can_edit_cliente %}
                         <li>
-                          <a href="{{ url_for('main.agro_cliente_editar', cliente_id=cliente.id) }}" class="dropdown-item py-2" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_cliente_editar', cliente_id=cliente.id)) if central_ti_url_allowed is defined else true) else 'false' }}">
+                          {% set editar_cliente_url = financeiro_consulta_url('main.agro_cliente_editar', cliente_id=cliente.id) %}
+                          <a href="{{ editar_cliente_url }}" class="dropdown-item py-2" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(editar_cliente_url) if central_ti_url_allowed is defined else true) else 'false' }}">
                             <i class="bi bi-pencil-square text-success me-2"></i> Editar
                           </a>
                         </li>
-                        <li><hr class="dropdown-divider"></li>
+                        {% endif %}
+                        {% if can_edit_cliente and can_delete_cliente %}<li><hr class="dropdown-divider"></li>{% endif %}
+                        {% if can_delete_cliente %}
                         <li>
-                          <form class="form-deletar m-0" method="POST" action="{{ url_for('main.agro_cliente_deletar', cliente_id=cliente.id) }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_cliente_deletar', cliente_id=cliente.id), 'POST') if central_ti_url_allowed is defined else true) else 'false' }}">
+                          {% set deletar_cliente_url = financeiro_consulta_url('main.agro_cliente_deletar', cliente_id=cliente.id) %}
+                          <form class="form-deletar m-0" method="POST" action="{{ deletar_cliente_url }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(deletar_cliente_url, 'POST') if central_ti_url_allowed is defined else true) else 'false' }}">
                             <button type="submit" class="dropdown-item py-2 text-danger">
                               <i class="bi bi-trash me-2"></i> Excluir
                             </button>
                           </form>
                         </li>
+                        {% endif %}
                       </ul>
                     </div>
                   </td>
@@ -139,8 +146,8 @@
               </tr>
             {% else %}
               <tr>
-                <td colspan="{{ 5 if is_editable else 4 }}" class="text-center py-5">
-                  <p class="text-muted mb-0">Nenhum cliente agro encontrado com os filtros aplicados.</p>
+                <td colspan="{{ 5 if show_actions else 4 }}" class="text-center py-5">
+                  <p class="text-muted mb-0">Nenhum cliente encontrado com os filtros aplicados.</p>
                 </td>
               </tr>
             {% endfor %}

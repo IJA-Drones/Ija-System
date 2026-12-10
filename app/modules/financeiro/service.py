@@ -84,7 +84,7 @@ def build_financeiro_menu(user, empresa):
     consultas = [
         {"label": "Clientes e Fornecedores", "icon": "bi-people-fill", "endpoint": "main.financeiro_empresa_relacionamentos", "params": {"empresa_slug": empresa["slug"]},
          "collapse_id": "menuRelacionamentosFinanceiro",
-         "active_endpoints": {"main.financeiro_empresa_relacionamentos", "main.financeiro_empresa_clientes", "main.financeiro_empresa_fornecedores", "main.agro_fornecedores_listar", "main.agro_fornecedor_novo", "main.agro_fornecedor_editar"},
+         "active_endpoints": {"main.financeiro_empresa_relacionamentos", "main.financeiro_empresa_clientes", "main.financeiro_empresa_cliente_novo", "main.financeiro_empresa_cliente_editar", "main.financeiro_empresa_fornecedores", "main.agro_fornecedores_listar", "main.agro_fornecedor_novo", "main.agro_fornecedor_editar"},
          "children": [{"label": label, "icon": icon, "endpoint": "main.financeiro_empresa_" + area, "params": {"empresa_slug": empresa["slug"]}}
                       for area, label, icon in (("relacionamentos", "Visão Geral", "bi-grid-1x2-fill"), ("clientes", "Clientes", "bi-people-fill"), ("fornecedores", "Fornecedores", "bi-buildings-fill"))]},
         {"label": "Comercial", "icon": "bi-briefcase", "endpoint": "main.financeiro_empresa_comercial", "params": {"empresa_slug": empresa["slug"]},
