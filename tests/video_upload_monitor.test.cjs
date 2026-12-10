@@ -24,7 +24,7 @@ class Element {
   fire(name, event = {}) { return this.events[name]?.(event); }
 }
 
-function browser() {
+function browser(resume) {
   const nodes = {};
   for (const id of ['videoUploadMonitor', 'monitorRows', 'monitorEmpty', 'monitorUpdated', 'monitorFailure',
     'monitorRefresh', 'monitorSearch', 'monitorFilter', 'monitorActive', 'monitorWaiting', 'monitorInactive', 'monitorErrors', 'monitorSuccess']) {
@@ -37,6 +37,17 @@ function browser() {
   document.createElement = tag => new Element(tag);
   document.createDocumentFragment = () => new Element('fragment');
   const window = new Element('window');
+  if (resume) {
+    for (const id of ['monitorResume', 'monitorResumeFile', 'monitorResumeTitle', 'monitorResumeStatus', 'monitorResumeClose']) {
+      nodes[id] = new Element();
+    }
+    const submit = new Element('button');
+    nodes.monitorResume.querySelector = () => submit;
+    nodes.monitorResume.hidden = true;
+    nodes.monitorResumeFile.focus = () => {};
+    nodes.videoUploadMonitor.dataset.resumeUrl = '/dev/envios-videos/SESSION_ID/retomar';
+    window.SystemVideoQueue = {resume};
+  }
   const requests = [], timers = new Map();
   let timerId = 0;
   vm.runInNewContext(source, {
@@ -159,6 +170,26 @@ test('a paused upload shows duration up to its last activity', async () => {
   const row = b.nodes.monitorRows.children[0];
   assert.match(row.children[3].textContent, /Sem atualização/);
   assert.match(row.children[6].textContent, /11 min 24 s.*Até a última atividade/);
+});
+
+test('the Dev panel attaches the chosen original to the selected paused session', async () => {
+  const calls = [];
+  const b = browser(async (file, url) => calls.push({file, url}));
+  await b.reply(0, payload([
+    item(1, {status:'inactive', queue_state:'waiting'}),
+    item(2, {status:'success', queue_state:'success'}),
+  ]));
+  const [paused, done] = b.nodes.monitorRows.children;
+  const button = paused.children[3].children.find(child => child.tag === 'button');
+  assert.equal(button.textContent, 'Retomar com o arquivo original');
+  assert(!done.children[3].children.some(child => child.tag === 'button'));
+  button.fire('click');
+  assert.equal(b.nodes.monitorResume.hidden, false);
+  const file = {name:'original.mp4'};
+  b.nodes.monitorResumeFile.files = [file];
+  await b.nodes.monitorResume.fire('submit', {preventDefault() {}});
+  assert.deepEqual(calls, [{file, url:'/dev/envios-videos/1/retomar'}]);
+  assert.equal(b.nodes.monitorResumeStatus.textContent, 'Retomada incluída na sua fila de vídeos.');
 });
 
 test('a connected upload with no new parts stays discoverable among ongoing uploads', async () => {

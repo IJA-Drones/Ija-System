@@ -9,6 +9,10 @@
   var refresh = document.getElementById('monitorRefresh');
   var search = document.getElementById('monitorSearch');
   var filter = document.getElementById('monitorFilter');
+  var resumeForm = document.getElementById('monitorResume');
+  var resumeFile = document.getElementById('monitorResumeFile');
+  var resumeStatus = document.getElementById('monitorResumeStatus');
+  var selectedResume, verifying = false;
   var items = [], busy = false, timer, stopped = false, controller;
   var labels = {
     waiting: ['Na fila', 'bg-secondary'], active: ['Recebendo vídeo', 'bg-primary'],
@@ -73,6 +77,23 @@
       detail(status, item.message);
       detail(status, item.error, 'monitor-error');
       detail(status, item.notice, 'monitor-notice');
+      if (resumeForm && item.status === 'inactive' && ['active', 'waiting'].includes(item.queue_state)
+          && Number.isFinite(item.received_bytes)) {
+        var resume = element('button', 'Retomar com o arquivo original', 'btn btn-outline-primary btn-sm mt-2');
+        resume.type = 'button';
+        resume.addEventListener('click', function () {
+          if (verifying) return;
+          selectedResume = item;
+          resumeForm.hidden = false;
+          resumeFile.value = '';
+          document.getElementById('monitorResumeTitle').textContent = 'Selecione o original da OS ' + item.os_id;
+          resumeStatus.textContent = item.received_bytes
+            ? 'O arquivo será comparado com as partes gravadas.'
+            : 'Este envio ainda está em 0 MB. Selecione o arquivo original para enviar o vídeo inteiro.';
+          resumeFile.focus();
+        });
+        status.appendChild(resume);
+      }
       row.appendChild(status);
       var progress = element('td', undefined, 'monitor-progress');
       progress.appendChild(element('span', item.progress_label));
@@ -166,6 +187,31 @@
     }
   }
   refresh.addEventListener('click', load);
+  if (resumeForm) {
+    var closeResume = document.getElementById('monitorResumeClose');
+    var submitResume = resumeForm.querySelector('button[type="submit"]');
+    closeResume.addEventListener('click', function () { resumeForm.hidden = true; selectedResume = null; });
+    resumeForm.addEventListener('submit', async function (event) {
+      event.preventDefault();
+      if (verifying || !selectedResume || !resumeFile.files.length) return;
+      verifying = true;
+      resumeFile.disabled = submitResume.disabled = closeResume.disabled = true;
+      resumeStatus.textContent = 'Verificando o arquivo original…';
+      try {
+        var url = root.dataset.resumeUrl.replace('SESSION_ID', encodeURIComponent(selectedResume.id));
+        await window.SystemVideoQueue.resume(resumeFile.files[0], url);
+        resumeStatus.textContent = 'Retomada incluída na sua fila de vídeos.';
+        selectedResume = null;
+        resumeFile.value = '';
+        load();
+      } catch (error) {
+        resumeStatus.textContent = error.message;
+      } finally {
+        verifying = false;
+        resumeFile.disabled = submitResume.disabled = closeResume.disabled = false;
+      }
+    });
+  }
   search.addEventListener('input', render);
   filter.addEventListener('change', render);
   document.addEventListener('visibilitychange', function () {

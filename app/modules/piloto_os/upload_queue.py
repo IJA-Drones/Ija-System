@@ -107,9 +107,35 @@ class UploadQueue:
         with self.connection() as conn:
             conn.execute("UPDATE tickets SET state='processing',job_id=?,seen=? WHERE id=?", (job_id, time.time(), sid))
 
-    def poll(self, sid):
+    def take_over(self, sid, user_id, client_id):
+        with self.connection() as conn:
+            ticket = conn.execute('SELECT * FROM tickets WHERE id=?', (sid,)).fetchone()
+            if not ticket or ticket['job_id'] or ticket['state'] not in {'active', 'waiting'}:
+                return False
+            if ticket['user_id'] == user_id and ticket['client_id'] == client_id:
+                return True
+            recent = time.time() - LEASE_SECONDS
+            if ticket['seen'] >= recent:
+                return False
+            concurrent = conn.execute("""SELECT 1 FROM tickets WHERE id<>? AND (
+                (user_id=? AND client_id=?) OR
+                (os_id=? AND (state='processing' OR (state IN ('active','waiting') AND seen>=?)))
+                ) LIMIT 1""", (sid, user_id, client_id, ticket['os_id'], recent)).fetchone()
+            if concurrent:
+                return False
+            conn.execute("UPDATE tickets SET user_id=?, client_id=?, state='waiting', seen=? WHERE id=?",
+                         (user_id, client_id, time.time(), sid))
+            return True
+
+    def poll(self, sid, *, user_id=None):
         now = time.time()
         with self.connection() as conn:
+            if user_id is not None:
+                owner = conn.execute('SELECT user_id FROM tickets WHERE id=?', (sid,)).fetchone()
+                if owner is None:
+                    return None
+                if owner['user_id'] != user_id:
+                    raise PermissionError('video_upload_owner')
             # A processing ticket owns a slot until the worker (or recovery)
             # records an outcome. Its heartbeat is for visibility only.
             conn.execute("UPDATE tickets SET state='waiting' WHERE state='active' AND seen<?", (now - LEASE_SECONDS,))
@@ -140,7 +166,7 @@ class UploadQueue:
             return result
 
     @contextmanager
-    def operation(self, sid, blocking=False):
+    def operation(self, sid, blocking=False, *, renew=True):
         """Serialize a session's chunks/finalization across processes and tabs."""
         path = os.path.join(self.root, 'video_operations')
         os.makedirs(path, exist_ok=True)
@@ -149,6 +175,9 @@ class UploadQueue:
                 fcntl.flock(handle, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
             except BlockingIOError:
                 raise RuntimeError('video_upload_busy')
+            if not renew:
+                yield
+                return
             stop = threading.Event()
             self.touch(sid)
 

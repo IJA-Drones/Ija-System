@@ -2,6 +2,7 @@ from app.shared.edit_control import EditConflict
 from sqlalchemy.orm.exc import StaleDataError
 from app.modules.gestao_ti.permissions import route_access
 from app.modules.gestao_ti.permissions import active_configuration, can_manage_os_media
+import hashlib
 import json
 import mimetypes
 import os
@@ -28,7 +29,7 @@ from sqlalchemy.orm import lazyload
 from werkzeug.exceptions import HTTPException
 from werkzeug.utils import secure_filename
 
-from app.modules.piloto_os.upload_queue import UploadQueue, QUEUE_MESSAGE
+from app.modules.piloto_os.upload_queue import UploadQueue, QUEUE_MESSAGE, LEASE_SECONDS
 from app.extensions import db, scheduler
 from app.models import OrdemServico, Solicitacao
 from app.modules.piloto_checklists.lembretes import lembrete_pendente_na_home
@@ -77,6 +78,7 @@ MEDIA_UNEXPECTED_ERROR_MESSAGE = (
     "Tente novamente em instantes."
 )
 VIDEO_BACKGROUND_UPLOAD_CHUNK_SIZE_BYTES = 1024 * 1024
+VIDEO_BROWSER_PART_BYTES = 16 * 1024 * 1024
 VIDEO_UPLOAD_EXTENSIONS = {"mp4", "mov", "webm", "m4v", "lrf"}
 VIDEO_UPLOAD_FORMAT_MESSAGE = "Formatos aceitos: MP4, MOV, WEBM, M4V e LRF/DJI."
 VIDEO_BACKGROUND_UPLOAD_LOCK = threading.Lock()
@@ -670,17 +672,19 @@ def _queued_video_operation(fn):
     @wraps(fn)
     def guarded(session_id, **kwargs):
         session = _get_video_upload_session(session_id)
+        queue = _upload_queue()
+        ticket = queue.get(session_id) if os.path.isfile(queue.path) else None
+        if ticket and ticket['user_id'] != current_user.id:
+            abort(403)
         if not session:
-            ticket = _upload_queue().get(session_id) if os.path.isfile(os.path.join(_video_upload_root(), 'video_admission.sqlite')) else None
-            if ticket and ticket['user_id'] == current_user.id and ticket.get('job_id') and fn.__name__ == 'video_upload_session_complete':
+            if ticket and ticket.get('job_id') and fn.__name__ == 'video_upload_session_complete':
                 return jsonify(success=True, job_id=ticket['job_id'], os_id=ticket['os_id']), 202
             return _missing_video_upload_session(session_id)
-        if session.get('user_id') != current_user.id:
-            abort(403)
-        queue = _upload_queue()
         try:
             with queue.operation(session_id):
-                ticket = queue.poll(session_id)
+                ticket = _poll_owned_video_upload(queue, session_id)
+                if not ticket:
+                    return _missing_video_upload_session(session_id)
                 if ticket['state'] == 'waiting':
                     return jsonify(**_queue_response(ticket), code='video_upload_queued'), 409
                 if ticket['state'] == 'error':
@@ -695,6 +699,28 @@ def _queued_video_operation(fn):
                 raise
             return jsonify(success=False, code='video_upload_busy', error='Uma parte deste vídeo ainda está sendo recebida. Aguarde.'), 409
     return guarded
+
+
+def _poll_owned_video_upload(queue, session_id):
+    try:
+        return queue.poll(session_id, user_id=current_user.id)
+    except PermissionError:
+        abort(403)
+
+
+def _video_resume_manifest(session):
+    total = session['total_bytes']
+    part_size = VIDEO_BROWSER_PART_BYTES
+    if session['total_chunks'] != (total + part_size - 1) // part_size:
+        raise ValueError('Este envio usa um tamanho de parte incompatível com a retomada pelo painel.')
+    received = session.get('received_chunks', [])
+    sizes = session.get('chunk_sizes', {})
+    for index in received:
+        expected = min(part_size, total - index * part_size)
+        if index < 0 or expected <= 0 or sizes.get(str(index)) != expected:
+            raise ValueError('As partes registradas deste envio estão inconsistentes.')
+    return dict(session_id=session['id'], os_id=session['os_id'], total_bytes=total,
+                part_size=part_size, received_chunks=received)
 
 
 def _queued_legacy_video(fn):
@@ -1486,6 +1512,64 @@ def register_routes(bp):
         response.headers['Cache-Control'] = 'private, no-store'
         return response
 
+    @bp.route('/dev/envios-videos/<session_id>/retomar', methods=['GET', 'POST'], endpoint='dev_video_upload_resume')
+    @login_required
+    def dev_video_upload_resume(session_id):
+        if not is_dev_user(current_user):
+            abort(403)
+        if not re.fullmatch(r'[0-9a-f]{32}', session_id):
+            abort(404)
+        queue = _upload_queue()
+        if not os.path.isfile(queue.path):
+            return _missing_video_upload_session(session_id)
+        unavailable = 'Este envio já voltou a ficar ativo ou tem outro vídeo em andamento na mesma OS.'
+        try:
+            with queue.operation(session_id, renew=False):
+                ticket = queue.get(session_id)
+                session = _get_video_upload_session(session_id)
+                if not ticket or not session:
+                    return _missing_video_upload_session(session_id)
+                if ticket['state'] not in {'active', 'waiting'} or ticket.get('job_id'):
+                    return _media_error_response(unavailable, 409)
+                already_taken = ticket['user_id'] == current_user.id and ticket['client_id'] == session_id
+                if not already_taken and ticket['seen'] >= time.time() - LEASE_SECONDS:
+                    return _media_error_response(unavailable, 409)
+                _build_upload_context(ticket['os_id'])
+                manifest = _video_resume_manifest(session)
+                if request.method == 'POST':
+                    proof = request.get_json(silent=True)
+                    if not isinstance(proof, dict) or proof.get('size') != manifest['total_bytes']:
+                        return _media_error_response('Selecione o arquivo original com o mesmo tamanho do vídeo registrado.', 400)
+                    hashes = proof.get('hashes')
+                    received = manifest['received_chunks']
+                    if not isinstance(hashes, dict) or hashes.keys() != {str(index) for index in received}:
+                        return _media_error_response('As partes do envio mudaram. Selecione o arquivo novamente.', 409)
+                    if not received and secure_filename(str(proof.get('name') or '')) != session['original_name']:
+                        return _media_error_response('Selecione o original com o nome registrado no envio.', 400)
+                    for index in received:
+                        digest = hashes[str(index)]
+                        if not isinstance(digest, str) or not re.fullmatch(r'[0-9a-f]{64}', digest):
+                            return _media_error_response('A verificação das partes está incompleta.', 400)
+                        with open(_video_upload_chunk_file_path(session_id, index), 'rb') as part:
+                            if (os.fstat(part.fileno()).st_size != session['chunk_sizes'][str(index)]
+                                    or hashlib.file_digest(part, 'sha256').hexdigest() != digest):
+                                return _media_error_response('O arquivo selecionado difere das partes já gravadas.', 409)
+                    if not queue.take_over(session_id, current_user.id, session_id):
+                        return _media_error_response(unavailable, 409)
+                response = jsonify(success=True, **manifest)
+                response.headers['Cache-Control'] = 'no-store'
+                return response
+        except PilotoOsError as exc:
+            return _media_error_response(str(exc), 403)
+        except ValueError as exc:
+            return _media_error_response(str(exc), 409)
+        except FileNotFoundError:
+            return _media_error_response('Uma das partes gravadas está indisponível no servidor.', 409)
+        except RuntimeError as exc:
+            if str(exc) != 'video_upload_busy':
+                raise
+            return _media_error_response('Este envio está sendo usado. Aguarde e tente novamente.', 409)
+
     @bp.route("/piloto/os", methods=["GET"], endpoint="piloto_os")
     @login_required
     def piloto_os():
@@ -1884,7 +1968,7 @@ def register_routes(bp):
                 if existing['os_id'] != os_id:
                     abort(403)
                 _build_upload_context(os_id)
-                return jsonify(_queue_response(_upload_queue().poll(existing['id']))), 200
+                return jsonify(_queue_response(_poll_owned_video_upload(_upload_queue(), existing['id']))), 200
             return _init_queued_video(os_id, client_id)
 
     def _init_queued_video(os_id, client_id):
@@ -1964,7 +2048,7 @@ def register_routes(bp):
             abort(403)
         try:
             with queue.operation(session_id):
-                ticket = queue.poll(session_id)
+                ticket = _poll_owned_video_upload(queue, session_id)
                 if ticket['state'] == 'processing':
                     return _media_error_response('O vídeo ainda está em processamento. Aguarde a conclusão antes de tentar novamente.', 409)
                 if ticket['state'] == 'success':
@@ -1990,7 +2074,7 @@ def register_routes(bp):
             return _missing_video_upload_session(session_id)
         if ticket['user_id'] != current_user.id:
             abort(403)
-        ticket = queue.poll(session_id)
+        ticket = _poll_owned_video_upload(queue, session_id)
         result = _queue_response(ticket)
         session = _get_video_upload_session(session_id)
         if session:
@@ -2020,10 +2104,6 @@ def register_routes(bp):
         session = _get_video_upload_session(session_id)
         if not session:
             return _missing_video_upload_session(session_id)
-
-        current_user_id = getattr(current_user, "id", None)
-        if session.get("user_id") != current_user_id and getattr(current_user, "tipo_usuario", None) not in ADMIN_PANEL_VIEW_TYPES:
-            abort(403)
 
         total_chunks = int(session.get("total_chunks") or 0)
         if chunk_index < 0 or chunk_index >= total_chunks:
@@ -2089,10 +2169,6 @@ def register_routes(bp):
         if not session:
             return _missing_video_upload_session(session_id)
 
-        current_user_id = getattr(current_user, "id", None)
-        if session.get("user_id") != current_user_id and getattr(current_user, "tipo_usuario", None) not in ADMIN_PANEL_VIEW_TYPES:
-            abort(403)
-
         try:
             expected_chunks = list(range(int(session.get("total_chunks") or 0)))
             received_chunks = sorted(int(item) for item in (session.get("received_chunks") or []))
@@ -2119,7 +2195,7 @@ def register_routes(bp):
 
             job_id = _create_video_upload_job(
                 os_id=int(session["os_id"]),
-                user_id=session.get("user_id"),
+                user_id=current_user.id,
                 file_name=session["file_name"],
                 original_name=session.get("original_name") or session["file_name"],
                 content_type=session.get("content_type"),

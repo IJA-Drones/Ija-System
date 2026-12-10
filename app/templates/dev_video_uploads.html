@@ -5,7 +5,8 @@
 {% endblock %}
 {% block content %}
 <div class="container-fluid py-4 video-monitor" id="videoUploadMonitor"
-     data-url="{{ url_for('main.dev_video_uploads_data') }}">
+     data-url="{{ url_for('main.dev_video_uploads_data') }}"
+     data-resume-url="{{ url_for('main.dev_video_upload_resume', session_id='SESSION_ID') }}">
   <div class="d-flex flex-wrap align-items-start justify-content-between gap-3 mb-4">
     <div>
       <span class="badge bg-primary mb-2">DEV · Acompanhamento</span>
@@ -48,6 +49,13 @@
       </div>
       <p class="small text-muted mt-3 mb-0" id="monitorUpdated" role="status" aria-live="polite">Carregando envios…</p>
       <div class="alert alert-warning mt-3 mb-0" id="monitorFailure" role="alert" hidden></div>
+      <form id="monitorResume" class="border rounded p-3 mt-3" hidden>
+        <label class="form-label" id="monitorResumeTitle" for="monitorResumeFile">Selecione o vídeo original</label>
+        <input class="form-control mb-2" type="file" id="monitorResumeFile" accept=".mp4,.mov,.webm,.m4v,.lrf" required>
+        <button class="btn btn-primary btn-sm" type="submit">Verificar e retomar</button>
+        <button class="btn btn-outline-secondary btn-sm" id="monitorResumeClose" type="button">Fechar</button>
+        <p class="small mt-2 mb-0" id="monitorResumeStatus" role="status"></p>
+      </form>
     </div>
     <div class="table-responsive">
       <table class="table align-middle mb-0 video-monitor-table">
@@ -67,5 +75,5 @@
 </div>
 {% endblock %}
 {% block scripts %}
-<script src="{{ url_for('static', filename='js/dev-video-uploads.js', v='20261210b') }}" defer></script>
+<script src="{{ url_for('static', filename='js/dev-video-uploads.js', v='20261210c') }}" defer></script>
 {% endblock %}

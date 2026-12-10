@@ -125,6 +125,23 @@ test('manual retry reuses a resumable session and only restarts a terminal failu
   assert.notEqual(restarted.clientId, 'original');
 });
 
+test('a handover never restarts a missing or failed session from zero', async () => {
+  const f = fixture();
+  const item = f.items.get('local');
+  Object.assign(item, {sessionId:'existing', resumed:true});
+  const missing = Object.assign(new Error('Sessão perdida'), {status:404, code:'video_upload_session_missing'});
+  f.api.status = async () => {throw missing;};
+  await step(f.runner());
+  assert.equal(item.state, 'error');
+  assert.equal(f.initCount, 0);
+  await assert.rejects(retryUpload(item, f.api), /Sessão perdida/);
+  await assert.rejects(retryUpload(item, {
+    status: async () => ({status:'error', error:'Envio encerrado'}),
+    cancel: async () => assert.fail('A retomada não deve descartar a sessão antiga'),
+  }), /Envio encerrado/);
+  assert(f.files.has(item.id));
+});
+
 test('waiting message is exact and a waiter sends no bytes',async()=>{
   const f=fixture();f.setState('waiting');await step(f.runner());assert.deepEqual(f.calls,[]);
   assert.equal(f.items.get('local').message,'Seu vídeo está na posição 2 da fila. O envio começará automaticamente quando houver uma vaga. Você pode continuar usando o Sistema. Mantenha o Sistema aberto.');

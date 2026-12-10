@@ -1,5 +1,6 @@
 """Global developer monitoring must be observational, including expired leases."""
 from datetime import date, time as daytime
+from hashlib import sha256
 import json
 from pathlib import Path
 import sqlite3
@@ -111,6 +112,54 @@ def test_empty_monitor_does_not_create_upload_storage(app):
     assert response.json['items'] == []
     assert response.json['counts'] == dict(active=0, waiting=0, inactive=0, errors=0, success=0)
     assert not Path(app.instance_path).exists()
+
+
+def test_dev_resume_verifies_original_and_only_sends_missing_parts(app, monkeypatch):
+    monkeypatch.setattr(routes, '_build_upload_context', lambda os_id: {'os_id': os_id})
+    queued_jobs = []
+    monkeypatch.setattr(routes, '_submit_video_upload_job', lambda _app, job_id: queued_jobs.append(job_id))
+    monkeypatch.setattr(routes, '_validate_uploaded_video_file', lambda *args: None)
+    first = b'a' * routes.VIDEO_BROWSER_PART_BYTES
+    tail = b'end'
+    total = len(first) + len(tail)
+    with app.app_context():
+        sid = routes._create_video_upload_session(
+            os_id=1, user_id=2, file_name='video.mp4', original_name='original.mp4',
+            content_type='video/mp4', total_bytes=total, total_chunks=2,
+        )['id']
+    pilot = client(app, 2)
+    dev = client(app, 1)
+    session_url = f'/api/video-upload-sessions/{sid}'
+    resume_url = f'{PAGE}/{sid}/retomar'
+    assert pilot.put(f'{session_url}/chunks/0', data=first).status_code == 200
+    proof = {'size': total, 'name': 'original.mp4', 'hashes': {'0': sha256(first).hexdigest()}}
+    assert pilot.post(resume_url, json=proof).status_code == 403
+    assert dev.post(resume_url, json=proof).status_code == 409
+
+    queue = UploadQueue(app.instance_path)
+    with queue.connection() as conn:
+        conn.execute('UPDATE tickets SET seen=0 WHERE id=?', (sid,))
+    before = queue.get(sid)
+    manifest = dev.get(resume_url)
+    assert manifest.json['received_chunks'] == [0]
+    assert manifest.json['total_bytes'] == total
+    assert dev.post(resume_url, json={**proof, 'hashes': {'0': '0' * 64}}).status_code == 409
+    assert queue.get(sid) == before
+
+    assert dev.post(resume_url, json=proof).status_code == 200
+    assert dev.post(resume_url, json=proof).status_code == 200
+    assert pilot.get(f'{session_url}/status').status_code == 403
+    assert pilot.post(f'{session_url}/cancel').status_code == 403
+    assert pilot.put(f'{session_url}/chunks/1', data=tail).status_code == 403
+    assert dev.get(f'{session_url}/status').json['received_chunks'] == [0]
+    assert dev.put(f'{session_url}/chunks/1', data=tail).status_code == 200
+    assert dev.post(f'{session_url}/complete').status_code == 202
+    assert len(queued_jobs) == 1
+    with app.app_context():
+        job = routes._get_video_upload_job(queued_jobs[0])
+        assert job['user_id'] == 1
+        assert Path(job['temp_path']).read_bytes() == first + tail
+    assert dev.get(resume_url).status_code == 409
 
 
 def test_all_pilots_fifo_progress_and_errors_without_mutating_any_upload(app, monkeypatch):

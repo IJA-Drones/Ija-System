@@ -58,9 +58,11 @@
         if (state.status !== 'error') {
           return {state:'paused', nextAt:0, message:'Consultando as partes já recebidas para retomar o envio.'};
         }
+        if (item.resumed) throw new Error(state.error || 'Este envio foi encerrado no servidor.');
         await api.cancel(item.sessionId);
       } catch (error) {
         if (error.code !== missingSessionCode) throw error;
+        if (item.resumed) throw error;
       }
     }
     return {sessionId:null, clientId:newId(), state:'waiting', completionRequested:false,
@@ -147,7 +149,7 @@
         }
       } catch (error) {
         if (stopped) return;
-        if (error.code === missingSessionCode && !item.completionRequested && (item.restarts || 0) < 2) {
+        if (error.code === missingSessionCode && !item.resumed && !item.completionRequested && (item.restarts || 0) < 2) {
           // A missing temporary session cannot be resumed. Keep the source and
           // explicitly restart only this known-lost session with a fresh ID.
           await report(item.id, {sessionId: null, clientId: newId(), restarts:(item.restarts || 0) + 1, state: 'waiting', progress: 0,
@@ -175,7 +177,7 @@
         try {
           const items = (await store.list()).sort((a,b) => (a.localOrder || a.createdAt || 0) - (b.localOrder || b.createdAt || 0));
           for (const item of items) {
-            if (running.has(item.id) || ['success', 'error'].includes(item.state) || item.nextAt > Date.now()) continue;
+            if (running.has(item.id) || ['success', 'error', 'verifying'].includes(item.state) || item.nextAt > Date.now()) continue;
             if (await store.claim(item.id, owner, tabId)) {
               running.add(item.id);
               void step(item);
@@ -252,7 +254,8 @@
   };
   async function json(url, options = {}) {
     const controller = new AbortController(); requests.add(controller);
-    const timer = setTimeout(() => controller.abort(), options.method === 'POST' && url.endsWith('/complete') ? 180000 : 30000);
+    const longPost = options.method === 'POST' && /\/(complete|retomar)$/.test(url);
+    const timer = setTimeout(() => controller.abort(), longPost ? 180000 : 30000);
     try {
       const response = await fetch(url, {...options, signal: controller.signal, cache: 'no-store',
         headers: {'Accept': 'application/json', 'X-CSRFToken': csrf(), 'X-Video-Queue': '1', ...options.headers}});
@@ -338,25 +341,69 @@
     wake: () => setTimeout(() => runner.tick().catch(() => {}), 0),
     activity: () => document.dispatchEvent(new Event('ija:video-upload-progress')),
     completed: payload => window.dispatchEvent(new CustomEvent('ija:video-upload-complete', {detail: payload}))});
+  async function saveLocalVideo(file, osId, details) {
+    if (!file?.size) throw new Error('Selecione um vídeo válido antes de enviar.');
+    let duplicate = false;
+    await transaction(['items','files'], 'readwrite', (tx) => {
+      const table = tx.objectStore('items');
+      const files = tx.objectStore('files');
+      table.getAll().onsuccess = e => {
+        const now = Date.now();
+        const previous = e.target.result.find(item => item.id === details.id);
+        const replaceDraft = previous?.state === 'verifying' && (previous.tabId === tabId || previous.leaseUntil < now);
+        duplicate = e.target.result.some(item => Number(item.osId) === Number(osId) && item.state !== 'success'
+          && !(item.id === details.id && replaceDraft));
+        if (duplicate) { tx.abort(); return; }
+        const localOrder = e.target.result.reduce((max, item) => Math.max(max, item.localOrder || 0), 0) + 1;
+        table.put({localOrder, userId, osId:Number(osId), name:file.name, type:file.type || 'application/octet-stream',
+          size:file.size, createdAt:now, progress:0, ...details});
+        files.put(file, details.id);
+      };
+    }).catch(() => { throw new Error(duplicate ? 'Já existe um vídeo pendente para esta OS neste navegador.' : 'Não foi possível guardar o vídeo neste aparelho. Verifique o espaço disponível.'); });
+    if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
+  }
+
   window.SystemVideoQueue = {
     async enqueue(file, osId, editHeaders = {}) {
-      if (!file?.size) throw new Error('Selecione um vídeo válido antes de enviar.');
       const id = newId();
-      let duplicate = false;
-      await transaction(['items','files'], 'readwrite', (tx) => {
-        const table = tx.objectStore('items');
-        table.getAll().onsuccess = e => {
-          duplicate = e.target.result.some(item => Number(item.osId) === Number(osId) && item.state !== 'success');
-          if (duplicate) { tx.abort(); return; }
-          const localOrder = e.target.result.reduce((max, item) => Math.max(max, item.localOrder || 0), 0) + 1;
-          table.put({id, clientId:id, localOrder, userId, osId:Number(osId), name:file.name, type:file.type || 'application/octet-stream', size:file.size,
-            editHeaders, createdAt:Date.now(), state:'waiting', progress:0, message:'Vídeo salvo neste aparelho. Consultando uma vaga para envio.'});
-          tx.objectStore('files').put(file, id);
-        };
-      }).catch(() => { throw new Error(duplicate ? 'Já existe um vídeo pendente para esta OS. Acompanhe o painel de vídeos.' : 'Não foi possível guardar o vídeo neste aparelho. Verifique o espaço disponível e tente novamente. O envio ainda não começou; mantenha o arquivo original.'); });
-      // Best effort only: success here depends on the completed IndexedDB transaction.
-      if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
+      await saveLocalVideo(file, osId, {id, clientId:id, editHeaders, state:'waiting',
+        message:'Vídeo salvo neste aparelho. Consultando uma vaga para envio.'});
       await render(); void runner.tick(); return id;
+    },
+    async resume(file, url) {
+      const manifest = await json(url);
+      if (file.size !== manifest.total_bytes || manifest.part_size !== CHUNK_BYTES) {
+        throw new Error('O tamanho do arquivo não corresponde ao vídeo registrado.');
+      }
+      const hashes = {};
+      for (const index of manifest.received_chunks) {
+        const start = index * CHUNK_BYTES;
+        const hash = await crypto.subtle.digest('SHA-256', await file.slice(start, start + CHUNK_BYTES).arrayBuffer());
+        hashes[index] = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+      }
+      const sid = manifest.session_id, id = 'resume-' + sid;
+      const attempt = newId();
+      await saveLocalVideo(file, manifest.os_id, {id, clientId:sid, sessionId:sid, resumed:true,
+        state:'verifying', owner:attempt, tabId, leaseUntil:Date.now() + 120000,
+        message:'Verificando as partes gravadas no servidor.'});
+      try {
+        await json(url, {method:'POST', headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({size:file.size, name:file.name, hashes})});
+        await mutate(id, (item, table) => {
+          if (item.owner === attempt) table.put({...item, owner:null, leaseUntil:0, state:'waiting',
+            message:'Arquivo verificado. Consultando as partes restantes.'});
+        });
+      } catch (error) {
+        await transaction(['items','files'], 'readwrite', tx => {
+          const table = tx.objectStore('items'), entry = table.get(id);
+          entry.onsuccess = () => {
+            if (entry.result?.owner !== attempt) return;
+            table.delete(id); tx.objectStore('files').delete(id);
+          };
+        });
+        throw error;
+      }
+      await render(); void runner.tick();
     },
     list: store.list,
   };
