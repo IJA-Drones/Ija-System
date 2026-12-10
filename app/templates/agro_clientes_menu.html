@@ -58,7 +58,7 @@
             </div>
           </div>
           <div class="mt-3 d-flex align-items-center text-primary small fw-bold">
-            <span>Ver fornecedores {{ 'da empresa' if empresa_financeiro else 'do agro' }}</span>
+            <span>Ver fornecedores{% if empresa_financeiro %} da empresa{% endif %}</span>
             <i class="bi bi-arrow-right ms-2"></i>
           </div>
         </div>

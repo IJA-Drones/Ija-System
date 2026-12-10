@@ -434,7 +434,10 @@ class FinanceiroCentralTests(unittest.TestCase):
 
         for path in (company_list, f"{company}/relacionamentos"):
             self.assertIn(f'href="{create_url}"', self.client.get(path).get_data(as_text=True))
-        self.assertIn("Financeiro · Outra Empresa", self.client.get(create_url).get_data(as_text=True))
+        create_form = self.client.get(create_url).get_data(as_text=True)
+        self.assertIn("Financeiro · Outra Empresa", create_form)
+        self.assertIn("Cadastrar fornecedor", create_form)
+        self.assertNotIn("Cadastrar fornecedor do Agro", create_form)
 
         invalid = self.client.post(create_url, data={"nome": "Fornecedor Outra Empresa"})
         self.assertIn("Informe o documento do fornecedor", invalid.get_data(as_text=True))
@@ -456,6 +459,9 @@ class FinanceiroCentralTests(unittest.TestCase):
         self.assertIn("Fornecedor Outra Empresa", listing)
         self.assertIn(f'href="{edit_url}"', listing)
         self.assertIn(f'action="{delete_url}"', listing)
+        edit_form = self.client.get(edit_url).get_data(as_text=True)
+        self.assertIn("Editar fornecedor", edit_form)
+        self.assertNotIn("Editar fornecedor do Agro", edit_form)
         self.assertNotIn("Fornecedor Outra Empresa", self.client.get(ija_list).get_data(as_text=True))
         self.assertEqual(self.client.post(f"{item}/editar?empresa=ija", data={}).status_code, 404)
         self.assertEqual(self.client.post(f"{item}/deletar?empresa=ija").status_code, 404)
@@ -473,7 +479,7 @@ class FinanceiroCentralTests(unittest.TestCase):
                 duplicate = self.client.post(action, data={"nome": "Nome digitado", "documento": "11144477735"})
                 self.assertEqual(duplicate.status_code, 200)
                 html = duplicate.get_data(as_text=True)
-                self.assertIn("Já existe um fornecedor agro com esse documento.", html)
+                self.assertIn("Já existe um fornecedor com esse documento.", html)
                 self.assertIn('value="Nome digitado"', html)
                 self.assertIn("Financeiro · Outra Empresa", html)
         with self.app.app_context():

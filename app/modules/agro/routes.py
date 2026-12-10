@@ -1341,7 +1341,7 @@ def _validate_fornecedor_agro_form(form, *, fornecedor_atual=None):
             query = query.filter(FornecedorAgro.id != fornecedor_atual.id)
         query = apply_prefeitura_scope(query, current_user, FornecedorAgro.prefeitura_id)
         if query.first():
-            errors["documento"] = "Já existe um fornecedor agro com esse documento."
+            errors["documento"] = "Já existe um fornecedor com esse documento."
 
     return errors, doc_digits, doc_fmt, cep_digits
 
@@ -1357,7 +1357,7 @@ def _save_fornecedor_agro(fornecedor, errors):
             str(exc.orig) != "UNIQUE constraint failed: fornecedores_agro.documento"
         ):
             raise
-        errors["documento"] = "Já existe um fornecedor agro com esse documento."
+        errors["documento"] = "Já existe um fornecedor com esse documento."
 
 
 def _validate_banco_agro_form(form, *, banco_atual=None):
@@ -4653,11 +4653,11 @@ def register_routes(bp):
                 )
                 _save_fornecedor_agro(fornecedor, errors)
             if errors:
-                flash("Corrija os campos destacados do fornecedor agro.", "warning")
+                flash("Corrija os campos destacados do fornecedor.", "warning")
                 return render_template("agro_fornecedor_form.html", form=form, errors=errors, modo="novo")
 
             documento_msg = f" Documento salvo como {doc_fmt}." if doc_fmt else ""
-            flash(f"Fornecedor agro cadastrado com sucesso.{documento_msg}", "success")
+            flash(f"Fornecedor cadastrado com sucesso.{documento_msg}", "success")
             return redirect(url_for("main.agro_fornecedores_listar"))
 
         return render_template("agro_fornecedor_form.html", form=form, errors=errors, modo="novo")
@@ -4687,7 +4687,7 @@ def register_routes(bp):
                 fornecedor.uf = form["uf"] or None
                 _save_fornecedor_agro(fornecedor, errors)
             if errors:
-                flash("Corrija os campos destacados do fornecedor agro.", "warning")
+                flash("Corrija os campos destacados do fornecedor.", "warning")
                 return render_template(
                     "agro_fornecedor_form.html",
                     form=form,
@@ -4697,7 +4697,7 @@ def register_routes(bp):
                 )
 
             documento_msg = f" Documento: {doc_fmt}" if doc_fmt else ""
-            flash(f"Fornecedor agro atualizado com sucesso.{documento_msg}", "success")
+            flash(f"Fornecedor atualizado com sucesso.{documento_msg}", "success")
             return redirect(url_for("main.agro_fornecedores_listar"))
 
         form = {
@@ -4725,7 +4725,7 @@ def register_routes(bp):
 
         db.session.delete(fornecedor)
         db.session.commit()
-        flash("Fornecedor agro removido com sucesso.", "success")
+        flash("Fornecedor removido com sucesso.", "success")
         return redirect(url_for("main.agro_fornecedores_listar"))
 
     @bp.route("/agro/orcamentos", methods=["GET"], endpoint="agro_orcamentos_listar")
