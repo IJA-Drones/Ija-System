@@ -185,8 +185,13 @@ def test_member_scope_and_evidence(app):
     assert triage(app, member, path, prioridade="high").status_code == 403
 
 
-def test_public_conversation_deadline_history_and_completion(app, monkeypatch):
-    monkeypatch.setattr(service, "current_brazil_date", lambda: date(2026, 12, 4))  # sexta-feira
+@pytest.mark.parametrize(("triage_date", "expected_deadline"), [
+    (date(2026, 12, 10), date(2026, 12, 11)),  # quinta conta como primeiro dia útil
+    (date(2026, 12, 11), date(2026, 12, 14)),  # sexta conta e o fim de semana é pulado
+    (date(2026, 12, 12), date(2026, 12, 15)),  # sábado não conta
+])
+def test_public_conversation_deadline_history_and_completion(app, monkeypatch, triage_date, expected_deadline):
+    monkeypatch.setattr(service, "current_brazil_date", lambda: triage_date)
     member, dev = logged_in(app, 1), logged_in(app, 3)
     path = open_ticket(member, "Relatório mensal interrompido").location
     assert message(dev, path, "Diagnóstico reservado", "interna").status_code == 303
@@ -199,7 +204,7 @@ def test_public_conversation_deadline_history_and_completion(app, monkeypatch):
         assert ChamadoInterno.query.one().status == "em_analise"
     assert triage(app, dev, path, status="em_andamento", estimativa_dias="2", prioridade="high").status_code == 303
     with app.app_context():
-        assert ChamadoInterno.query.one().previsao == date(2026, 12, 8)
+        assert ChamadoInterno.query.one().previsao == expected_deadline
     assert triage(app, dev, path, versao=1, prioridade="low").status_code == 409
     assert triage(app, dev, path, estimativa_dias="4").status_code == 422
     assert triage(app, dev, path, estimativa_dias="4", justificativa="Ajuste da exportação.").status_code == 303

@@ -187,6 +187,8 @@ def add_message(ticket, user, *, texto, interna=False):
 
 def _deadline(days):
     day = current_brazil_date()
+    if day.weekday() < 5:
+        days -= 1
     while days:
         day += timedelta(days=1)
         if day.weekday() < 5:
