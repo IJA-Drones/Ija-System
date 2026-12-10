@@ -20,9 +20,11 @@ A implementação usa uma instância web com vários processos Gunicorn.
   codecs nem mudado o critério de compatibilidade de MP4.
 - Navegadores na fila consultam posição automaticamente. A mensagem usa
   “Sistema” e o texto aprovado, sem previsão de minutos não comprovada.
-- Falhas de rede conservam o arquivo e consultam a mesma sessão antes de tentar
-  novamente. Falhas definitivas mostram “Tentar novamente” e “Remover da fila”.
-  Remover pede confirmação antes de descartar a cópia temporária.
+- Se uma parte ficar 60 segundos sem avançar ou receber resposta, o navegador
+  interrompe a requisição, conserva o original e consulta a mesma sessão para
+  retomar das partes confirmadas. A opção “Tentar novamente” consulta essa
+  sessão antes de decidir se precisa iniciar outra. “Remover da fila” pede
+  confirmação antes de descartar a cópia temporária.
 
 ## Coordenação e recuperação
 
@@ -43,6 +45,10 @@ Com o disco preservado, o navegador continua das partes confirmadas. A
 conversão e a transferência ao Skybox podem recomeçar no servidor usando o
 arquivo recebido. A retomada reaproveita o destino do mesmo trabalho e confirma
 se o vídeo já está vinculado à OS antes de transferir novamente.
+
+Envios sem sinal aparecem como “Sem atualização”, com a duração até a última
+atividade. Durante o recebimento, a fila aguarda a volta do aparelho para pedir
+as partes restantes. Durante o processamento, aguarda uma atualização do servidor.
 
 ### Ativação no Render
 

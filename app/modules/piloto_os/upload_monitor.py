@@ -128,6 +128,12 @@ def build_upload_monitor(root):
             counts['success'] += 1
         if stale and status in PENDING:
             status = 'inactive'
+            if state == 'processing':
+                message = 'Aguardando uma atualização do processamento no servidor.'
+            elif received:
+                message = 'Aguardando o aparelho que iniciou o envio. As partes recebidas continuam salvas.'
+            else:
+                message = 'Aguardando o aparelho que iniciou o envio.'
         terminal = status in {'success', 'error'}
         finished_at = None
         if terminal:
@@ -137,7 +143,11 @@ def build_upload_monitor(root):
                 finished_at = _number(job.get('updated_at')) or None
             if finished_at is None and state == status:
                 finished_at = _number(ticket['seen']) or None
-        end = finished_at if terminal else now
+        end = now
+        if terminal:
+            end = finished_at
+        elif status == 'inactive':
+            end = ticket['seen']
         duration_seconds = int(max(0, end - started_at)) if started_at and end else None
         duration_scope = ('queue' if start_label == 'Entrada na fila' else 'processing') if started_at else None
         sender = senders.get(ticket['user_id'])

@@ -153,6 +153,14 @@ test('duration handles hours, zero, old processing records, errors and missing t
   assert.match(rows[4].children[6].textContent, /1 min 30 s.*Total do processamento.*Desde o processamento/);
 });
 
+test('a paused upload shows duration up to its last activity', async () => {
+  const b = browser();
+  await b.reply(0, payload([item(1, {status:'inactive', queue_state:'waiting', duration_seconds:684, duration_scope:'queue'})]));
+  const row = b.nodes.monitorRows.children[0];
+  assert.match(row.children[3].textContent, /Sem atualização/);
+  assert.match(row.children[6].textContent, /11 min 24 s.*Até a última atividade/);
+});
+
 test('legacy and missing start dates are labelled without breaking existing rows', async () => {
   const b = browser();
   await b.reply(0, payload([

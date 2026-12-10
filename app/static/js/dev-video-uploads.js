@@ -99,9 +99,11 @@
       var elapsed = element('td');
       if (Number.isFinite(item.duration_seconds)) {
         elapsed.appendChild(element('strong', duration(item.duration_seconds)));
-        detail(elapsed, item.status === 'success' ?
-          (item.duration_scope === 'queue' ? 'Tempo total' : 'Total do processamento') :
-          (item.status === 'error' ? 'Até o último registro' : 'Tempo decorrido'));
+        var elapsedLabel = 'Tempo decorrido';
+        if (item.status === 'success') elapsedLabel = item.duration_scope === 'queue' ? 'Tempo total' : 'Total do processamento';
+        else if (item.status === 'error') elapsedLabel = 'Até o último registro';
+        else if (item.status === 'inactive') elapsedLabel = 'Até a última atividade';
+        detail(elapsed, elapsedLabel);
         detail(elapsed, item.duration_scope === 'queue' ? 'Inclui espera na fila' : 'Desde o processamento');
       } else {
         elapsed.appendChild(element('span', '—'));

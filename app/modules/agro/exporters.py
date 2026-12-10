@@ -1796,17 +1796,19 @@ def build_contrato_agro_pdf(contrato):
     )
 
     itens_financeiros = _build_financial_items(contrato, orcamento)
+    deslocamento_total = orcamento.deslocamento_total if orcamento is not None else 0
     clausula_quinta_linhas = []
-    if len(itens_financeiros) == 1:
-        descricao, valor = itens_financeiros[0]
-        clausula_quinta_linhas.append(
-            f"<b>5.1</b> {descricao} a ser executado por hectare no valor de {_money(valor)} ({_currency_extenso(valor)}), "
-            f"totalizando {_money(contrato.valor_total)} ({_currency_extenso(contrato.valor_total)})."
+    for index, (descricao, valor) in enumerate(itens_financeiros, start=1):
+        linha = (
+            f"<b>5.{index}</b> {descricao} a ser executado por hectare no valor de "
+            f"{_money(valor)} ({_currency_extenso(valor)})"
         )
-    else:
-        for index, (descricao, valor) in enumerate(itens_financeiros, start=1):
+        if len(itens_financeiros) == 1 and deslocamento_total <= 0:
+            linha += f", totalizando {_money(contrato.valor_total)} ({_currency_extenso(contrato.valor_total)})"
+        clausula_quinta_linhas.append(f"{linha}.")
+        if index == 1 and deslocamento_total > 0:
             clausula_quinta_linhas.append(
-                f"<b>5.{index}</b> {descricao} a ser executado por hectare no valor de {_money(valor)} ({_currency_extenso(valor)})."
+                f"Deslocamento no valor de {_money(deslocamento_total)} ({_currency_extenso(deslocamento_total)})."
             )
     clausula_quinta_linhas.extend(
         [

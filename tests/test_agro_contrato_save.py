@@ -85,18 +85,23 @@ def test_deslocamento_do_orcamento_no_pdf_e_no_total_do_contrato(app, client):
         assert orcamento.deslocamento_total == Decimal("138.13")
         assert orcamento.preco_base == orcamento.valor_total_calculado == Decimal("9555.73")
 
-    def ler_proposta():
-        response = client.get(f"{url}/pdf")
+    def ler_pdf(caminho):
+        response = client.get(caminho)
         assert response.mimetype == "application/pdf"
         texto = " ".join(pagina.extract_text() for pagina in PdfReader(BytesIO(response.data)).pages)
-        return " ".join(texto.split()).split("Observação comercial", 1)
+        return " ".join(texto.split())
 
-    composicao, observacoes = ler_proposta()
+    composicao, observacoes = ler_pdf(f"{url}/pdf").split("Observação comercial", 1)
     assert "Deslocamento" in composicao
     assert "R$ 3,25 por km x 42,5 km = R$ 138,13" in composicao
     assert "R$ 9.555,73" in composicao and "Deslocamento;" in observacoes
     contrato = client.get(f"{url}/contrato").get_data(as_text=True)
     assert 'name="valor_total" value="R$ 9.555,73"' in contrato
+    assert (
+        "5.1 Serviço de Pulverização a ser executado por hectare no valor de R$ 160,00 (cento e sessenta reais). "
+        "Deslocamento no valor de R$ 138,13 (cento e trinta e oito reais e treze centavos). "
+        "TOTAL DO CONTRATO: R$ 9.555,73"
+    ) in ler_pdf(f"{url}/contrato/pdf")
 
     invalido = {**form, "deslocamento_valor_km": "-1,50", "deslocamento_km": ""}
     resposta = client.post(f"{url}/editar", data=invalido)
@@ -107,9 +112,12 @@ def test_deslocamento_do_orcamento_no_pdf_e_no_total_do_contrato(app, client):
         assert db.session.get(OrcamentoAgro, orcamento.id).deslocamento_total == Decimal("138.13")
 
     assert client.post(f"{url}/editar", data={**form, "deslocamento_habilitado": "NAO"}).status_code == 302
-    composicao, observacoes = ler_proposta()
+    composicao, observacoes = ler_pdf(f"{url}/pdf").split("Observação comercial", 1)
     assert "Deslocamento" in composicao and "Sem cobrança" in composicao and "R$ 0,00" in composicao
     assert "R$ 9.417,60" in composicao and "Deslocamento" not in observacoes
+    contrato_pdf = ler_pdf(f"{url}/contrato/pdf")
+    assert "Deslocamento" not in contrato_pdf
+    assert "TOTAL DO CONTRATO: R$ 9.417,60" in contrato_pdf
 
 
 @pytest.mark.parametrize(("budget_id", "team_id"), [(1, None), (2, 1)])
