@@ -10,6 +10,13 @@ def _dev_only():
 
 
 def register_core_routes(bp):
+    @bp.get("/favicon.ico", endpoint="site_icon")
+    @bp.get("/apple-touch-icon.png", endpoint="site_icon")
+    @bp.get("/apple-touch-icon-precomposed.png", endpoint="site_icon")
+    def site_icon():
+        from flask import send_from_directory
+        return send_from_directory(current_app.static_folder, "img/icon-192.png", mimetype="image/png")
+
     @bp.get("/politica-de-privacidade")
     def privacidade_uvis_prefeitura():
         return render_template("privacidade_uvis_prefeitura.html")

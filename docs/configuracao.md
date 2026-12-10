@@ -17,13 +17,25 @@ Referência conferida em 25/09/2026 contra [config.py](../config.py), [run.py](.
 | `VIGILANCIA_PREVIEW_ENABLED` | `0` | Libera a prévia provisória de CSV focal/LIRAa para administradores autorizados, sem persistência. Ver [guia de validação](vigilancia-validacao-inicial.md). |
 | `IJA_CREATE_ALL` | Inativo | Somente o valor `1` aciona `db.create_all()` ao executar `run.py` diretamente; não substitui Alembic. |
 | `USER_PRESENCE_UPDATE_INTERVAL_SECONDS` | `300` | Intervalo de atualização de presença. Não é o timeout da sessão. |
-| `APP_RELEASE_SHA` | vazio | SHA completo do build para correlação de erros com versões observadas. Quando vazio, usa `RENDER_GIT_COMMIT`; não usar o SHA de um workflow que apenas dispara deploy. |
+| `APP_RELEASE_SHA` | vazio | SHA completo do build, exibido de forma abreviada no Painel Dev e usado para correlacionar erros com versões observadas. O padrão usa `RENDER_GIT_COMMIT` quando disponível. Informe o SHA do código implantado. |
 | `AUDIT_RETENTION_MAX_RECORDS` | `0` | Sem limite de registros no banco por padrão, preservando o histórico consultado pela Azul. Um inteiro positivo ativa um limite opcional, aplicado apenas a registros já arquivados e verificados; não expressa dias de retenção. |
 | `AUDIT_SKYBOX_INTERVAL_SECONDS` | `60` | Intervalo de consulta da fila de auditoria no banco; consultar não implica enviar ao Skybox. |
 | `AUDIT_SKYBOX_BATCH_MAX_RECORDS` | `1000` | Máximo de eventos por lote e volume que libera o envio, separado por prefeitura e limitado também a 4 MiB. |
 | `AUDIT_SKYBOX_BATCH_MAX_WAIT_SECONDS` | `300` | Espera máxima para acumular um lote menor, verificada no próximo ciclo do trabalhador. |
 
 A porta de `run.py` é fixa em **5001**. Não existe leitura de `PORT` nesse arquivo. `APP_ENV` não seleciona configuração Flask nem desliga tarefas. Não existe suporte atual a `IJA_AUTO_DB_MIGRATE`: o Procfile executa migrações em toda inicialização.
+
+## Versões do sistema Web
+
+O rodapé e o Painel Dev leem a versão do [version.txt](../version.txt) incluído no build. O painel também exibe o SHA abreviado do commit implantado. Cada build carrega sua própria versão, inclusive quando um deploy anterior volta ao ar.
+
+O [workflow Release Please](../.github/workflows/release-please.yml) roda a cada atualização da `main`. O primeiro PR propõe `v1.0.0` e gera as notas a partir dos commits posteriores ao [marco de 2 de dezembro de 2026](https://github.com/IJA-Drones/Ija-System/commit/b295f598c63f1e6908e9fe848a93837e1bf54edd). Os próximos PRs calculam o incremento pelos commits convencionais, como `fix:` para correções, `feat:` para funcionalidades e `feat!:` para mudanças incompatíveis.
+
+Uma mensagem livre como `Improve video upload` conta como patch quando o commit entra na `main`. A mensagem original no Git é preservada. Os títulos automáticos de merge ficam fora dessa regra, pois os commits reunidos pelo merge já são analisados.
+
+Ao mesclar o PR de release, a `main` recebe o novo `version.txt` e o changelog. O workflow cria a tag e a release no GitHub. Com deploy automático da `main`, as duas telas passam a exibir a nova versão quando o build entra no ar.
+
+A criação do PR usa o `GITHUB_TOKEN` do workflow. Em **Settings → Actions → General → Workflow permissions**, o repositório precisa permitir **Allow GitHub Actions to create and approve pull requests**. A configuração pode ser herdada da organização.
 
 ## Proteção de login
 

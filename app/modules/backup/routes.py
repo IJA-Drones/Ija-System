@@ -1,5 +1,5 @@
 from app.modules.gestao_ti.permissions import route_access
-from flask import jsonify, render_template
+from flask import jsonify, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
 from app.modules.backup.service import (
@@ -14,9 +14,10 @@ from app.shared.access import is_dev_user, is_admin_global_user
 def register_routes(bp):
     @bp.record_once
     def _on_bp_load(state):
-        start_daily_backup_scheduler()
+        with state.app.app_context():
+            start_daily_backup_scheduler()
 
-    @bp.route("/backup", methods=["GET"], endpoint="backup_page")
+    @bp.route("/backup", methods=["GET", "POST"], endpoint="backup_page")
     @login_required
     def backup_page():
         if not is_admin_global_user(current_user) or not route_access(current_user, is_dev_user(current_user)):
@@ -31,13 +32,16 @@ def register_routes(bp):
                 403,
             )
 
-        trigger_backup_async()
+        if request.method == "POST":
+            trigger_backup_async()
+        elif not get_backup_state().get("started_at"):
+            return redirect(url_for("main.backups_list_page"))
 
         return render_template(
             "backup_aguarde.html",
             codigo="Backup",
             titulo="Gerando backup do banco de dados",
-            mensagem="Aguarde alguns segundos. Ao finalizar, voce podera ver a lista de backups gerados.",
+            mensagem="Gerando ZIP com senha (AES-256) e enviando para Dropbox e Skybox. Aguarde a confirmação de cada destino.",
             is_error=False,
         )
 
@@ -70,7 +74,7 @@ def register_routes(bp):
             "backup_lista.html",
             codigo="Backups",
             titulo="Backups do Banco",
-            mensagem="Lista de backups gerados automaticamente (05:00) e manuais.",
+            mensagem="ZIP com senha (AES-256). Backups diários às 05:00 e geração manual, com cópias no Dropbox e Skybox.",
             backups=backups,
             is_error=False,
         )

@@ -3,6 +3,24 @@ from sqlalchemy import Integer, cast, extract, false, func
 from app.models import Solicitacao
 
 
+LARVA_FILTER_LABELS = {"SIM": "Sim", "NAO": "Não", "NAO_INFORMADO": "Não informado"}
+
+
+def normalize_larva_filter(value, *, strict=True):
+    value = (value or "").strip().upper().replace("Ã", "A")
+    if value in LARVA_FILTER_LABELS:
+        return value
+    if strict and value not in {"", "TODOS"}:
+        raise ValueError("Filtro de larva visualizada inválido.")
+    return None
+
+
+def normalized_larva_answer(column):
+    # SQLite's upper() only handles ASCII; normalize both accented variants first.
+    answer = func.replace(func.replace(func.trim(func.coalesce(column, "")), "ã", "a"), "Ã", "A")
+    return func.upper(answer)
+
+
 def _as_raw_values(value):
     if value is None:
         return []

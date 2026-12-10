@@ -1,0 +1,329 @@
+"""Global developer monitoring must be observational, including expired leases."""
+from datetime import date, time as daytime
+import json
+from pathlib import Path
+import sqlite3
+import time
+from types import SimpleNamespace
+
+from flask import Blueprint, Flask
+from flask_login import LoginManager
+from jinja2 import ChoiceLoader, DictLoader
+import pytest
+from sqlalchemy import event
+
+from app.extensions import db
+from app.models import Equipe, Pilotos, Prefeitura, Solicitacao, Usuario
+from app.modules.piloto_os import routes
+from app.modules.piloto_os import upload_monitor
+from app.modules.piloto_os.upload_queue import LEASE_SECONDS, UploadQueue
+
+ROOT = Path(__file__).resolve().parents[1]
+PAGE = '/dev/envios-videos'
+
+
+@pytest.fixture
+def app(tmp_path):
+    app = Flask(__name__, instance_path=str(tmp_path / 'instance'),
+                template_folder=str(ROOT / 'app/templates'), static_folder=str(ROOT / 'app/static'))
+    app.config.update(TESTING=True, SECRET_KEY='isolated-monitor-test-only',
+                      SQLALCHEMY_DATABASE_URI='sqlite://', SQLALCHEMY_TRACK_MODIFICATIONS=False)
+    db.init_app(app)
+    login = LoginManager(app)
+    login.login_view = 'login'
+    login.user_loader(lambda uid: db.session.get(Usuario, int(uid)))
+    app.add_url_rule('/login', 'login', lambda: 'Login')
+    bp = Blueprint('main', __name__)
+    routes.register_routes(bp)
+    bp.add_url_rule('/dev', 'dev_dashboard', lambda: 'Dev')
+    app.register_blueprint(bp)
+    app.jinja_loader = ChoiceLoader([
+        DictLoader({'base.html': '{% block extra_styles %}{% endblock %}{% block content %}{% endblock %}{% block scripts %}{% endblock %}'}),
+        app.jinja_loader,
+    ])
+    with app.app_context():
+        db.create_all()
+        for n in (1, 2):
+            db.session.add(Prefeitura(id=n, nome=f'Município {n}', slug=f'municipio-{n}'))
+            db.session.add(Pilotos(id=n, nome_piloto=f'Piloto {n}', prefeitura_id=n))
+            db.session.add(Equipe(id=n, nome_equipe=f'Equipe {n}', prefeitura_id=n))
+        for n, role in enumerate(('dev', 'piloto', 'equipe_oceano', 'admin', 'diretor', 'gestor_ti', 'uvis'), 1):
+            db.session.add(Usuario(id=n, nome_uvis=f'Conta {n}', login=f'conta-{n}', senha_hash='test',
+                                   tipo_usuario=role, prefeitura_id=1 if n != 3 else 2,
+                                   piloto_id=1 if role == 'piloto' else None))
+        for n in range(1, 16):
+            tenant = 1 if n % 2 else 2
+            db.session.add(Solicitacao(id=n, prefeitura_id=tenant, usuario_id=2,
+                piloto_id=tenant, equipe_id=tenant, data_agendamento=date(2026, 12, 9),
+                hora_agendamento=daytime(9), foco='Teste', cep='00000000', logradouro='Rua teste',
+                bairro='Centro', cidade='Teste', uf='SP'))
+        db.session.commit()
+    yield app
+    with app.app_context():
+        db.session.remove()
+        db.drop_all()
+
+
+def client(app, uid=1):
+    c = app.test_client()
+    with c.session_transaction() as session:
+        session['_user_id'] = str(uid)
+        session['_fresh'] = True
+    return c
+
+
+def seed(app, count=6):
+    ids = []
+    with app.app_context():
+        for n in range(1, count + 1):
+            item = routes._create_video_upload_session(os_id=n, user_id=2 if n % 2 else 3,
+                file_name=f'video-{n}.mp4', original_name=f'vídeo-{n}.mp4',
+                content_type='video/mp4', total_bytes=100, total_chunks=1)
+            ids.append(item['id'])
+        queue = UploadQueue(app.instance_path)
+        queue.poll(ids[0])
+    return queue, ids
+
+
+@pytest.mark.parametrize('path', [PAGE, PAGE + '/data'])
+def test_anonymous_requires_login(app, path):
+    response = app.test_client().get(path)
+    assert response.status_code == 302 and '/login' in response.location
+
+
+@pytest.mark.parametrize('uid', range(2, 8))
+@pytest.mark.parametrize('path', [PAGE, PAGE + '/data'])
+def test_only_dev_can_read_even_when_ti_permissions_are_enabled(app, uid, path, monkeypatch):
+    app.config.update(CENTRAL_TI_ENABLED=True, CENTRAL_TI_ENFORCE_PERMISSIONS=True)
+    def forbidden(*args, **kwargs):
+        pytest.fail('Non-dev request reached upload storage')
+    monkeypatch.setattr(UploadQueue, 'snapshot', forbidden)
+    assert client(app, uid).get(path).status_code == 403
+
+
+def test_empty_monitor_does_not_create_upload_storage(app):
+    c = client(app)
+    response = c.get(PAGE)
+    assert response.status_code == 200
+    assert b'dev-video-uploads.js' in response.data
+    assert 'private, no-store' == response.headers['Cache-Control']
+    response = c.get(PAGE + '/data')
+    assert response.json['items'] == []
+    assert response.json['counts'] == dict(active=0, waiting=0, inactive=0, errors=0, success=0)
+    assert not Path(app.instance_path).exists()
+
+
+def test_all_pilots_fifo_progress_and_errors_without_mutating_any_upload(app, monkeypatch):
+    queue, ids = seed(app)
+    with app.app_context():
+        routes._set_video_upload_session(ids[0], uploaded_bytes=40)
+    job_id = 'a' * 32
+    queue.processing(ids[1], job_id)
+    job_dir = Path(app.instance_path) / 'video_upload_jobs'
+    job_dir.mkdir()
+    job_file = job_dir / f'{job_id}.json'
+    job = dict(status='uploading', progress=63, original_name='skybox.mp4', total_bytes=100,
+               message='Enviando ao Skybox', temp_path='/private/source', edit_token_hash='secret', media_url='/private/video')
+    job_file.write_text(json.dumps(job))
+    queue.finish(ids[2], 'error')
+    # Don't poll again: a monitoring request must not fill this now-vacant slot.
+    before = queue.snapshot()
+    files = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in Path(app.instance_path).rglob('*') if p.is_file()}
+    def forbidden(*args, **kwargs):
+        pytest.fail('Monitor attempted to use the mutating admission connection')
+    monkeypatch.setattr(UploadQueue, 'connection', forbidden)
+    statements = []
+    def capture(connection, cursor, statement, parameters, context, executemany):
+        statements.append(statement.lstrip().split()[0].upper())
+    with app.app_context():
+        engine = db.engine
+    event.listen(engine, 'before_cursor_execute', capture)
+    try:
+        c = client(app)
+        response = c.get(PAGE + '/data')
+        assert response.status_code == 200
+        data = response.json
+        assert data['max_active'] == 4
+        assert data['counts']['active'] == 3
+        assert data['counts']['waiting'] == 2
+        assert data['counts']['errors'] == 1
+        items = {item['id']: item for item in data['items']}
+        assert items[ids[0]]['sender_name'] == 'Conta 2'
+        assert items[ids[0]]['sender_pilot'] == 'Piloto 1'
+        assert items[ids[0]]['progress'] == 40
+        assert items[ids[1]]['sender_name'] == 'Conta 3'
+        assert items[ids[1]]['os_pilot'] == 'Piloto 2'
+        assert items[ids[1]]['municipality'] == 'Município 2'
+        assert items[ids[1]]['team_name'] == 'Equipe 2'
+        assert items[ids[1]]['progress'] == 63
+        assert items[ids[1]]['progress_label'] == 'Processamento e envio ao Skybox'
+        assert items[ids[4]]['queue_position'] == 1
+        assert items[ids[5]]['queue_position'] == 2
+        assert items[ids[2]]['error']
+        assert response.headers['Cache-Control'] == 'private, no-store'
+        assert b'secret' not in response.data and b'/private' not in response.data
+        assert 'client_id' not in items[ids[0]]
+        assert c.get(PAGE + '/data').json['items'] == data['items']
+        assert queue.snapshot() == before
+        assert {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in Path(app.instance_path).rglob('*') if p.is_file()} == files
+        assert set(statements) == {'SELECT'}
+    finally:
+        event.remove(engine, 'before_cursor_execute', capture)
+    # Errors from the worker are preserved, without exposing unrelated job fields.
+    job.update(status='error', error='Falha de conexão com o Skybox.')
+    job_file.write_text(json.dumps(job))
+    result = client(app).get(PAGE + '/data').json
+    assert next(item for item in result['items'] if item['id'] == ids[1])['error'] == job['error']
+
+
+def test_stale_leases_are_only_labelled_never_renewed_expired_or_reordered(app):
+    queue, ids = seed(app)
+    queue.processing(ids[0], 'b' * 32)
+    with queue.connection() as conn:
+        conn.execute('UPDATE tickets SET seen=? WHERE id IN (?,?,?)',
+                     (time.time() - LEASE_SECONDS - 5, ids[0], ids[1], ids[4]))
+    before = queue.snapshot()
+    data = client(app).get(PAGE + '/data').json
+    items = {item['id']: item for item in data['items']}
+    assert all(items[sid]['status'] == 'inactive' for sid in (ids[0], ids[1], ids[4]))
+    assert data['counts']['inactive'] == 3
+    assert data['counts']['active'] == 4
+    assert items[ids[4]]['queue_position'] is None
+    assert items[ids[5]]['queue_position'] == 1
+    assert queue.snapshot() == before
+
+
+def test_queue_entry_time_and_duration_survive_completion_and_session_cleanup(app, monkeypatch):
+    queue, ids = seed(app, 1)
+    started_at = 1796810400
+    clock = [started_at + 45]
+    monkeypatch.setattr(upload_monitor, 'time', SimpleNamespace(time=lambda: clock[0]))
+    monkeypatch.setattr(routes, '_now_epoch', lambda: clock[0])
+    with app.app_context():
+        routes._set_video_upload_session(ids[0], created_at=started_at)
+    c = client(app)
+    item = c.get(PAGE + '/data').json['items'][0]
+    assert item['started_at'] == started_at
+    assert item['start_label'] == 'Entrada na fila'
+    assert item['duration_seconds'] == 45
+    assert item['finished_at'] is None
+    assert item['duration_scope'] == 'queue'
+    clock[0] = started_at + 90
+    assert c.get(PAGE + '/data').json['items'][0]['duration_seconds'] == 90
+    with app.app_context():
+        job_id = routes._create_video_upload_job(os_id=1, user_id=2, file_name='video.mp4',
+            original_name='video.mp4', content_type='video/mp4', temp_path='/unused-test-path',
+            total_bytes=100, source_session_id=ids[0], upload_started_at=started_at)
+        clock[0] = started_at + 135
+        routes._set_video_upload_job(job_id, status='success', progress=100)
+    # Success metadata can arrive before the worker releases its admission slot.
+    clock[0] = started_at + 600
+    item = c.get(PAGE + '/data').json['items'][0]
+    assert item['duration_seconds'] == 135
+    assert item['finished_at'] == started_at + 135
+    with app.app_context():
+        routes._delete_video_upload_session(ids[0])
+    queue.finish(ids[0])
+    # A new application sees only the persisted job after source cleanup, as on a
+    # subsequent request in another worker; never substitute the last heartbeat.
+    clock[0] = started_at + 3600
+    item = c.get(PAGE + '/data').json['items'][0]
+    assert item['status'] == 'success'
+    assert item['started_at'] == started_at
+    assert item['start_label'] == 'Entrada na fila'
+    assert item['last_activity'] > started_at
+    assert item['duration_seconds'] == 135
+    assert item['finished_at'] == started_at + 135
+
+
+@pytest.mark.parametrize('state', ['success', 'error'])
+def test_duration_for_finalized_ticket_without_job_is_fixed_at_last_record(app, state, monkeypatch):
+    queue, ids = seed(app, 1)
+    started_at = 1796810400
+    with app.app_context():
+        routes._set_video_upload_session(ids[0], created_at=started_at)
+    with queue.connection() as conn:
+        conn.execute('UPDATE tickets SET state=?, seen=? WHERE id=?', (state, started_at + 27, ids[0]))
+    monkeypatch.setattr(upload_monitor, 'time', SimpleNamespace(time=lambda: started_at + 600))
+    c = client(app)
+    item = c.get(PAGE + '/data').json['items'][0]
+    assert item['status'] == state
+    assert item['duration_seconds'] == 27
+    assert item['finished_at'] == started_at + 27
+    monkeypatch.setattr(upload_monitor, 'time', SimpleNamespace(time=lambda: started_at + 3600))
+    assert c.get(PAGE + '/data').json['items'][0]['duration_seconds'] == 27
+
+
+@pytest.mark.parametrize('created_at, expected', [(1796810400, 1796810400), (None, None), ('invalid', None)])
+def test_historical_processing_time_is_explicit_and_missing_time_is_not_invented(app, created_at, expected):
+    queue, ids = seed(app, 1)
+    job_id = 'c' * 32
+    queue.processing(ids[0], job_id)
+    job_dir = Path(app.instance_path) / 'video_upload_jobs'
+    job_dir.mkdir()
+    (job_dir / f'{job_id}.json').write_text(json.dumps(dict(status='success', progress=100, created_at=created_at)))
+    with app.app_context():
+        routes._delete_video_upload_session(ids[0])
+    queue.finish(ids[0])
+    item = client(app).get(PAGE + '/data').json['items'][0]
+    assert item['started_at'] == expected
+    assert item['start_label'] == ('Início do processamento' if expected else 'Horário não registrado')
+    assert item['duration_scope'] == ('processing' if expected else None)
+    assert (item['duration_seconds'] is None) == (expected is None)
+
+
+def test_missing_or_broken_metadata_does_not_hide_queue_and_deleted_users_have_fallback(app):
+    queue, ids = seed(app, 2)
+    path = Path(app.instance_path) / 'video_upload_sessions'
+    (path / ids[0] / 'session.json').write_text('{broken')
+    (path / ids[1] / 'session.json').unlink()
+    with queue.connection() as conn:
+        conn.execute('UPDATE tickets SET user_id=999, os_id=999 WHERE id=?', (ids[1],))
+    data = client(app).get(PAGE + '/data').json
+    assert data['items'][0]['notice']
+    assert data['items'][1]['sender_name'] == 'Usuário #999'
+    assert data['items'][1]['progress'] is None
+    assert data['items'][1]['os_id'] == 999
+
+
+def test_history_is_bounded_but_all_pending_uploads_are_included(tmp_path):
+    queue = UploadQueue(str(tmp_path))
+    for n in range(105):
+        queue.register(f'{n:032x}', 1, n, str(n))
+        queue.finish(f'{n:032x}')
+    pending = 'f' * 32
+    queue.register(pending, 2, 999, 'pending')
+    snapshot = queue.snapshot()
+    assert len(snapshot) == 101
+    assert snapshot[-1]['id'] == pending
+    assert snapshot[0]['id'] == f'{5:032x}'
+
+
+def test_snapshot_reads_committed_queue_while_worker_holds_a_write_transaction(tmp_path):
+    queue = UploadQueue(str(tmp_path))
+    sid = 'a' * 32
+    queue.register(sid, 1, 1, sid)
+    with queue.connection() as conn:
+        conn.execute("UPDATE tickets SET state='active' WHERE id=?", (sid,))
+        # Read-only observation sees the committed waiting state without blocking
+        # on the worker's reserved write lock or promoting the ticket itself.
+        assert queue.snapshot()[0]['state'] == 'waiting'
+    assert queue.snapshot()[0]['state'] == 'active'
+
+
+def test_unavailable_queue_reports_retryable_failure_without_leaking_internals(app, monkeypatch):
+    def unavailable(*args, **kwargs):
+        raise sqlite3.OperationalError('/private/video_admission.sqlite is locked')
+    monkeypatch.setattr(UploadQueue, 'snapshot', unavailable)
+    response = client(app).get(PAGE + '/data')
+    assert response.status_code == 503
+    assert 'automaticamente' in response.json['error']
+    assert b'/private' not in response.data
+    assert response.headers['Cache-Control'] == 'private, no-store'
+
+
+@pytest.mark.parametrize('method', ['post', 'put', 'patch', 'delete'])
+def test_monitor_has_no_mutation_endpoints(app, method):
+    c = client(app)
+    assert getattr(c, method)(PAGE).status_code == 405
+    assert getattr(c, method)(PAGE + '/data').status_code == 405

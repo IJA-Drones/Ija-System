@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const source = fs.readFileSync(require('node:path').join(__dirname, '../app/static/js/edit-control.js'), 'utf8');
 
-function browser({uvis = false} = {}) {
+function browser({uvis = false, independent = false} = {}) {
   let clock = 100000;
   const requests = [], intervals = [], replies = [], dialogs = [], decisions = [], validation = [];
   let reloads = 0;
@@ -18,6 +18,7 @@ function browser({uvis = false} = {}) {
   items['[name="_edit_ticket"]'].value='signed-ticket';
   const input=element(), fixed=element({disabled:!uvis}), submit=element();
   const form=element({action:'https://ija.test/admin/os/1/formulario',dataset:{},querySelectorAll:()=>[input,fixed,submit]});
+  if (independent) input.form = {id: 'os-address-status-form'};
   const box=element({dataset:{editKey:'solicitacao:1',editApi:'/api/edicao'},closest:()=>form,
     contains:el=>Object.values(items).includes(el),querySelector:selector=>items[selector]});
   class XHR {open(){}send(){}setRequestHeader(){}addEventListener(){}}
@@ -62,6 +63,12 @@ test('consultation locks inputs, reservation enables only originally editable co
   assert.equal(b.input.disabled,false);assert.equal(b.fixed.disabled,true);
   assert.equal(b.items['[name="_edit_token"]'].value,'lease-token');
   assert.match(b.items['.edit-message'].textContent,/Você está editando/);
+});
+
+test('controls owned by an independent form stay editable while OS is locked', () => {
+  const b = browser({independent:true});
+  assert.equal(b.input.disabled, false);
+  assert.equal(b.submit.disabled, true);
 });
 
 test('busy message remains visible and DEV can see explicit release controls',async()=>{
@@ -194,4 +201,12 @@ test('UVIS consultation allows reserving and saving only the automatic return', 
   b.tick(130000); await b.intervals[0]();
   assert.equal(b.input.disabled, true);
   assert.equal(b.fixed.disabled, true);
+});
+
+test('persistent video queue preserves its own OS credentials while another OS is open',async()=>{
+  const b=browser();await b.items['.edit-start'].fire('click');
+  const headers={'X-Video-Queue':'1','X-Edit-Token':'original-os-token','X-Edit-Ticket':'original-os-ticket'};
+  await b.context.fetch('/api/video-upload-sessions/abc/complete',{method:'POST',headers});
+  assert.equal(new Headers(b.requests.at(-1).options.headers).get('X-Edit-Token'),'original-os-token');
+  assert.equal(new Headers(b.requests.at(-1).options.headers).get('X-Edit-Ticket'),'original-os-ticket');
 });

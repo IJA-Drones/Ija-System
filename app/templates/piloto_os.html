@@ -11,6 +11,9 @@
 {% endblock %}
 
 {% block content %}
+{% set checklist_url = url_for('main.piloto_checklist_semanal') %}
+{% set pode_abrir_checklist = central_ti_url_allowed(checklist_url, 'GET') if central_ti_url_allowed is defined else true %}
+{% set lembrete_url = url_for('main.ler_notificacao', notif_id=lembrete_checklist.id) if lembrete_checklist else none %}
 <div class="container-fluid py-4 piloto-os-page" style="max-width: 1200px">
   
   {# --- HEADER DA PÃGINA --- #}
@@ -27,7 +30,7 @@
       <a href="{{ url_for('main.piloto_dosagem') }}" class="btn btn-outline-primary" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.piloto_dosagem')) if central_ti_url_allowed is defined else true) else 'false' }}">
         <i class="bi bi-calculator me-1"></i> Dosagem
       </a>
-      <a href="{{ url_for('main.piloto_checklist_semanal') }}" class="btn btn-outline-primary" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.piloto_checklist_semanal')) if central_ti_url_allowed is defined else true) else 'false' }}">
+      <a href="{{ lembrete_url or checklist_url }}" class="btn btn-outline-primary" data-ti-allowed="{{ 'true' if pode_abrir_checklist else 'false' }}">
         <i class="bi bi-ui-checks-grid me-1"></i> Checklist Semanal
       </a>
       <a href="{{ url_for('main.piloto_veiculos') }}" class="btn btn-outline-primary" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.piloto_veiculos')) if central_ti_url_allowed is defined else true) else 'false' }}">
@@ -35,6 +38,17 @@
       </a>
     </div>
   </div>
+
+  {% if lembrete_checklist %}
+  <section class="alert alert-info d-flex align-items-start gap-3 mb-4" aria-labelledby="titulo-lembrete-checklist">
+    <i class="bi bi-calendar-week-fill mt-1" aria-hidden="true"></i>
+    <div>
+      <h3 id="titulo-lembrete-checklist" class="h6 fw-bold mb-1">{{ lembrete_checklist.titulo }}</h3>
+      <p class="mb-2">{{ lembrete_checklist.mensagem }}</p>
+      <a class="alert-link text-decoration-underline" href="{{ lembrete_url }}">{{ 'Abrir checklist semanal' if pode_abrir_checklist else 'Marcar como lido' }}</a>
+    </div>
+  </section>
+  {% endif %}
 
   {# --- INFO DA EQUIPE E EQUIPAMENTOS --- #}
   <div class="card border-0 shadow-sm rounded-4 mb-4 piloto-os-team-card">

@@ -1,0 +1,47 @@
+{% set tentativa = acao == 'triagem' and not conflito %}
+{% set sel_status = form.get('status', ticket.status) if tentativa else ticket.status %}
+{% set sel_categoria = form.get('categoria',ticket.categoria) if tentativa else ticket.categoria %}
+{% set sel_prioridade = form.get('prioridade',ticket.prioridade) if tentativa else ticket.prioridade %}
+{% set sel_responsavel = form.get('responsavel_id', '') if tentativa else (ticket.responsavel_id or '')|string %}
+<section class="sup-panel sup-pad sup-triagem">
+  <h2 class="sup-section-title">{{ ui.icon('sliders') }} Triagem do chamado</h2>
+  <form class="sup-stack" action="{{ url_for('suporte_interno.triagem', ticket_id=ticket.id) }}" method="post" data-sup-triagem data-status-atual="{{ ticket.status }}" data-dias-atuais="{{ ticket.estimativa_dias or '' }}">
+    {{ ui.csrf(suporte_csrf) }}<input type="hidden" name="versao" value="{{ ticket.versao }}">
+    <label class="sup-field" for="dev-responsavel">Dev responsável
+      <select id="dev-responsavel" name="responsavel_id">
+        <option value="">Sem responsável</option>
+        {% for dev in devs %}<option value="{{ dev.id }}" {% if sel_responsavel == dev.id|string %}selected{% endif %}>{{ dev.nome_uvis }}</option>{% endfor %}
+      </select>
+    </label>
+    <div class="sup-fields-row">
+      <label class="sup-field" for="dev-categoria">Categoria
+        <select id="dev-categoria" name="categoria">
+          {% for valor, label in CATEGORIAS.items() %}<option value="{{ valor }}" {% if valor == sel_categoria %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+      </label>
+      <label class="sup-field" for="dev-prioridade">Prioridade
+        <select id="dev-prioridade" name="prioridade" required>
+          {% for valor, label in PRIORIDADES.items() %}<option value="{{ valor }}" {% if valor == sel_prioridade %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+      </label>
+    </div>
+    <label class="sup-field" for="dev-status">Situação
+      <select id="dev-status" name="status">
+        {% for valor in transicoes %}<option value="{{ valor }}" {% if valor == sel_status %}selected{% endif %}>{{ STATUS[valor] }}</option>{% endfor %}
+      </select>
+    </label>
+    <label class="sup-field" for="dev-dias">Estimativa em dias úteis
+      <input type="number" id="dev-dias" name="estimativa_dias" min="1" max="365" step="1" placeholder="Ex.: 3" value="{{ form.get('estimativa_dias','') if tentativa else (ticket.estimativa_dias or '') }}">
+    </label>
+    <label class="sup-field" for="dev-justificativa" data-sup-field="justificativa">Motivo da mudança de prazo
+      <textarea id="dev-justificativa" name="justificativa" maxlength="6000" rows="2">{{ form.get('justificativa','') if tentativa else '' }}</textarea>
+    </label>
+    <label class="sup-field" for="dev-principal" data-sup-field="duplicado">Protocolo principal
+      <input type="number" id="dev-principal" name="duplicado_de_id" min="1" step="1" placeholder="Número do chamado" value="{{ form.get('duplicado_de_id','') if tentativa else '' }}">
+    </label>
+    <label class="sup-field" for="dev-resumo"><span data-sup-resumo>Atualização para o solicitante</span>
+      <textarea id="dev-resumo" name="resumo" maxlength="6000" rows="3" placeholder="Escreva o retorno que aparecerá no chamado.">{{ form.get('resumo','') if tentativa else '' }}</textarea>
+    </label>
+    <button type="submit" class="sup-button">{{ ui.icon('check2-circle') }} Salvar triagem</button>
+  </form>
+</section>

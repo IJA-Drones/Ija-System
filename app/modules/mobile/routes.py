@@ -23,6 +23,11 @@ from app.modules.portal_cidadao import chatbot
 from app.modules.portal_cidadao.catalog import build_public_focus_catalog
 from app.modules.relatos_saude.service import create_report
 from app.models import Denuncia
+from app.modules.denuncias.service import (
+    build_denuncias_query, build_denuncias_coordenadoria_query,
+    build_denuncias_uvis_query, can_access_denuncias,
+)
+from app.modules.gestao_ti.permissions import can_access_endpoint
 
 TOKEN_DAYS = 30
 _chat_rate = {}
@@ -53,8 +58,37 @@ def bearer_required(view):
         if user is None:
             return jsonify(error="Faça login novamente."), 401
         g.mobile_user = user
-        return view(*args, **kwargs)
+        response = current_app.make_response(view(*args, **kwargs))
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
     return guarded
+
+
+def _can_access_agent(user, method="GET"):
+    """Use the web agent's identity, municipality and capability checks for Bearer auth."""
+    return bool(
+        user.tipo_usuario == "agente_endemias"
+        and current_app.config.get("VIGILANCIA_IMPORT_ENABLED", False)
+        and user.prefeitura_id
+        and Prefeitura.query.filter_by(id=user.prefeitura_id, ativa=True).first()
+        and can_access_endpoint(user, "main.vigilancia_agente", "GET", legacy=True)
+        and can_access_endpoint(user, "main.vigilancia_agente", method, legacy=True)
+    )
+
+
+def _mobile_denuncias_query(user):
+    # Bearer users are not Flask-Login's current_user. Pass the token owner
+    # explicitly to both the web permission guard and its record-scope query.
+    endpoint, builder = "main.denuncias_listar", build_denuncias_query
+    if user.tipo_usuario == "uvis":
+        endpoint, builder = "main.uvis_denuncias_listar", build_denuncias_uvis_query
+    elif user.tipo_usuario == "regional":
+        endpoint, builder = "main.coordenadoria_denuncias_listar", build_denuncias_coordenadoria_query
+    if not can_access_endpoint(user, endpoint, "GET", legacy=can_access_denuncias(user)):
+        return None
+    if builder is build_denuncias_query:
+        return builder({}, user=user)
+    return builder(user, {})
 
 
 def _rate_ok(key, limit, window=3600):
@@ -210,6 +244,12 @@ def register_routes(bp):
         from app.modules.vigilancia.planning_models import CampoPlanoVisita
         from app.modules.vigilancia.agent_tracking import AgentePosicao, _haversine
         user, demo = g.mobile_user, _demo_flag()
+        denuncia_query = _mobile_denuncias_query(user)
+        if user.tipo_usuario == "agente_endemias":
+            if not _can_access_agent(user):
+                return jsonify(error="Seu perfil não possui permissão para esta função."), 403
+        elif denuncia_query is None:
+            return jsonify(error="Seu perfil não possui permissão para esta função."), 403
         pid = user.prefeitura_id
         blocks = PlanningStore().agent_blocks(pid, user.id, demo) if pid else []
         visits = CampoPlanoVisita.query.filter_by(prefeitura=pid, demo=demo, autor=str(user.id)).all() if pid else []
@@ -230,8 +270,8 @@ def register_routes(bp):
         km = round(sum(_haversine(a, b) for a, b in zip(coords, coords[1:])), 2)
         visitas_total = len(visits)
         abertas = (Denuncia.STATUS_RECEBIDA, Denuncia.STATUS_EM_TRIAGEM_COVISA, Denuncia.STATUS_ENCAMINHADA_COORDENADORIA, Denuncia.STATUS_ENCAMINHADA_UVIS)
-        denuncias = (Denuncia.query.filter(Denuncia.prefeitura_id == pid, Denuncia.status.in_(abertas))
-                     .order_by(Denuncia.criado_em.desc()).limit(50).all()) if pid else []
+        denuncias = (denuncia_query.filter(Denuncia.prefeitura_id == pid, Denuncia.status.in_(abertas))
+                     .limit(50).all()) if pid and denuncia_query is not None else []
         def _f(v):
             try:
                 return float(v)
@@ -260,6 +300,8 @@ def register_routes(bp):
         from app.modules.vigilancia.field_capture import capture_csv, FieldInputError
         from app.modules.vigilancia.domain import DEPOSIT_TYPES
         user = g.mobile_user
+        if not _can_access_agent(user, "POST"):
+            return jsonify(error="Seu perfil não possui permissão para esta função."), 403
         data = request.get_json(silent=True)
         if not isinstance(data, dict) or not user.prefeitura_id:
             return jsonify(error="Envie os dados da visita."), 400
@@ -292,6 +334,8 @@ def register_routes(bp):
     @bearer_required
     def mobile_agente_visita_midias(inspecao_codigo):
         from app.modules.vigilancia.pending import MidiaError, save_media
+        if not _can_access_agent(g.mobile_user, "POST"):
+            return jsonify(error="Seu perfil não possui permissão para esta função."), 403
         try:
             rows = save_media(g.mobile_user, inspecao_codigo[:80], request.files.getlist("midias"),
                               request.form.get("latitude"), request.form.get("longitude"))

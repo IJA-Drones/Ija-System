@@ -72,6 +72,25 @@ def test_datetime_serialization_declares_utc():
     assert _serialize_datetime(datetime(2026, 10, 20, 17, 18)).endswith('+00:00')
 
 
+def test_unknown_route_detail_distinguishes_old_and_auxiliary_errors(dashboard):
+    old = AuditoriaUsuario(usuario_nome='Teste', metodo='GET', path='/rota-nao-encontrada',
+                           tipo_evento='CONSULTA', status_code=404)
+    image = AuditoriaUsuario(usuario_nome='Teste', metodo='GET', path='/rota-desconhecida/123',
+                             tipo_evento='CONSULTA', status_code=404, requisicao_id='request-123',
+                             detalhes={'roteamento': {'tipo': 'rota_desconhecida', 'destino': 'image',
+                                                      'origem': '/items/<int:item_id>'},
+                                       'diagnostico': {'versao': 1, 'logs': [], 'release_sha': 'abcdef1234567'}})
+    db.session.add_all([old, image])
+    db.session.commit()
+    assert get_dev_error_detail(old.id)['title'] == 'Endereço desconhecido (registro antigo)'
+    detail = get_dev_error_detail(image.id)
+    assert detail['title'] == 'Recurso auxiliar não encontrado'
+    assert detail['request_id'] == 'request-123'
+    assert detail['release_sha'] == 'abcdef1234567'
+    assert detail['source_route'] == '/items/<int:item_id>'
+    assert detail['diagnostics']['logs'] == []
+
+
 def test_clear_errors_preserves_audit_and_new_failures(dashboard):
     from app.modules.dev_dashboard.service import clear_dev_errors
 

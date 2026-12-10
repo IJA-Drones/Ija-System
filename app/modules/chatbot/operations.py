@@ -6,7 +6,7 @@ from flask import url_for
 from sqlalchemy import func, case, text
 
 from app.extensions import db
-from app.models import Solicitacao, AuditoriaUsuario, FeedbackTopico
+from app.models import Solicitacao, AuditoriaUsuario
 from app.modules.admin_dashboard.service import build_admin_dashboard_query, can_access_admin_panel
 from app.modules.gestao_ti.permissions import can_access_endpoint
 
@@ -23,7 +23,7 @@ def tools(user):
     if not allowed(user):
         return []
     return [{'type': 'function', 'name': 'consultar_atencao_hoje', 'strict': True,
-             'description': 'Consulta a atenção de hoje para funcionários da Oceano Azul: para DEV, falhas do Painel Dev e bugs reportados autorizados; para outros perfis, solicitações municipais pendentes e aprovadas sem equipe. Use quando perguntarem o que precisa de atenção ou resumo do dia. Não cobre Agro, agenda completa ou outros períodos/filtros.',
+             'description': 'Consulta a atenção de hoje para funcionários da Oceano Azul. Para DEV, resume as falhas do Painel Dev. Para outros perfis, reúne solicitações municipais pendentes e aprovadas sem equipe. Use quando perguntarem o que precisa de atenção ou resumo do dia.',
              'parameters': {'type': 'object', 'properties': {}, 'required': [], 'additionalProperties': False}}]
 
 
@@ -78,11 +78,5 @@ def summarize_dev(user):
              f'• Falhas HTTP do Painel Dev nas últimas 24 horas: {recent}.',
              f'• Erros de servidor (HTTP 5xx) nos últimos 7 dias: {server}.']
     links = [{'label': 'Abrir Painel Dev', 'url': url_for('main.dev_dashboard')}]
-    if can_access_endpoint(user, 'main.feedback_listar', 'GET', legacy=True):
-        from app.modules.feedback.service import build_feedback_query, FEEDBACK_ACTIVE_STATUSES
-        bugs = build_feedback_query(user).filter(FeedbackTopico.categoria == 'bug',
-                    FeedbackTopico.setor_suporte == 'tecnico', FeedbackTopico.status.in_(FEEDBACK_ACTIVE_STATUSES))
-        lines.append(f'• Bugs reportados ainda ativos, em qualquer data: {bugs.count()}.')
-        links.append({'label': 'Ver bugs reportados', 'url': url_for('main.feedback_listar')})
     lines.append('\nFalhas reconhecidas/limpas e expirações normais de sessão seguem os critérios do Painel Dev. As janelas podem se sobrepor; ocorrências não significam bugs distintos. Nenhum registro foi alterado.')
     return '\n'.join(lines), links

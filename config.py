@@ -1,5 +1,7 @@
 import os
 import secrets
+from pathlib import Path
+
 from dotenv import load_dotenv
 
 # Adicione isso aqui para garantir que o config.py leia o .env antes de definir a classe
@@ -7,6 +9,7 @@ BASE_DIR = os.path.abspath(os.path.dirname(__file__))
 load_dotenv(os.path.join(BASE_DIR, ".env"))
 
 class Config:
+    APP_RELEASE_VERSION = Path(BASE_DIR, "version.txt").read_text(encoding="utf-8").strip()
     APP_RELEASE_SHA = os.getenv("APP_RELEASE_SHA", "")
     PORTAL_CHATBOT_WEB_SEARCH_ENABLED = os.getenv("PORTAL_CHATBOT_WEB_SEARCH_ENABLED", "1").strip().lower() in {"1", "true", "yes", "on"}
     OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")

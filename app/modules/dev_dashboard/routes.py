@@ -7,6 +7,7 @@ from flask_login import current_user, login_required
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.extensions import db
+from app.modules.auditoria.releases import release_sha
 from app.modules.dev_dashboard.service import (
     build_dev_dashboard_context,
     build_dev_dashboard_payload,
@@ -57,7 +58,7 @@ def register_routes(bp):
         context['dev_briefing_invite'] = bool(session.pop('dev_briefing_pending', False) and context['dev_briefing_enabled'])
         recorded = recordings.find(dev_briefing.INVITATION) if context['dev_briefing_enabled'] else None
         context['dev_briefing_clip'] = recorded[1] if recorded else None
-        return render_template("dev_dashboard.html", **context)
+        return render_template("dev_dashboard.html", release_sha=release_sha(current_app), **context)
 
     @bp.get("/dev/briefing", endpoint="dev_dashboard_briefing")
     @login_required

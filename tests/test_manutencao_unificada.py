@@ -3,12 +3,14 @@ from datetime import date, datetime, timezone
 from io import BytesIO
 from pathlib import Path
 import importlib.util
+import json
 import unittest
 from unittest.mock import patch
 
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
-from flask import g
+from flask import Response, g
+from requests.exceptions import Timeout
 import sqlalchemy as sa
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm.attributes import set_committed_value
@@ -18,7 +20,7 @@ from app.extensions import db
 from app.models import Drones, EstoquePeca, ManutencaoEquipamento, ManutencaoPecaUso
 from app.modules.equipamentos.manutencao import salvar_atendimento_manutencao
 from app.modules.equipamentos.service import list_pecas_disponiveis_manutencao, get_manutencao_aberta, send_drone_to_manutencao
-from app.shared.skybox import build_skybox_marker
+from app.shared.skybox import SkyboxFileNotFoundError, build_skybox_marker
 from tests import test_manutencao_os as fixture
 from tests.maintenance_helpers import worksheet_data
 
@@ -231,6 +233,42 @@ class UnifiedMaintenanceTests(unittest.TestCase):
         self.assertIn('Selecione os arquivos novamente', response.text)
         self.assertEqual((order.versao, order.status, self.peca.quantidade), (0, 'aberta', 3))
         self.assertEqual(ManutencaoPecaUso.query.count(), 0)
+
+    def test_maintenance_galleries_omit_missing_photos_and_keep_existing_urls(self):
+        order = self.start()
+        photos = [build_skybox_marker(f'os/{name}.jpg') for name in ('antiga', 'disponivel', 'excluida')]
+        order.imagens_ocorrido = json.dumps(photos)
+        db.session.commit()
+        detail = f'/equipamentos/manutencoes/{order.id}'
+        photo_path = f'{detail}/imagens'
+
+        with patch('app.modules.equipamentos.service.missing_skybox_files', return_value={photos[0], photos[2]}):
+            for path in (detail, self.path):
+                page = self.client.get(path)
+                self.assertEqual(page.status_code, 200)
+                self.assertIn(f'src="{photo_path}/1"', page.text)
+                self.assertIn(f'href="{photo_path}/1"', page.text)
+                for index in (0, 2):
+                    self.assertNotIn(f'"{photo_path}/{index}"', page.text)
+
+        with patch('app.modules.equipamentos.routes.stream_skybox_file', return_value=Response(b'photo')) as stream:
+            self.assertEqual(self.client.get(f'{photo_path}/1').data, b'photo')
+            stream.assert_called_once_with(photos[1], None)
+
+        with patch('app.modules.equipamentos.service.missing_skybox_files', return_value=set(photos)):
+            page = self.client.get(detail)
+            self.assertNotIn(f'src="{photo_path}/', page.text)
+            self.assertIn('Nenhuma foto disponível.', page.text)
+        self.assertEqual(json.loads(order.imagens_ocorrido), photos)
+
+    def test_direct_photo_request_distinguishes_missing_from_storage_outage(self):
+        order = self.start()
+        order.imagens_ocorrido = json.dumps([build_skybox_marker('os/foto.jpg')])
+        db.session.commit()
+        path = f'/equipamentos/manutencoes/{order.id}/imagens/0'
+        for error, status in ((SkyboxFileNotFoundError(), 404), (Timeout(), 503)):
+            with self.subTest(error=type(error)), patch('app.modules.equipamentos.routes.stream_skybox_file', side_effect=error):
+                self.assertEqual(self.client.get(path).status_code, status)
 
     def test_commit_failure_removes_new_photo_and_rolls_back_stock(self):
         order = self.start()

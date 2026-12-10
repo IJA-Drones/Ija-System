@@ -73,7 +73,7 @@
         result.hidden = false;
         const links = document.createElement('div'); links.className = 'dev-briefing-links';
         for (const item of (Array.isArray(payload.links) ? payload.links : []).slice(0,4)) {
-          if (!item || typeof item.label !== 'string' || !/^\/dev\?erro=[1-9][0-9]{0,17}$|^\/feedback$/.test(item.url)) continue;
+          if (!item || typeof item.label !== 'string' || !/^\/dev\?erro=[1-9][0-9]{0,17}$/.test(item.url)) continue;
           const link = document.createElement('a'); link.href = item.url; link.textContent = item.label; links.append(link);
         }
         result.append(links);

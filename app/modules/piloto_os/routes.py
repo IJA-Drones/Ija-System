@@ -8,24 +8,30 @@ import os
 import re
 import shutil
 import socket
+import sqlite3
 import subprocess
 import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from functools import wraps
+from contextlib import contextmanager
+import fcntl
+from datetime import datetime, timezone
 from urllib.parse import quote, unquote, urlsplit
 
 import requests
-from flask import abort, current_app, flash, jsonify, redirect, render_template, request, send_file, url_for
+from flask import abort, current_app, flash, g, jsonify, redirect, render_template, request, send_file, url_for
 from flask_login import current_user, login_required
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 from sqlalchemy.orm import lazyload
 from werkzeug.exceptions import HTTPException
 from werkzeug.utils import secure_filename
 
-from app.extensions import db
+from app.modules.piloto_os.upload_queue import UploadQueue, QUEUE_MESSAGE
+from app.extensions import db, scheduler
 from app.models import OrdemServico, Solicitacao
+from app.modules.piloto_checklists.lembretes import lembrete_pendente_na_home
 from app.modules.piloto_os.dosagem import build_piloto_dosagem_context, salvar_piloto_dosagem_planejada
 from app.modules.piloto_os.exporters import build_admin_os_excel_v2_export, build_admin_os_pdf_v2_export
 from app.modules.piloto_os.service import (
@@ -43,7 +49,7 @@ from app.modules.piloto_os.service import (
     salvar_admin_os_form,
     salvar_piloto_os_form,
 )
-from app.shared.access import ADMIN_PANEL_VIEW_TYPES, VEICULOS_SUPERVISOR_USER_TYPES, can_access_regiao, normalize_role
+from app.shared.access import ADMIN_PANEL_VIEW_TYPES, VEICULOS_SUPERVISOR_USER_TYPES, can_access_regiao, is_dev_user, normalize_role
 from app.shared.skybox import (
     SkyboxError,
     build_os_video_remote_path,
@@ -73,10 +79,10 @@ MEDIA_UNEXPECTED_ERROR_MESSAGE = (
 VIDEO_BACKGROUND_UPLOAD_CHUNK_SIZE_BYTES = 1024 * 1024
 VIDEO_UPLOAD_EXTENSIONS = {"mp4", "mov", "webm", "m4v", "lrf"}
 VIDEO_UPLOAD_FORMAT_MESSAGE = "Formatos aceitos: MP4, MOV, WEBM, M4V e LRF/DJI."
-VIDEO_BACKGROUND_UPLOAD_JOBS = {}
 VIDEO_BACKGROUND_UPLOAD_LOCK = threading.Lock()
+VIDEO_BACKGROUND_UPLOAD_SCHEDULED = set()
 VIDEO_BACKGROUND_UPLOAD_EXECUTOR = ThreadPoolExecutor(
-    max_workers=int(os.getenv("VIDEO_BACKGROUND_UPLOAD_WORKERS", "2"))
+    max_workers=max(4, int(os.getenv("VIDEO_BACKGROUND_UPLOAD_WORKERS", "4")))
 )
 
 
@@ -636,8 +642,80 @@ def _query_ordem_servico_for_upload(solicitacao_id, *, lock=False):
         .filter_by(solicitacao_id=solicitacao_id)
     )
     if lock:
-        query = query.with_for_update(of=OrdemServico)
+        # Another upload may have changed the row while this session sent its file.
+        query = query.populate_existing().with_for_update(of=OrdemServico)
     return query
+
+
+def _upload_queue():
+    return UploadQueue(_video_upload_root())
+
+
+def _queue_response(ticket):
+    return {
+        'success': True, 'session_id': ticket['id'], 'os_id': ticket['os_id'],
+        'status': ticket['state'], 'queue_position': ticket.get('position', 0),
+        'job_id': ticket.get('job_id'), 'max_active': 4,
+        'message': QUEUE_MESSAGE.format(position=ticket['position']) if ticket['state'] == 'waiting' else
+            'Enviando vídeo. Você pode continuar usando o Sistema. Mantenha o Sistema aberto.',
+    }
+
+
+def _queued_video_operation(fn):
+    @wraps(fn)
+    def guarded(session_id, **kwargs):
+        session = _get_video_upload_session(session_id)
+        if not session:
+            ticket = _upload_queue().get(session_id) if os.path.isfile(os.path.join(_video_upload_root(), 'video_admission.sqlite')) else None
+            if ticket and ticket['user_id'] == current_user.id and ticket.get('job_id') and fn.__name__ == 'video_upload_session_complete':
+                return jsonify(success=True, job_id=ticket['job_id'], os_id=ticket['os_id']), 202
+            return _missing_video_upload_session(session_id)
+        if session.get('user_id') != current_user.id:
+            abort(403)
+        queue = _upload_queue()
+        try:
+            with queue.operation(session_id):
+                ticket = queue.poll(session_id)
+                if ticket['state'] == 'waiting':
+                    return jsonify(**_queue_response(ticket), code='video_upload_queued'), 409
+                if ticket['state'] == 'error':
+                    return jsonify(success=False, code='video_upload_failed', error='O processamento foi interrompido. O vídeo foi mantido neste aparelho. Tente novamente.'), 409
+                if ticket.get('job_id'):
+                    if fn.__name__ == 'video_upload_session_complete':
+                        return jsonify(success=True, job_id=ticket['job_id'], os_id=ticket['os_id']), 202
+                    return jsonify(success=False, code='video_upload_processing', error='O vídeo já está em processamento.'), 409
+                return fn(session_id, **kwargs)
+        except RuntimeError as exc:
+            if str(exc) != 'video_upload_busy':
+                raise
+            return jsonify(success=False, code='video_upload_busy', error='Uma parte deste vídeo ainda está sendo recebida. Aguarde.'), 409
+    return guarded
+
+
+def _queued_legacy_video(fn):
+    """Older direct-upload clients share the four slots; the current UI uses FIFO."""
+    @wraps(fn)
+    def guarded(os_id):
+        _build_upload_context(os_id)
+        queue = _upload_queue()
+        sid = uuid.uuid4().hex
+        try:
+            queue.register(sid, current_user.id, os_id, sid)
+        except ValueError as exc:
+            return _media_error_response(str(exc), 409)
+        ticket = queue.poll(sid)
+        if ticket['state'] != 'active':
+            queue.finish(sid, 'error')
+            return jsonify(success=False, code='video_upload_queued', error='Os quatro envios estão ocupados. Use o botão de envio na OS para entrar na fila.'), 429
+        g.video_queue_ticket_id = sid
+        try:
+            with queue.operation(sid):
+                return fn(os_id)
+        finally:
+            ticket = queue.get(sid)
+            if not ticket.get('job_id'):
+                queue.finish(sid, 'error')
+    return guarded
 
 
 def _video_upload_jobs_dir():
@@ -680,10 +758,11 @@ def _write_json_file(path, payload):
 
 
 def _read_json_file(path):
-    if not os.path.isfile(path):
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            return json.load(handle)
+    except FileNotFoundError:
         return None
-    with open(path, "r", encoding="utf-8") as handle:
-        return json.load(handle)
 
 
 def _now_epoch():
@@ -692,22 +771,19 @@ def _now_epoch():
 
 def _set_video_upload_job(job_id, **updates):
     with VIDEO_BACKGROUND_UPLOAD_LOCK:
-        job = VIDEO_BACKGROUND_UPLOAD_JOBS.get(job_id) or _read_json_file(_video_upload_job_meta_path(job_id))
+        path = _video_upload_job_meta_path(job_id)
+        job = _read_json_file(path)
         if not job:
             return None
         job.update(updates)
         job["updated_at"] = _now_epoch()
-        VIDEO_BACKGROUND_UPLOAD_JOBS[job_id] = job
-        _write_json_file(_video_upload_job_meta_path(job_id), job)
-        return dict(job)
+        _write_json_file(path, job)
+        return job
 
 
 def _get_video_upload_job(job_id):
     with VIDEO_BACKGROUND_UPLOAD_LOCK:
-        job = _read_json_file(_video_upload_job_meta_path(job_id)) or VIDEO_BACKGROUND_UPLOAD_JOBS.get(job_id)
-        if job:
-            VIDEO_BACKGROUND_UPLOAD_JOBS[job_id] = job
-        return dict(job) if job else None
+        return _read_json_file(_video_upload_job_meta_path(job_id))
 
 
 def _build_video_upload_status_from_os(os_id):
@@ -751,22 +827,27 @@ def _create_video_upload_job(
     temp_path,
     total_bytes,
     source_session_id=None,
+    upload_started_at=None,
 ):
     from app.shared.edit_control import media_job_credentials
     edit_credentials = media_job_credentials()
+    queue_ticket_id = source_session_id or getattr(g, "video_queue_ticket_id", None)
     job_id = uuid.uuid4().hex
     now = _now_epoch()
     with VIDEO_BACKGROUND_UPLOAD_LOCK:
-        VIDEO_BACKGROUND_UPLOAD_JOBS[job_id] = {
+        job = {
             "id": job_id,
             "os_id": os_id,
             "user_id": user_id,
             "file_name": file_name,
+            "source_file_name": file_name,
             "original_name": original_name,
             "content_type": content_type,
             "temp_path": temp_path,
             "total_bytes": total_bytes,
             "source_session_id": source_session_id,
+            "upload_started_at": upload_started_at,
+            "queue_ticket_id": queue_ticket_id,
             **edit_credentials,
             "status": "queued",
             "progress": 0,
@@ -776,7 +857,9 @@ def _create_video_upload_job(
             "created_at": now,
             "updated_at": now,
         }
-        _write_json_file(_video_upload_job_meta_path(job_id), VIDEO_BACKGROUND_UPLOAD_JOBS[job_id])
+        _write_json_file(_video_upload_job_meta_path(job_id), job)
+    if queue_ticket_id:
+        _upload_queue().processing(queue_ticket_id, job_id)
     return job_id
 
 
@@ -835,9 +918,10 @@ def _set_video_upload_session(session_id, **updates):
         return dict(session)
 
 
-def _create_video_upload_session(*, os_id, user_id, file_name, original_name, content_type, total_bytes, total_chunks):
+def _create_video_upload_session(*, os_id, user_id, file_name, original_name, content_type, total_bytes, total_chunks, client_id=None):
     session_id = uuid.uuid4().hex
     now = _now_epoch()
+    _upload_queue().register(session_id, user_id, os_id, client_id or session_id)
     session_dir = _video_upload_session_dir(session_id)
     payload = {
         "id": session_id,
@@ -892,7 +976,7 @@ def _assemble_video_upload_session(session):
     session_id = session["id"]
     assembled_path = os.path.join(
         _video_upload_jobs_dir(),
-        f"{uuid.uuid4().hex}_{session['file_name']}",
+        f"{session_id}_{session['file_name']}",
     )
     with open(assembled_path, "wb") as destination:
         for chunk_index in range(int(session["total_chunks"])):
@@ -949,7 +1033,7 @@ def _video_needs_mp4_conversion(file_name):
     return os.path.splitext(str(file_name or ""))[1].lower() != ".mp4"
 
 
-def _convert_video_to_mp4(source_path, target_path):
+def _convert_video_to_mp4(source_path, target_path, lock_fd):
     ffmpeg_path = _ffmpeg_path()
     if not ffmpeg_path:
         raise RuntimeError(
@@ -963,6 +1047,8 @@ def _convert_video_to_mp4(source_path, target_path):
         source_path,
         "-c:v",
         "libx264",
+        "-threads",
+        "1",
         "-preset",
         "veryfast",
         "-crf",
@@ -985,6 +1071,8 @@ def _convert_video_to_mp4(source_path, target_path):
             text=True,
             timeout=_video_conversion_timeout_seconds(),
             check=False,
+            # ffmpeg keeps the conversion lock if its Gunicorn worker dies first.
+            pass_fds=(lock_fd,),
         )
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError(
@@ -1054,166 +1142,247 @@ def _validate_uploaded_video_file(temp_path, file_name):
     return None
 
 
-def _run_video_upload_job(app, job_id):
-    with app.app_context():
-        job = _get_video_upload_job(job_id)
-        if not job:
+def _submit_video_upload_job(app, job_id, recovery_sid=None):
+    with VIDEO_BACKGROUND_UPLOAD_LOCK:
+        if job_id in VIDEO_BACKGROUND_UPLOAD_SCHEDULED:
             return
+        VIDEO_BACKGROUND_UPLOAD_SCHEDULED.add(job_id)
 
-        temp_path = job["temp_path"]
-        os_id = job["os_id"]
-        source_session_id = job.get("source_session_id")
-        original_file_name = job["file_name"]
-        converted_temp_path = os.path.join(
-            _video_upload_jobs_dir(),
-            f"{uuid.uuid4().hex}_{_converted_video_file_name(original_file_name)}",
-        )
-        upload_source_path = temp_path
-        file_name = original_file_name
-
+    def finished(future):
+        with VIDEO_BACKGROUND_UPLOAD_LOCK:
+            VIDEO_BACKGROUND_UPLOAD_SCHEDULED.discard(job_id)
         try:
-            if _video_needs_mp4_conversion(original_file_name):
-                _set_video_upload_job(
-                    job_id,
-                    status="uploading",
-                    progress=2,
-                    message="Convertendo video para MP4 no servidor.",
-                    error=None,
-                )
+            future.result()
+        except Exception:
+            app.logger.exception("Falha no executor de vídeo. A fila verificará o trabalho novamente.")
 
-                _convert_video_to_mp4(temp_path, converted_temp_path)
-                upload_source_path = converted_temp_path
-                file_name = _converted_video_file_name(original_file_name)
-                upload_message = "Video convertido para MP4. Enviando para o Skybox."
-            else:
-                _set_video_upload_job(
-                    job_id,
-                    status="uploading",
-                    progress=2,
-                    message="Video MP4 recebido. Enviando para o Skybox.",
-                    error=None,
-                )
-                upload_message = "Video MP4 recebido. Enviando para o Skybox."
+    try:
+        future = VIDEO_BACKGROUND_UPLOAD_EXECUTOR.submit(_run_video_upload_job, app, job_id, recovery_sid)
+    except RuntimeError:
+        with VIDEO_BACKGROUND_UPLOAD_LOCK:
+            VIDEO_BACKGROUND_UPLOAD_SCHEDULED.discard(job_id)
+        app.logger.warning("Executor de vídeo indisponível. O trabalho permanece na fila.", exc_info=True)
+        return
+    future.add_done_callback(finished)
 
-            file_remote_path = build_os_video_remote_path(os_id, file_name)
-            file_url = _webdav_url_for_remote_path(file_remote_path)
-            total_bytes = max(1, int(os.path.getsize(upload_source_path) or 1))
 
-            _set_video_upload_job(
-                job_id,
-                progress=12,
-                message=upload_message,
-                file_name=file_name,
-            )
+def _recover_video_upload_jobs(app):
+    with app.app_context():
+        tickets = _upload_queue().snapshot(history_limit=0)
+    for ticket in tickets:
+        if ticket['state'] == 'processing':
+            _submit_video_upload_job(app, ticket['job_id'], ticket['id'])
 
-            _base_url, auth = _webdav_config()
-            try:
-                parent_parts = []
-                for part in file_remote_path.split("/")[:-1]:
-                    parent_parts.append(part)
-                    requests.request(
-                        "MKCOL",
-                        _webdav_url_for_remote_path("/".join(parent_parts)),
-                        auth=auth,
-                        timeout=_webdav_timeout(),
-                    )
-            except requests.RequestException:
-                current_app.logger.info("MKCOL WebDAV ignorado para video em background da OS %s.", os_id, exc_info=True)
 
-            uploaded_bytes = 0
+def schedule_video_upload_recovery(app):
+    scheduler.add_job(_recover_video_upload_jobs, "interval", args=[app], seconds=10,
+                      next_run_time=datetime.now(timezone.utc), id="video_upload_recovery",
+                      replace_existing=True, coalesce=True, max_instances=1)
+    if not scheduler.running:
+        scheduler.start()
 
-            class ProgressFileStream:
-                def __iter__(self):
-                    nonlocal uploaded_bytes
-                    with open(upload_source_path, "rb") as video_file:
-                        while True:
-                            chunk = video_file.read(VIDEO_BACKGROUND_UPLOAD_CHUNK_SIZE_BYTES)
-                            if not chunk:
-                                break
-                            uploaded_bytes += len(chunk)
-                            progress = min(95, max(12, 12 + int((uploaded_bytes / total_bytes) * 83)))
-                            _set_video_upload_job(
-                                job_id,
-                                progress=progress,
-                                message=f"Enviando video para o Skybox... {progress}%",
-                            )
-                            yield chunk
 
-                def __len__(self):
-                    return total_bytes
+def _run_video_upload_job(app, job_id, recovery_sid=None):
+    with app.app_context():
+        queue = _upload_queue()
+        sid = recovery_sid
+        if sid is None:
+            job = _get_video_upload_job(job_id)
+            if not job:
+                return
+            sid = job['queue_ticket_id']
+        try:
+            with queue.operation(sid, blocking=recovery_sid is None):
+                ticket = queue.get(sid)
+                if not ticket or ticket['state'] != 'processing' or ticket['job_id'] != job_id:
+                    return
+                job = _get_video_upload_job(job_id) if job_id else None
+                if job and job['status'] not in {'success', 'error'}:
+                    _run_video_upload_job_inner(job)
+                    job = _get_video_upload_job(job_id)
+                if job:
+                    _cleanup_video_upload_job(job)
+                queue.finish(sid, 'success' if job and job['status'] == 'success' else 'error')
+        except RuntimeError as exc:
+            if str(exc) != 'video_upload_busy':
+                raise
 
-            from app.shared.file_recovery import track
-            track('webdav', file_remote_path)
-            response = requests.put(
-                file_url,
-                data=ProgressFileStream(),
-                headers={
-                    "Content-Type": job.get("content_type") or "application/octet-stream",
-                    "Content-Length": str(total_bytes),
-                },
+
+@contextmanager
+def _video_conversion_slot():
+    # One conversion for the whole instance, across all Gunicorn workers.
+    os.makedirs(_video_upload_root(), exist_ok=True)
+    with open(os.path.join(_video_upload_root(), 'video_conversion.lock'), 'a') as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            yield handle.fileno()
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+
+
+def _video_job_source_path(job):
+    return os.path.join(_video_upload_jobs_dir(), os.path.basename(job['temp_path']))
+
+
+def _video_job_conversion_path(job):
+    return os.path.join(_video_upload_jobs_dir(), f"{job['id']}.converted.mp4")
+
+
+def _cleanup_video_upload_job(job):
+    for path in (_video_job_source_path(job), _video_job_conversion_path(job)):
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            current_app.logger.info("Falha ignorada ao limpar temporário de vídeo.", exc_info=True)
+    if job.get('source_session_id'):
+        _delete_video_upload_session(job['source_session_id'])
+
+
+def _send_video_upload_job(job, source_name, remote_path):
+    job_id = job["id"]
+    source_path = _video_job_source_path(job)
+    if os.path.getsize(source_path) != job["total_bytes"]:
+        raise RuntimeError("O arquivo recebido está incompleto. Tente enviar o vídeo novamente.")
+    upload_source_path = source_path
+    converted = _video_needs_mp4_conversion(source_name)
+    if converted:
+        _set_video_upload_job(
+            job_id, status="uploading", progress=2, error=None,
+            message="Aguardando preparação do vídeo. Você pode continuar usando o Sistema.",
+        )
+        with _video_conversion_slot() as lock_fd:
+            _set_video_upload_job(job_id, message="Preparando vídeo para envio ao Skybox.")
+            upload_source_path = _video_job_conversion_path(job)
+            _convert_video_to_mp4(source_path, upload_source_path, lock_fd)
+
+    _set_video_upload_job(
+        job_id, status="uploading", progress=12, error=None, remote_path=remote_path,
+        message="Enviando vídeo para o Skybox.",
+    )
+    total_bytes = os.path.getsize(upload_source_path)
+    file_url = _webdav_url_for_remote_path(remote_path)
+    _base_url, auth = _webdav_config()
+    try:
+        parent_parts = []
+        for part in remote_path.split("/")[:-1]:
+            parent_parts.append(part)
+            requests.request(
+                "MKCOL",
+                _webdav_url_for_remote_path("/".join(parent_parts)),
                 auth=auth,
                 timeout=_webdav_timeout(),
             )
-            if response.status_code not in (200, 201, 204):
-                response_excerpt = (response.text or "").strip().replace("\n", " ")[:500]
-                current_app.logger.warning(
-                    "Falha no upload de video background da OS %s: status=%s body=%s",
-                    os_id,
-                    response.status_code,
-                    response_excerpt,
-                )
-                detailed_message = f"Falha ao enviar video para o Skybox (HTTP {response.status_code})."
-                if response_excerpt:
-                    detailed_message = f"{detailed_message} Resposta: {response_excerpt}"
-                raise RuntimeError(detailed_message)
+    except requests.RequestException:
+        current_app.logger.info("MKCOL WebDAV ignorado para video em background da OS %s.", job["os_id"], exc_info=True)
 
-            _set_video_upload_job(job_id, progress=97, message="Atualizando registro da OS.")
-            from app.shared.edit_control import prepare_background_media, background_media_versions
-            edit_versions_before = prepare_background_media(job)
-            ordem, _error_response = _get_or_create_ordem_for_upload({"solicitacao": Solicitacao.query.get(os_id)}, lock=True)
-            ordem.video = build_skybox_marker(file_remote_path)
-            if not ordem.quantidade_videos_registradas or ordem.quantidade_videos_registradas < 1:
-                ordem.quantidade_videos_registradas = 1
-            db.session.commit()
+    class ProgressFileStream:
+        def __iter__(self):
+            uploaded_bytes = 0
+            with open(upload_source_path, "rb") as video_file:
+                while chunk := video_file.read(VIDEO_BACKGROUND_UPLOAD_CHUNK_SIZE_BYTES):
+                    uploaded_bytes += len(chunk)
+                    progress = min(95, 12 + int((uploaded_bytes / total_bytes) * 83))
+                    _set_video_upload_job(job_id, progress=progress, message=f"Enviando vídeo para o Skybox... {progress}%")
+                    yield chunk
 
-            _set_video_upload_job(
-                job_id,
-                edit_versions_before=edit_versions_before,
-                edit_versions_after=background_media_versions(os_id),
-                status="success",
-                progress=100,
-                message="Video enviado com sucesso.",
-                error=None,
-                media_url=f"/os/{os_id}/video",
-            )
-        except Exception as exc:
-            db.session.rollback()
-            current_app.logger.exception("Erro no upload de video em background da OS %s.", os_id)
-            error_message = _format_video_upload_error_message(exc)
-            _set_video_upload_job(
-                job_id,
-                status="error",
-                message=error_message,
-                error=error_message,
-            )
-        finally:
-            db.session.info.pop("_edit_background_media", None)
-            try:
-                if temp_path and os.path.isfile(temp_path):
-                    os.remove(temp_path)
-            except OSError:
-                current_app.logger.info("Falha ignorada ao remover temporario de video %s.", temp_path, exc_info=True)
-            try:
-                if converted_temp_path and os.path.isfile(converted_temp_path):
-                    os.remove(converted_temp_path)
-            except OSError:
-                current_app.logger.info(
-                    "Falha ignorada ao remover temporario convertido de video %s.",
-                    converted_temp_path,
-                    exc_info=True,
-                )
-            if source_session_id:
-                _delete_video_upload_session(source_session_id)
+        def __len__(self):
+            return total_bytes
+
+    from app.shared.file_recovery import track
+
+    # Retry the same WebDAV path under the file recovery lock. An interrupted
+    # attempt may have left an incomplete object, or the journal may have cleaned it up.
+    track("webdav", remote_path)
+    response = requests.put(
+        file_url,
+        data=ProgressFileStream(),
+        headers={
+            "Content-Type": "video/mp4" if converted else job.get("content_type") or "application/octet-stream",
+            "Content-Length": str(total_bytes),
+        },
+        auth=auth,
+        timeout=_webdav_timeout(),
+    )
+    if response.status_code not in (200, 201, 204):
+        response_excerpt = (response.text or "").strip().replace("\n", " ")[:500]
+        current_app.logger.warning(
+            "Falha no upload de video background da OS %s: status=%s body=%s",
+            job["os_id"], response.status_code, response_excerpt,
+        )
+        message = f"Falha ao enviar video para o Skybox (HTTP {response.status_code})."
+        if response_excerpt:
+            message += f" Resposta: {response_excerpt}"
+        raise RuntimeError(message)
+
+
+def _video_job_is_linked(job, marker):
+    statement = db.select(OrdemServico.video).where(OrdemServico.solicitacao_id == job["os_id"])
+    with db.engine.connect() as connection:
+        return connection.execute(statement).scalar_one_or_none() == marker
+
+
+def _link_video_upload_job(job, marker):
+    from app.shared.edit_control import background_media_versions, prepare_background_media
+
+    job_id = job["id"]
+    os_id = job["os_id"]
+    _set_video_upload_job(job_id, progress=97, message="Atualizando registro da OS.")
+    edit_versions_before = prepare_background_media(job)
+    solicitacao = db.session.get(Solicitacao, os_id)
+    ordem, _error_response = _get_or_create_ordem_for_upload({"solicitacao": solicitacao}, lock=True)
+    link_version = ordem.versao_edicao
+    if job.get("link_version", link_version) != link_version:
+        raise EditConflict("A OS mudou durante a retomada do vídeo. Revise a OS antes de tentar novamente.", reason="stale")
+    ordem.video = marker
+    if not ordem.quantidade_videos_registradas or ordem.quantidade_videos_registradas < 1:
+        ordem.quantidade_videos_registradas = 1
+    db.session.flush()
+    # Save the exact version transition before committing. Recovery can
+    # acknowledge a committed job without blessing later edits to the OS.
+    _set_video_upload_job(
+        job_id,
+        link_version=link_version,
+        edit_versions_before=edit_versions_before,
+        edit_versions_after=background_media_versions(os_id),
+    )
+    db.session.commit()
+
+
+def _run_video_upload_job_inner(job):
+    job_id = job["id"]
+    os_id = job["os_id"]
+    # Older jobs changed file_name after conversion. Their staged filename
+    # still has the original extension and can be used to repeat conversion.
+    source_name = job.get("source_file_name") or re.sub(
+        r"^[0-9a-f]{32}_", "", os.path.basename(job["temp_path"]),
+    )
+    file_name = _converted_video_file_name(source_name) if _video_needs_mp4_conversion(source_name) else source_name
+    remote_path = job.get("remote_path") or build_os_video_remote_path(os_id, file_name)
+    marker = build_skybox_marker(remote_path)
+    try:
+        if job["status"] != "uploading" or not _video_job_is_linked(job, marker):
+            _send_video_upload_job(job, source_name, remote_path)
+            _link_video_upload_job(job, marker)
+    except OperationalError:
+        # The database may have lost the connection during commit. The next
+        # worker checks the exact marker before it transfers or links again.
+        db.session.rollback()
+        raise
+    except Exception as exc:
+        db.session.rollback()
+        current_app.logger.exception("Erro no upload de video em background da OS %s.", os_id)
+        error_message = _format_video_upload_error_message(exc)
+        _set_video_upload_job(job_id, status="error", message=error_message, error=error_message)
+    else:
+        _set_video_upload_job(
+            job_id, status="success", progress=100, message="Video enviado com sucesso.",
+            error=None, file_name=file_name, media_url=f"/os/{os_id}/video",
+        )
+    finally:
+        db.session.info.pop("_edit_background_media", None)
+        db.session.info.pop("_edit_background_direct", None)
 
 
 def _get_or_create_ordem_for_upload(context, *, lock=False):
@@ -1287,10 +1456,43 @@ def _redirect_from_piloto_os_error(exc, *, os_id=None):
 
 
 def register_routes(bp):
+    @bp.get('/dev/envios-videos', endpoint='dev_video_uploads')
+    @login_required
+    def dev_video_uploads():
+        if not is_dev_user(current_user):
+            abort(403)
+        response = current_app.make_response(render_template('dev_video_uploads.html'))
+        response.headers['Cache-Control'] = 'private, no-store'
+        return response
+
+    @bp.get('/dev/envios-videos/data', endpoint='dev_video_uploads_data')
+    @login_required
+    def dev_video_uploads_data():
+        if not is_dev_user(current_user):
+            abort(403)
+        from app.modules.piloto_os.upload_monitor import build_upload_monitor
+        try:
+            response = jsonify(build_upload_monitor(_video_upload_root()))
+        except (OSError, sqlite3.Error, SQLAlchemyError):
+            db.session.rollback()
+            current_app.logger.exception('Falha ao consultar o painel de envios de vídeos.')
+            response = jsonify(error='Não foi possível consultar os envios agora. Tentaremos novamente automaticamente.')
+            response.status_code = 503
+        response.headers['Cache-Control'] = 'private, no-store'
+        return response
+
     @bp.route("/piloto/os", methods=["GET"], endpoint="piloto_os")
     @login_required
     def piloto_os():
         _require_piloto()
+
+        lembrete_checklist = None
+        if normalize_role(current_user.tipo_usuario) == "piloto":
+            try:
+                lembrete_checklist = lembrete_pendente_na_home(current_user.id)
+            except SQLAlchemyError:
+                db.session.rollback()
+                current_app.logger.exception("Falha ao sincronizar o lembrete semanal do piloto.")
 
         google_maps_key = (
             os.getenv("KEY_API_GOOGLE_MAPS")
@@ -1308,6 +1510,7 @@ def register_routes(bp):
 
         return render_template(
             "piloto_os.html",
+            lembrete_checklist=lembrete_checklist,
             pedidos=context["pedidos"],
             anexos_por_os=context["anexos_por_os"],
             paginacao=context["paginacao"],
@@ -1539,6 +1742,7 @@ def register_routes(bp):
 
     @bp.route("/api/os/<int:os_id>/upload-video-stream", methods=["PUT"], endpoint="os_upload_video_stream")
     @login_required
+    @_queued_legacy_video
     def os_upload_video_stream(os_id):
         try:
             context = _build_upload_context(os_id)
@@ -1586,6 +1790,7 @@ def register_routes(bp):
 
     @bp.route("/api/os/<int:os_id>/upload-video-background", methods=["PUT"], endpoint="os_upload_video_background")
     @login_required
+    @_queued_legacy_video
     def os_upload_video_background(os_id):
         try:
             context = _build_upload_context(os_id)
@@ -1634,11 +1839,7 @@ def register_routes(bp):
                 temp_path=temp_path,
                 total_bytes=total_bytes,
             )
-            VIDEO_BACKGROUND_UPLOAD_EXECUTOR.submit(
-                _run_video_upload_job,
-                current_app._get_current_object(),
-                job_id,
-            )
+            _submit_video_upload_job(current_app._get_current_object(), job_id)
 
             return jsonify({
                 "success": True,
@@ -1668,6 +1869,20 @@ def register_routes(bp):
     @bp.route("/api/os/<int:os_id>/upload-video-background/init", methods=["POST"], endpoint="os_upload_video_background_init")
     @login_required
     def os_upload_video_background_init(os_id):
+        payload = request.get_json(silent=True) or {}
+        client_id = str(payload.get('client_upload_id') or uuid.uuid4().hex)
+        if not re.fullmatch(r'[0-9a-f]{32}', client_id):
+            return _media_error_response('Identificação do envio inválida.', 400)
+        with _upload_queue().operation('init-' + str(current_user.id) + '-' + client_id, blocking=True):
+            existing = _upload_queue().find(current_user.id, client_id)
+            if existing:
+                if existing['os_id'] != os_id:
+                    abort(403)
+                _build_upload_context(os_id)
+                return jsonify(_queue_response(_upload_queue().poll(existing['id']))), 200
+            return _init_queued_video(os_id, client_id)
+
+    def _init_queued_video(os_id, client_id):
         try:
             context = _build_upload_context(os_id)
             _ordem_existente, error_response = _get_or_create_ordem_for_upload(context)
@@ -1706,17 +1921,12 @@ def register_routes(bp):
                 content_type=_media_content_type(file_name, content_type),
                 total_bytes=total_bytes,
                 total_chunks=total_chunks,
+                client_id=client_id,
             )
-            return jsonify({
-                "success": True,
-                "session_id": session["id"],
-                "os_id": os_id,
-                "file_name": file_name,
-                "message": "Sessao de upload de video iniciada.",
-            }), 201
+            return jsonify(_queue_response(_upload_queue().poll(session['id']))), 201
         except (TypeError, ValueError):
             db.session.rollback()
-            return _media_error_response("Metadados do upload de video invalidos.", 400)
+            return _media_error_response("Metadados inválidos ou já existe um vídeo pendente para esta OS. Acompanhe o painel de vídeos.", 400)
         except RuntimeError:
             db.session.rollback()
             current_app.logger.exception("Configuracao de armazenamento indisponivel ao iniciar upload em partes da OS %s", os_id)
@@ -1734,8 +1944,73 @@ def register_routes(bp):
             current_app.logger.exception("Erro ao iniciar sessao de upload em partes da OS %s", os_id)
             return _media_error_response()
 
+    @bp.route('/api/video-upload-sessions/<session_id>/cancel', methods=['POST'], endpoint='video_upload_session_cancel')
+    @login_required
+    def video_upload_session_cancel(session_id):
+        if not re.fullmatch(r'[0-9a-f]{32}', session_id):
+            abort(404)
+        if not os.path.isfile(os.path.join(_video_upload_root(), 'video_admission.sqlite')):
+            return jsonify(success=True)
+        queue = _upload_queue()
+        ticket = queue.get(session_id)
+        if not ticket:
+            return jsonify(success=True)
+        if ticket['user_id'] != current_user.id:
+            abort(403)
+        try:
+            with queue.operation(session_id):
+                ticket = queue.poll(session_id)
+                if ticket['state'] == 'processing':
+                    return _media_error_response('O vídeo ainda está em processamento. Aguarde a conclusão antes de tentar novamente.', 409)
+                if ticket['state'] == 'success':
+                    return _media_error_response('O vídeo já foi concluído. Atualize a página para consultar o resultado.', 409)
+                queue.finish(session_id, 'error')
+                _delete_video_upload_session(session_id)
+                return jsonify(success=True)
+        except RuntimeError as exc:
+            if str(exc) != 'video_upload_busy':
+                raise
+            return _media_error_response('Uma parte do vídeo ainda está sendo recebida. Aguarde e tente novamente.', 409)
+
+    @bp.route('/api/video-upload-sessions/<session_id>/status', methods=['GET'], endpoint='video_upload_session_status')
+    @login_required
+    def video_upload_session_status(session_id):
+        if not re.fullmatch(r'[0-9a-f]{32}', session_id):
+            abort(404)
+        if not os.path.isfile(os.path.join(_video_upload_root(), 'video_admission.sqlite')):
+            return _missing_video_upload_session(session_id)
+        queue = _upload_queue()
+        ticket = queue.get(session_id)
+        if not ticket:
+            return _missing_video_upload_session(session_id)
+        if ticket['user_id'] != current_user.id:
+            abort(403)
+        ticket = queue.poll(session_id)
+        result = _queue_response(ticket)
+        session = _get_video_upload_session(session_id)
+        if session:
+            result['received_chunks'] = session.get('received_chunks', [])
+            result['uploaded_bytes'] = session.get('uploaded_bytes', 0)
+        elif not ticket.get('job_id'):
+            queue.finish(session_id, 'error')
+            return _missing_video_upload_session(session_id)
+        if ticket.get('job_id'):
+            job = _get_video_upload_job(ticket['job_id'])
+            if job:
+                result.update(status=job['status'], progress=job.get('progress', 0),
+                              message=job.get('message', ''), error=job.get('error'),
+                              media_url=job.get('media_url'), file_name=job.get('file_name'))
+            else:
+                result.update(status='error', error='O servidor perdeu o processamento deste vídeo. O arquivo foi mantido neste aparelho. Tente novamente.')
+            if ticket['state'] == 'error':
+                result.update(status='error', error='O processamento foi interrompido. O vídeo foi mantido neste aparelho. Tente novamente.')
+        response = jsonify(result)
+        response.headers['Cache-Control'] = 'no-store'
+        return response
+
     @bp.route("/api/video-upload-sessions/<session_id>/chunks/<int:chunk_index>", methods=["PUT"], endpoint="video_upload_session_chunk")
     @login_required
+    @_queued_video_operation
     def video_upload_session_chunk(session_id, chunk_index):
         session = _get_video_upload_session(session_id)
         if not session:
@@ -1748,6 +2023,10 @@ def register_routes(bp):
         total_chunks = int(session.get("total_chunks") or 0)
         if chunk_index < 0 or chunk_index >= total_chunks:
             return _media_error_response("Parte do video fora do intervalo esperado.", 400)
+
+        if chunk_index in session.get('received_chunks', []):
+            return jsonify(success=True, session_id=session_id, chunk_index=chunk_index,
+                           uploaded_bytes=session.get('uploaded_bytes', 0), message='Parte já recebida.')
 
         chunk_path = None
         try:
@@ -1799,6 +2078,7 @@ def register_routes(bp):
 
     @bp.route("/api/video-upload-sessions/<session_id>/complete", methods=["POST"], endpoint="video_upload_session_complete")
     @login_required
+    @_queued_video_operation
     def video_upload_session_complete(session_id):
         session = _get_video_upload_session(session_id)
         if not session:
@@ -1816,6 +2096,9 @@ def register_routes(bp):
 
             temp_path = _assemble_video_upload_session(session)
             total_bytes = int(os.path.getsize(temp_path) or 0)
+            if total_bytes != int(session["total_bytes"]):
+                os.remove(temp_path)
+                return _media_error_response("O tamanho recebido difere do vídeo original. Tente novamente.", 400)
             if total_bytes <= 0:
                 if os.path.isfile(temp_path):
                     os.remove(temp_path)
@@ -1838,12 +2121,9 @@ def register_routes(bp):
                 temp_path=temp_path,
                 total_bytes=total_bytes,
                 source_session_id=session_id,
+                upload_started_at=session.get("created_at"),
             )
-            VIDEO_BACKGROUND_UPLOAD_EXECUTOR.submit(
-                _run_video_upload_job,
-                current_app._get_current_object(),
-                job_id,
-            )
+            _submit_video_upload_job(current_app._get_current_object(), job_id)
 
             return jsonify({
                 "success": True,
@@ -2071,6 +2351,22 @@ def register_routes(bp):
             db.session.rollback()
             current_app.logger.exception("Erro ao remover imagem complementar da OS %s", os_id)
             return _media_error_response()
+
+    @bp.post("/admin/os/<int:os_id>/status-endereco", endpoint="admin_os_status_endereco")
+    @login_required
+    def admin_os_status_endereco(os_id):
+        if normalize_role(getattr(current_user, "tipo_usuario", None)) not in {"dev", "diretor"}:
+            abort(403)
+        try:
+            context = build_admin_os_form_context(current_user, os_id)
+        except PilotoOsError:
+            abort(403)
+        solicitacao = context["solicitacao"]
+        # The dedicated action changes only the address, including for completed OSs.
+        solicitacao.endereco_bloqueado = request.form.get("endereco_concluido") == "true"
+        db.session.commit()
+        flash("Status do endereço salvo com sucesso.", "success")
+        return redirect(url_for("main.admin_os_formulario_view", os_id=os_id))
 
     @bp.route("/admin/os/<int:os_id>/formulario", methods=["GET", "POST"], endpoint="admin_os_formulario_view")
     @login_required

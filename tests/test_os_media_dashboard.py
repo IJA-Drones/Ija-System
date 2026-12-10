@@ -4,9 +4,12 @@ import re
 from datetime import date
 from unittest.mock import patch
 
+from sqlalchemy.orm import Session
+
 from app.extensions import db
 from app.models import Equipe, OrdemServico, Prefeitura, Solicitacao
 from app.modules.piloto_os import routes, service
+from app.shared.edit_control import register_edit_control
 from test_sprint1_workflows import app, client
 
 
@@ -101,3 +104,33 @@ def test_dashboard_with_no_active_team_has_no_attachment_counts(app, monkeypatch
         db.session.get(Equipe, 1).ativa = False
         db.session.commit()
     assert dashboard_counts(c.get('/piloto/os')) == {}
+
+
+def test_complementary_upload_appends_to_attachments_saved_during_transfer(app, monkeypatch):
+    c = prepare(app, monkeypatch)
+    with app.app_context():
+        original = routes._build_webdav_marker(1, 'original.jpg')
+        other = routes._build_webdav_marker(1, 'other.jpg')
+        uploaded = routes._build_webdav_marker(1, 'uploaded.jpg')
+        db.session.add(OrdemServico(solicitacao_id=1, equipe_id=1,
+                                    outras_imagens=json.dumps([original]), quantidade_imagens_registradas=1))
+        db.session.commit()
+    register_edit_control(app)
+
+    def transfer(os_id, prefix):
+        assert prefix == 'complementar_2'
+        with Session(db.engine) as concurrent:
+            ordem = concurrent.query(OrdemServico).filter_by(solicitacao_id=os_id).one()
+            ordem.outras_imagens = json.dumps([original, other])
+            ordem.quantidade_imagens_registradas = 2
+            concurrent.commit()
+        return 'uploaded.jpg', 'https://storage.invalid/uploaded.jpg', None, None
+
+    monkeypatch.setattr(routes, '_upload_request_stream_to_webdav', transfer)
+    response = c.put('/api/os/1/upload-complementary-stream', data=b'isolated-media')
+    assert response.status_code == 201
+    assert response.json['image_index'] == 3
+    with app.app_context():
+        ordem = OrdemServico.query.filter_by(solicitacao_id=1).one()
+        assert json.loads(ordem.outras_imagens) == [original, other, uploaded]
+        assert ordem.quantidade_imagens_registradas == 3

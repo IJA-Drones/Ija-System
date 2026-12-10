@@ -1,5 +1,14 @@
 {% extends "base.html" %}
 
+{% macro render_alerta_itens(itens, titulo, cor) %}
+  {% if itens %}
+  <div class="alert alert-{{ cor }} border-0 shadow-sm checklist-inline-alert mb-3" role="alert">
+    <div class="fw-bold mb-1"><i class="bi bi-exclamation-triangle-fill me-1"></i> {{ titulo }}</div>
+    <div class="small">{{ itens|map(attribute='label')|join(' | ') }}</div>
+  </div>
+  {% endif %}
+{% endmacro %}
+
 {% macro render_checklist_table(registros, prefix) %}
   <div class="card shadow-sm border-0 rounded-4 overflow-hidden checklist-detail-table-wrap">
     <div class="card-body p-0">
@@ -32,9 +41,13 @@
                 <div class="small text-muted">{{ registro.observacoes_total }} observacao(oes)</div>
               </td>
               <td data-label="Status">
-                <span class="badge rounded-pill px-3 {{ 'bg-success-subtle text-success-emphasis' if registro.falhas == 0 else 'bg-warning-subtle text-warning-emphasis' }}">
+                <span class="badge rounded-pill px-3 {{ 'text-bg-danger' if registro.urgencias else ('bg-warning-subtle text-warning-emphasis' if registro.falhas else 'bg-success-subtle text-success-emphasis') }}">
                   {{ registro.status_label }}
                 </span>
+                {% if registro.urgencias and registro.falhas > registro.urgencias %}
+                {% set comuns = registro.falhas - registro.urgencias %}
+                <span class="badge rounded-pill px-3 bg-warning-subtle text-warning-emphasis">{{ comuns }} {{ 'pendência' if comuns == 1 else 'pendências' }}</span>
+                {% endif %}
               </td>
               <td class="pe-4" data-label="Detalhes">
                 <button class="btn btn-sm btn-outline-primary rounded-pill px-3" type="button"
@@ -42,7 +55,7 @@
                         aria-expanded="false" aria-controls="{{ prefix }}-{{ registro.id }}">
                   <i class="bi bi-card-list me-1"></i> Ver dados
                 </button>
-                {% set edit_url = registro.editar_url or url_for('main.editar_checklist_semanal', tipo=registro.tipo, checklist_id=registro.id) %}
+                {% set edit_url = registro.editar_url or url_for('main.editar_checklist_semanal', tipo=registro.tipo, checklist_id=registro.id, **filtros_lista|default({})) %}
                 {% if registro.pode_corrigir is not defined or registro.pode_corrigir %}
                 <a class="btn btn-sm btn-outline-secondary rounded-pill px-3"
                    href="{{ edit_url }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(edit_url, 'GET') if central_ti_url_allowed is defined else true) else 'false' }}">
@@ -56,16 +69,9 @@
                 <div class="collapse" id="{{ prefix }}-{{ registro.id }}">
                   <div class="p-3 p-md-4 bg-light border-top">
                     {% if registro.falhas > 0 %}
-                    <div class="alert alert-warning border-0 shadow-sm checklist-inline-alert mb-3" role="alert">
-                      <div class="fw-bold mb-1">
-                        <i class="bi bi-exclamation-triangle-fill me-1"></i> Itens defeituosos encontrados
-                      </div>
-                      <div class="small">
-                        {% for item in registro.detalhes_itens if not item.ok %}
-                          <span>{{ item.label }}</span>{% if not loop.last %} | {% endif %}
-                        {% endfor %}
-                      </div>
-                    </div>
+                      {% set defeitos = registro.detalhes_itens|rejectattr('ok')|list %}
+                      {{ render_alerta_itens(defeitos|selectattr('urgente')|list, 'URGÊNCIA', 'danger') }}
+                      {{ render_alerta_itens(defeitos|rejectattr('urgente')|list, 'Itens defeituosos encontrados', 'warning') }}
                     {% endif %}
                     <div class="row g-3">
                       <div class="col-lg-4">
@@ -84,9 +90,9 @@
                             <h6 class="fw-bold text-success mb-3">Itens Verificados</h6>
                             <div class="d-flex flex-wrap gap-2">
                               {% for item in registro.detalhes_itens %}
-                                <span class="status-chip {{ 'status-chip-ok' if item.ok else 'status-chip-bad' }}">
+                                <span class="status-chip {{ 'text-bg-danger' if item.urgente else ('status-chip-ok' if item.ok else 'status-chip-bad') }}">
                                   <i class="bi {{ 'bi-check-circle-fill' if item.ok else 'bi-exclamation-circle-fill' }}"></i>
-                                  {{ item.label }}
+                                  {{ item.label }}{% if item.resposta_label %} · {{ item.resposta_label }}{% endif %}{% if item.urgente %} · URGÊNCIA{% endif %}
                                 </span>
                               {% endfor %}
                             </div>
@@ -189,7 +195,12 @@
     </div>
   </div>
 
-  {% if totais.pendencias > 0 %}
+  {% if totais.urgencias %}
+  <div class="alert alert-danger border-0 shadow-sm rounded-4 d-flex align-items-center gap-2 mb-4" role="alert">
+    <i class="bi bi-exclamation-triangle-fill"></i>
+    <div><strong>URGÊNCIA</strong> em {{ totais.urgencias }} {{ 'item de veículo' if totais.urgencias == 1 else 'itens de veículo' }} nesta semana.</div>
+  </div>
+  {% elif totais.pendencias > 0 %}
   <div class="alert alert-warning border-0 shadow-sm rounded-4 d-flex align-items-center gap-2 mb-4" role="alert">
     <i class="bi bi-exclamation-triangle-fill"></i>
     <div>
@@ -207,13 +218,7 @@
       </div>
     </div>
 
-    {% set ns_veiculos = namespace(has_fault=false) %}
-    {% for registro in veiculos %}
-      {% if registro.falhas > 0 %}
-        {% set ns_veiculos.has_fault = true %}
-      {% endif %}
-    {% endfor %}
-    {% if veiculos and ns_veiculos.has_fault %}
+    {% if not totais.urgencias and veiculos|selectattr('falhas')|first %}
       <div class="alert alert-warning border-0 shadow-sm rounded-4 d-flex align-items-center gap-2 mb-3" role="alert">
         <i class="bi bi-exclamation-diamond-fill"></i>
         <div>Existem checklists de veículo com itens defeituosos nesta semana.</div>

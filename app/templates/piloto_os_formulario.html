@@ -7,6 +7,7 @@
 {% endblock %}
 
 {% block content %}
+{% set independent_address_status = current_user.tipo_usuario|lower in ['dev', 'diretor'] %}
 {% set can_manage_media = central_ti_media_allowed(modo_visualizacao, solicitacao) if central_ti_media_allowed is defined else not modo_visualizacao %}
 <div class="container-fluid py-4 piloto-os-form-page" style="max-width: 1200px">
   <div class="piloto-os-form-header justify-content-between flex-wrap gap-3 mb-4">
@@ -43,7 +44,13 @@
       {% include "_retorno_ciclo.html" %}
 
       {% set current_os_tab = active_os_tab|default('dados') %}
+      {% if independent_address_status %}
+      <form id="os-address-status-form" method="post" action="{{ url_for('main.admin_os_status_endereco', os_id=solicitacao.id) }}">
+        {% if csrf_token is defined %}<input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">{% endif %}
+      </form>
+      {% endif %}
       <form method="post" action="{{ form_action or url_for('main.piloto_os_formulario_view', os_id=solicitacao.id) }}" enctype="multipart/form-data" novalidate id="os-form-main" data-equipment-readonly="{{ 'true' if modo_visualizacao else 'false' }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(form_action or url_for('main.piloto_os_formulario_view', os_id=solicitacao.id), 'POST') if central_ti_url_allowed is defined else true) else 'false' }}">
+        {% if independent_address_status %}<input type="hidden" name="endereco_status_independente" value="true">{% endif %}
         {% if edit_fields is defined and (not modo_visualizacao or can_edit_uvis_tab) %}
           {{ edit_fields(solicitacao, request.endpoint) }}
         {% endif %}
@@ -300,12 +307,16 @@
             <label class="form-label-header text-danger">Status do Endereço</label>
             <div class="form-control d-flex align-items-center bg-danger-subtle border-danger-subtle">
               <div class="form-check form-switch mb-0">
-                <input class="form-check-input" type="checkbox" name="endereco_concluido" id="endereco_concluido" value="true" {% if solicitacao and solicitacao.endereco_bloqueado %}checked{% endif %}>
+                <input class="form-check-input" type="checkbox" name="endereco_concluido" id="endereco_concluido" value="true" {% if solicitacao and solicitacao.endereco_bloqueado %}checked{% endif %} {% if independent_address_status %}form="os-address-status-form"{% elif can_manage_address_status is defined and not can_manage_address_status %}disabled{% endif %}>
                 <label class="form-check-label text-danger fw-bold small ms-2" for="endereco_concluido">
                   🔒 Encerrar Ciclo do Endereço (Bloquear novas solicitações)
                 </label>
               </div>
             </div>
+            {% if independent_address_status %}
+            <button type="submit" form="os-address-status-form" class="btn btn-outline-primary btn-sm mt-2">Salvar status do endereço</button>
+            <div class="small text-muted mt-1">Pode ser alterado mesmo com a OS concluída. A alteração será registrada no log.</div>
+            {% endif %}
           </div>
           <div class="col-md-4">
             <label class="form-label-header">Larva visualizada<span data-obrigatorio-observacao="larva_visualizada" {% if os_sem_voo %}hidden{% endif %}> *</span></label>
@@ -1095,6 +1106,7 @@
   if (!modoVisualizacao) return;
 
   document.querySelectorAll("form input, form select, form textarea, form button").forEach((el) => {
+    if (el.form && el.form.id === 'os-address-status-form') return;
     if (el.type === "hidden" || el.dataset.bsToggle === "tab" || el.closest('.edit-control, [data-ti-independent="true"]')) return;
     if (canEditUvisTab && el.dataset.uvisEditable === "true") return;
     el.setAttribute("disabled", "disabled");
@@ -1106,7 +1118,6 @@
 {% block scripts %}
 <script type="application/json" id="os-execucao-regras">{{ os_execucao_regras | tojson }}</script>
 <script src="{{ url_for('static', filename='js/piloto-os-situacao.js') }}"></script>
-<script src="{{ url_for('static', filename='js/video-upload-recovery.js') }}"></script>
 <script src="{{ url_for('static', filename='js/piloto-os-equipamentos.js', v='20261130-1') }}" defer></script>
 <script>
 (function () {
@@ -1313,6 +1324,7 @@ document.addEventListener("DOMContentLoaded", function () {
   const selectSituacao = document.getElementById("situacao_aplicacao");
   const containerConcluido = document.getElementById("container_endereco_concluido");
   const checkboxConcluido = document.getElementById("endereco_concluido");
+  const enderecoJaBloqueado = {{ 'true' if solicitacao and solicitacao.endereco_bloqueado else 'false' }};
 
   if (!selectSituacao || !containerConcluido) return;
 
@@ -1324,7 +1336,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
   function syncTravaEndereco() {
     const val = selectSituacao.value;
-    if (opcoesLiberamBloqueio.includes(val)) {
+    if (enderecoJaBloqueado || opcoesLiberamBloqueio.includes(val)) {
       containerConcluido.style.display = "block";
     } else {
       containerConcluido.style.display = "none";
@@ -1430,8 +1442,20 @@ document.addEventListener("DOMContentLoaded", () => {
     return `${mediaUrl}${separator}download=1`;
   };
 
+  let queueControlState = null;
+  const lockVideoQueueControls = (locked) => {
+    if (locked && !queueControlState) {
+      queueControlState = [videoUploadButton, videoInput].filter(Boolean).map(el => [el, el.disabled]);
+      queueControlState.forEach(([el]) => { el.disabled = true; });
+    } else if (!locked && queueControlState) {
+      queueControlState.forEach(([el, disabled]) => { el.disabled = disabled; });
+      queueControlState = null;
+    }
+  };
+
   const applySavedVideoState = (mediaUrl, message, fileName) => {
     savedVideoCount = 1;
+    lockVideoQueueControls(false);
     if (videoSavedSource) videoSavedSource.removeAttribute("src");
     if (mediaUrl && videoSavedLink) {
       videoSavedLink.href = videoDownloadUrl(mediaUrl);
@@ -1493,7 +1517,6 @@ document.addEventListener("DOMContentLoaded", () => {
     return fallbackMessage;
   };
 
-  const VIDEO_UPLOAD_CHUNK_BYTES = 16 * 1024 * 1024;
   const IMAGE_UPLOAD_MAX_DIMENSION = 1920;
   const IMAGE_UPLOAD_JPEG_QUALITY = 0.78;
 
@@ -1566,92 +1589,6 @@ document.addEventListener("DOMContentLoaded", () => {
   };
 
   const getCsrfToken = () => document.querySelector('meta[name="csrf-token"]')?.getAttribute("content") || "";
-
-  const uploadBlobChunkWithProgress = (url, blob, onProgress) => new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    let lastActivityLoaded = 0;
-    xhr.open("PUT", url, true);
-    xhr.responseType = "text";
-    xhr.timeout = 0;
-    xhr.setRequestHeader("Content-Type", blob.type || "application/octet-stream");
-
-    const csrfToken = getCsrfToken();
-    if (csrfToken) xhr.setRequestHeader("X-CSRFToken", csrfToken);
-
-    xhr.upload.onprogress = (event) => {
-      if (event.loaded > lastActivityLoaded) {
-        lastActivityLoaded = event.loaded;
-        document.dispatchEvent(new Event("ija:video-upload-progress"));
-      }
-      if (!event.lengthComputable) return;
-      onProgress(event.loaded, event.total);
-    };
-
-    xhr.onload = () => {
-      const rawText = typeof xhr.responseText === "string" ? xhr.responseText : "";
-      const payload = parseJsonSafely(rawText);
-      if (xhr.status >= 200 && xhr.status < 300 && payload.success) {
-        resolve(payload);
-        return;
-      }
-      reject(window.IjaVideoUploadRecovery.httpError(buildHttpErrorMessage({
-        status: xhr.status,
-        statusText: xhr.statusText,
-        payload,
-        rawText,
-        fallbackMessage: "Falha ao enviar uma das partes do video",
-      }), xhr.status, payload));
-    };
-
-    xhr.onerror = () => reject(new Error("Falha de conexao ao enviar uma das partes do video."));
-    xhr.ontimeout = () => reject(new Error("Tempo limite ao enviar uma das partes do video."));
-    xhr.send(blob);
-  });
-
-  const parseFetchResponse = async (response, fallbackMessage) => {
-    const rawText = await response.text();
-    const payload = parseJsonSafely(rawText);
-    if (!response.ok || !payload.success) {
-      throw window.IjaVideoUploadRecovery.httpError(buildHttpErrorMessage({
-        status: response.status,
-        statusText: response.statusText,
-        payload,
-        rawText,
-        fallbackMessage,
-      }), response.status, payload);
-    }
-    return payload;
-  };
-
-  const createVideoUploadSession = async (file) => {
-    const totalChunks = Math.max(1, Math.ceil(file.size / VIDEO_UPLOAD_CHUNK_BYTES));
-    const response = await fetch("{{ url_for('main.os_upload_video_background_init', os_id=solicitacao.id) }}", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-CSRFToken": getCsrfToken(),
-      },
-      body: JSON.stringify({
-        file_name: file.name,
-        content_type: file.type || "application/octet-stream",
-        total_bytes: file.size,
-        total_chunks: totalChunks,
-      }),
-    });
-    const payload = await parseFetchResponse(response, "Falha ao iniciar o upload do video");
-    return { ...payload, totalChunks };
-  };
-
-  const finalizeVideoUploadSession = async (sessionId) => {
-    const response = await fetch(`/api/video-upload-sessions/${encodeURIComponent(sessionId)}/complete`, {
-      method: "POST",
-      headers: {
-        "Accept": "application/json",
-        "X-CSRFToken": getCsrfToken(),
-      },
-    });
-    return parseFetchResponse(response, "Falha ao concluir o upload do video");
-  };
 
   const uploadFileWithProgress = (url, file, onProgress) => new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
@@ -1971,68 +1908,6 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  const uploadVideoStream = async () => {
-    const file = videoInput?.files && videoInput.files[0];
-    const validationMessage = validateVideoFileBeforeUpload(file);
-    if (validationMessage) {
-      setVideoUploadStatus(validationMessage, "error");
-      return;
-    }
-
-    if (videoUploadButton) videoUploadButton.disabled = true;
-    if (videoInput) videoInput.disabled = true;
-    setVideoUploadStatus("Enviando vídeo para o WebDAV...", "loading");
-
-    try {
-      const response = await fetch("{{ url_for('main.os_upload_video_stream', os_id=solicitacao.id) }}", {
-        method: "PUT",
-        headers: {
-          "Content-Type": file.type || "application/octet-stream",
-          "X-File-Name": encodeURIComponent(file.name),
-        },
-        body: file,
-      });
-
-      let payload = {};
-      let rawText = "";
-      try {
-        rawText = await response.text();
-        payload = parseJsonSafely(rawText);
-      } catch (error) {
-        payload = {};
-      }
-
-      if (!response.ok || !payload.success) {
-        throw new Error(buildHttpErrorMessage({
-          status: response.status,
-          statusText: response.statusText,
-          payload,
-          rawText,
-          fallbackMessage: "Falha ao enviar o video",
-        }));
-      }
-
-      savedVideoCount = 1;
-      if (videoSavedSource) videoSavedSource.removeAttribute("src");
-      if (payload.media_url && videoSavedLink) {
-        videoSavedLink.href = videoDownloadUrl(payload.media_url);
-      }
-      if (payload.file_name && videoSavedName) setText(videoSavedName, payload.file_name);
-      if (videoSavedWrapper) videoSavedWrapper.classList.remove("d-none");
-      if (videoSavedActions) videoSavedActions.classList.remove("d-none");
-      if (videoDeleteButton) videoDeleteButton.disabled = false;
-      if (videoEmpty) videoEmpty.classList.add("d-none");
-      if (videoPending) videoPending.classList.add("d-none");
-      setVideoUploadStatus(payload.message || "Upload do vídeo concluído com sucesso.", "success");
-      updateBadges();
-    } catch (error) {
-      setVideoUploadStatus(error.message || "Falha ao enviar o vídeo.", "error");
-    } finally {
-      if (videoUploadButton) videoUploadButton.disabled = false;
-      if (videoInput) videoInput.disabled = false;
-    }
-  };
-
   const uploadVideoStreamWithProgress = async () => {
     const file = videoInput?.files && videoInput.files[0];
     const validationMessage = validateVideoFileBeforeUpload(file);
@@ -2041,55 +1916,33 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
 
-    if (videoUploadButton) videoUploadButton.disabled = true;
-    if (videoInput) videoInput.disabled = true;
-    setVideoUploadProgress(0, true);
-    setVideoUploadStatus(`Preparando upload em partes (${formatFileSize(file.size)})... 0%`, "loading");
-
+    lockVideoQueueControls(true);
+    setVideoUploadStatus("Guardando vídeo neste aparelho. Aguarde a confirmação antes de sair desta tela...", "loading");
     try {
-      const payload = await window.IjaVideoUploadRecovery.upload({
-        file, chunkBytes: VIDEO_UPLOAD_CHUNK_BYTES,
-        createSession: createVideoUploadSession,
-        sendChunk: (sessionId, index, blob, progress) => uploadBlobChunkWithProgress(
-          `/api/video-upload-sessions/${encodeURIComponent(sessionId)}/chunks/${index}`, blob, progress),
-        complete: finalizeVideoUploadSession,
-        onRestart: () => {
-          setVideoUploadProgress(0, true);
-          setVideoUploadStatus("O envio foi interrompido no servidor. Reiniciando uma vez com o mesmo arquivo. Mantenha esta página aberta.", "loading");
-        },
-        onProgress: (loaded, total, part, parts, attempt) => {
-          const percent = Math.max(0, Math.min(99, Math.round(loaded / total * 100)));
-          setVideoUploadProgress(percent, true);
-          const label = attempt ? "Reenviando após interrupção" : "Enviando vídeo";
-          setVideoUploadStatus(`${label} (${part}/${parts})... ${percent}%`, "loading");
-        },
-        onAssembling: () => {
-          setVideoUploadStatus("Todas as partes foram recebidas. Montando vídeo no servidor...", "loading");
-          setVideoUploadProgress(99, true);
-        },
-      });
-
-      setVideoUploadProgress(100, true);
-      setVideoUploadStatus(payload.message || "Video recebido. O envio continuara em segundo plano.", "success");
-      if (payload.job_id && typeof window.trackBackgroundVideoUpload === "function") {
-        window.trackBackgroundVideoUpload(payload.job_id, payload.os_id || "{{ solicitacao.id }}");
-      }
-
-      if (typeof Swal !== "undefined") {
-        await Swal.fire({
-          icon: "info",
-          title: "Upload em segundo plano",
-          text: payload.message || "Voce pode sair desta tela. O status ficara no canto da pagina.",
-          confirmButtonColor: "#1f5c99",
-        });
-      }
+      const editBox = videoUploadButton?.closest('form')?.querySelector('.edit-control');
+      const token = editBox?.querySelector('[name="_edit_token"]')?.value;
+      const ticket = editBox?.querySelector('[name="_edit_ticket"]')?.value;
+      const editHeaders = token && ticket ? {'X-Edit-Token':token, 'X-Edit-Ticket':ticket} : {};
+      await window.SystemVideoQueue.enqueue(file, Number("{{ solicitacao.id }}"), editHeaders);
+      if (videoInput) videoInput.value = "";
+      setVideoUploadStatus("Vídeo salvo neste aparelho. Acompanhe o envio no painel de vídeos. Você pode continuar usando o Sistema. Mantenha o Sistema aberto.", "success");
+      setVideoUploadProgress(0, false);
     } catch (error) {
-      setVideoUploadStatus(error.message || "Falha ao enviar o video.", "error");
-    } finally {
-      if (videoUploadButton) videoUploadButton.disabled = false;
-      if (videoInput) videoInput.disabled = false;
+      lockVideoQueueControls(false);
+      setVideoUploadStatus(error.message || "Não foi possível preparar o envio do vídeo.", "error");
     }
   };
+
+  window.addEventListener('system:video-queue-updated', event => {
+    const item = event.detail.find(item => Number(item.osId) === Number("{{ solicitacao.id }}") && item.state !== 'success');
+    if (!item) {
+      lockVideoQueueControls(false);
+      return;
+    }
+    setVideoUploadStatus(item.message, item.state === 'error' ? 'error' : 'loading');
+    setVideoUploadProgress(item.progress, item.state !== 'waiting');
+    lockVideoQueueControls(true);
+  });
 
   if (videoUploadButton) {
     videoUploadButton.addEventListener("click", uploadVideoStreamWithProgress);

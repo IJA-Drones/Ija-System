@@ -1,10 +1,11 @@
 from app.modules.gestao_ti.permissions import can_access_endpoint, route_access
 from flask import abort, current_app, flash, jsonify, redirect, render_template, request, send_file, url_for
 from flask_login import current_user, login_required
+from requests.exceptions import RequestException
 
 from app.extensions import db
 from app.modules.equipamentos.exporters import XLSX_MIME, build_manutencao_pdf, build_manutencoes_excel, build_pecas_usadas_excel
-from app.shared.skybox import SkyboxError, stream_skybox_file
+from app.shared.skybox import SkyboxError, SkyboxFileNotFoundError, stream_skybox_file
 from app.models import Baterias, BateriaAtualizacao, Drones, ManutencaoEquipamento, Veiculos
 from app.modules.equipamentos.checklist_notificacoes import checklist_defects, visible_vehicle_checklists
 from app.modules.equipamentos.service import (
@@ -31,6 +32,7 @@ from app.modules.equipamentos.service import (
     maintenance_vehicles_query,
     list_historico_manutencoes,
     list_historico_pecas_usadas,
+    indices_imagens_disponiveis,
     list_imagens_manutencao,
     list_pecas_usadas_manutencao,
     open_equipment_maintenance,
@@ -543,7 +545,7 @@ def register_routes(bp):
         return render_template(
             "equipamento_manutencao_detalhe.html",
             manutencao=manutencao,
-            imagens_manutencao=list_imagens_manutencao(manutencao),
+            indices_imagens=indices_imagens_disponiveis(manutencao),
             usos=manutencao.pecas_usadas,
             condicoes_chegada=CONDICOES_CHEGADA, condicoes_finais=CONDICOES_FINAIS, tipos_manutencao=TIPOS_MANUTENCAO,
         )
@@ -596,7 +598,7 @@ def register_routes(bp):
             "equipamento_manutencao_pecas.html",
             equipamento=equipment,
             manutencao=manutencao,
-            imagens_manutencao=list_imagens_manutencao(manutencao),
+            indices_imagens=indices_imagens_disponiveis(manutencao),
             pecas=catalog,
             reenviar_imagens=bool(errors and request.files.getlist("imagens_ocorrido")),
             catalogo_pecas=[dict(id=p.id, nome=p.modelo_peca, codigo=p.codigo_dji or "", serie=p.numero_serie or "",
@@ -622,11 +624,13 @@ def register_routes(bp):
             abort(404)
         try:
             response = stream_skybox_file(images[index], request.headers.get("Range"))
-        except SkyboxError:
+        except SkyboxFileNotFoundError:
+            abort(404)
+        except (SkyboxError, RequestException):
             current_app.logger.exception(
                 "Erro ao carregar imagem da manutencao %s no Skybox.", manutencao_id
             )
-            abort(404)
+            abort(503)
         response.headers["Cache-Control"] = "private, no-store"
         return response
 

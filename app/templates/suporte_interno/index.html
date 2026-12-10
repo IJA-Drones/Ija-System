@@ -1,0 +1,108 @@
+{% extends "suporte_interno/base.html" %}
+{% import "suporte_interno/_componentes.html" as ui %}
+{% from "_pagination.html" import render_pagination %}
+{% set fila = modo == 'fila' %}
+{% set endpoint = 'suporte_interno.fila' if fila else 'suporte_interno.index' %}
+{% set filtrado = filtros.q or filtros.status or filtros.categoria or filtros.prioridade or filtros.responsavel_id %}
+{% block title %}{{ 'Fila de triagem' if fila else 'Meus chamados' }} · Suporte Oceano Azul{% endblock %}
+{% block central %}
+<header class="sup-hero">
+  <div class="sup-hero-copy">
+    <span class="sup-hero-label">{{ ui.icon('headset') }} Oceano Azul</span>
+    <h1>Central de suporte e melhorias</h1>
+    <p>{{ 'Organize a triagem e acompanhe os atendimentos da equipe.' if fila else 'Abra uma solicitação e acompanhe as respostas da equipe de desenvolvimento.' }}</p>
+  </div>
+  <div class="sup-hero-action">
+    {% if ativos < 2 %}
+    <a class="sup-button sup-button-light" href="{{ url_for('suporte_interno.novo') }}">{{ ui.icon('plus-lg') }} Abrir chamado</a>
+    {% else %}
+    <button type="button" class="sup-button sup-button-light" disabled>{{ ui.icon('lock') }} Limite atingido</button>
+    {% endif %}
+    <small>{{ ativos }} de 2 chamados ativos na sua conta</small>
+  </div>
+</header>
+{% if is_dev %}
+<nav class="sup-tabs" aria-label="Área de atendimento">
+  <a href="{{ url_for('suporte_interno.index') }}" {% if not fila %}aria-current="page"{% endif %}>
+    {{ ui.icon('person') }} Meus chamados
+    {% set novidades = suporte_interno_nao_lidos() %}
+    {% if novidades %}<span class="sup-unread">{{ novidades }}<span class="visually-hidden"> com atualização</span></span>{% endif %}
+  </a>
+  <a href="{{ url_for('suporte_interno.fila') }}" {% if fila %}aria-current="page"{% endif %}>{{ ui.icon('inboxes') }} Fila de triagem</a>
+</nav>
+{% endif %}
+<section class="sup-panel">
+  <header class="sup-panel-heading">
+    <div>
+      <h2>{{ 'Fila de triagem' if fila else 'Meus chamados' }}</h2>
+      {% if fila %}<p>Na fila ativa, os erros vêm primeiro. Cada grupo segue a prioridade e a ordem de abertura.</p>{% endif %}
+    </div>
+    <span class="sup-total">{{ pagination.total }} {{ 'chamado' if pagination.total == 1 else 'chamados' }}</span>
+  </header>
+  <form method="get" action="{{ url_for(endpoint) }}" class="sup-filters">
+    <label class="sup-field sup-search" for="busca">Buscar
+      <span class="sup-search-box">{{ ui.icon('search') }}<input type="search" name="q" id="busca" placeholder="{{ 'Título, protocolo ou solicitante' if fila else 'Título ou protocolo' }}" value="{{ filtros.q }}"></span>
+    </label>
+    <label class="sup-field" for="status">Situação
+      <select name="status" id="status">
+        <option value="">Todas</option>
+        {% for valor, label in STATUS.items() %}<option value="{{ valor }}" {% if filtros.status == valor %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    </label>
+    <label class="sup-field" for="categoria">Categoria
+      <select name="categoria" id="categoria">
+        <option value="">Todas</option>
+        {% for valor, label in CATEGORIAS.items() %}<option value="{{ valor }}" {% if filtros.categoria == valor %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    </label>
+    {% if fila %}
+    <label class="sup-field" for="prioridade">Prioridade
+      <select name="prioridade" id="prioridade">
+        <option value="">Todas</option>
+        {% for valor, label in PRIORIDADES.items() %}<option value="{{ valor }}" {% if filtros.prioridade == valor %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    </label>
+    <label class="sup-field" for="responsavel">Responsável
+      <select name="responsavel_id" id="responsavel">
+        <option value="">Todos</option>
+        <option value="sem_responsavel" {% if filtros.responsavel_id == 'sem_responsavel' %}selected{% endif %}>Sem responsável</option>
+        {% for dev in devs %}<option value="{{ dev.id }}" {% if filtros.responsavel_id == dev.id|string %}selected{% endif %}>{{ dev.nome_uvis }}</option>{% endfor %}
+      </select>
+    </label>
+    {% endif %}
+    <div class="sup-filter-actions"><button class="sup-button sup-button-quiet" type="submit">{{ ui.icon('funnel') }} Filtrar</button>{% if filtrado %}<a class="sup-link" href="{{ url_for(endpoint) }}">Limpar</a>{% endif %}</div>
+  </form>
+  {% if tickets %}
+  <ul class="sup-tickets">
+    {% for t in tickets %}
+    <li>
+      <a class="sup-ticket" href="{{ url_for('suporte_interno.detalhe', ticket_id=t.id) }}">
+        <div class="sup-ticket-main">
+          <div class="sup-ticket-meta"><span class="sup-id">#{{ t.id }}</span>{{ ui.categoria(t.categoria, CATEGORIAS) }}{% if t.novidade and not fila %}<span class="sup-unread">Nova atualização</span>{% endif %}</div>
+          <h3>{{ t.titulo }}</h3>
+          <div class="sup-ticket-byline">
+            {% if fila %}<span>{{ t.solicitante_nome }} · {{ ui.tipo_perfil(t.solicitante_tipo) }}</span>{% else %}<span>Aberto em {{ t.criado_em.strftime('%d/%m/%Y') }}</span>{% endif %}
+            {% if t.responsavel %}<span>Atendimento de {{ t.responsavel.nome_uvis }}</span>{% elif fila %}<span>Sem responsável</span>{% endif %}
+          </div>
+        </div>
+        <div class="sup-ticket-side">
+          {{ ui.status(t.status, STATUS) }}
+          {% if fila %}<span class="sup-priority" data-priority="{{ t.prioridade }}">Prioridade {{ PRIORIDADES.get(t.prioridade, 'a definir') }}</span>{% endif %}
+          {% if t.previsao and t.status not in ('concluido','duplicado') %}<span class="sup-muted">Previsão {{ t.previsao.strftime('%d/%m') }}</span>{% endif %}
+        </div>
+        <span class="sup-open" aria-hidden="true">›</span>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+  {{ render_pagination(endpoint, pagination, pagination_args, nav_class='sup-pagination') }}
+  {% else %}
+  <div class="sup-empty">
+    <div class="sup-empty-icon">{{ ui.icon('search' if filtrado else 'inbox') }}</div>
+    <h3>{{ 'Nenhum resultado para esses filtros' if filtrado else ('A fila de chamados está vazia' if fila else 'Você ainda não abriu chamados') }}</h3>
+    {% if filtrado %}<a class="sup-link" href="{{ url_for(endpoint) }}">Limpar filtros</a>
+    {% elif not fila and ativos < 2 %}<a class="sup-link" href="{{ url_for('suporte_interno.novo') }}">Abrir meu primeiro chamado {{ ui.icon('arrow-right') }}</a>{% endif %}
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

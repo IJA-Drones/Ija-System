@@ -9,51 +9,16 @@ from app.models import ChecklistSemanalDrone, ChecklistSemanalVeiculo, Drones, E
 from app.modules.agenda_notificacoes import agora_brasilia_naive
 from app.modules.piloto_checklists.service import (
     CHECKLIST_DRONE_TEXT_GROUPS,
+    CHECKLIST_VEICULO_BOOL_LABELS,
     CHECKLIST_VEICULO_TEXT_GROUPS,
     _drone_has_tanque,
+    itens_status_checklist,
     sincronizar_pendencias_registro,
 )
 from app.shared.access import apply_prefeitura_scope, is_admin_global_user, is_veiculos_supervisor
+from app.shared.checklist_veiculo import CAMPOS_URGENTES_VEICULO, OPCOES_POR_CAMPO_VEICULO
 from app.shared.query_filters import id_search_clause
 
-
-CHECKLIST_VEICULO_BOOL_LABELS = [
-    ("farois_funcionando", "Farois"),
-    ("setas_funcionando", "Setas"),
-    ("lanternas_funcionando", "Lanternas"),
-    ("piscaalerta_funcionando", "Pisca-alerta"),
-    ("luz_painel", "Luz do painel"),
-    ("limpador_parabrisa", "Limpador de parabrisa"),
-    ("agua_radiador", "Agua do radiador"),
-    ("fluido_freio", "Fluido de freio"),
-    ("oleo_motor", "Oleo do motor"),
-    ("embreagem", "Embreagem"),
-    ("freio_mao", "Freio de mão"),
-    ("freio_pe", "Freio do pé"),
-    ("vidros", "Vidros"),
-    ("retrovisores", "Retrovisores"),
-    ("pneus", "Pneus"),
-    ("estepe", "Estepe"),
-    ("macaco", "Macaco"),
-    ("triangulo", "Triangulo"),
-    ("chave_roda", "Chave de roda"),
-    ("extintor", "Extintor"),
-    ("cinto_seguranca", "Cinto de seguranca"),
-    ("alarme", "Alarme"),
-    ("ar_condicionado", "Ar-condicionado"),
-    ("radio", "Radio"),
-    ("giroflex", "Giroflex"),
-    ("isqueiro", "Isqueiro"),
-    ("carregador", "Carregador"),
-    ("lataria_frontal", "Lataria frontal"),
-    ("lataria_lateral", "Lataria lateral"),
-    ("lataria_traseira", "Lataria traseira"),
-    ("lataria_porta_frontal", "Porta frontal"),
-    ("lataria_porta_traseira", "Porta traseira"),
-    ("lataria_porta_lateral", "Porta lateral"),
-    ("parachoque_frontal", "Parachoque frontal"),
-    ("parachoque_traseiro", "Parachoque traseiro"),
-]
 
 CHECKLIST_VEICULO_TEXT_LABELS = [
     ("condicao_luzes_direcao", "Condicao luzes / direcao"),
@@ -100,11 +65,13 @@ def _checklist_edit_config(tipo):
     raise LookupError("Tipo de checklist inexistente.")
 
 
-def get_admin_checklist_for_edit(user, tipo, checklist_id):
+def get_admin_checklist_for_edit(user, tipo, checklist_id, *, for_update=False):
     if not route_access(user, is_admin_global_user(user) or is_veiculos_supervisor(user)):
         raise PermissionError
     model, equipamento, *_ = _checklist_edit_config(tipo)
     query = model.query.join(equipamento).filter(model.id == checklist_id)
+    if for_update:
+        query = query.with_for_update(of=model).populate_existing()
     checklist = apply_prefeitura_scope(query, user, equipamento.prefeitura_id).first()
     if checklist is None:
         raise PermissionError
@@ -123,6 +90,8 @@ def build_admin_checklist_edit_context(user, tipo, checklist_id):
         "checklist": checklist,
         "registro": normalize(checklist),
         "bool_labels": bool_labels,
+        "opcoes_por_campo": OPCOES_POR_CAMPO_VEICULO if tipo == "veiculo" else {},
+        "campos_urgentes": CAMPOS_URGENTES_VEICULO if tipo == "veiculo" else (),
         "text_labels": text_labels,
         "semana_inicio": inicio - timedelta(days=inicio.weekday()),
         **actor,
@@ -130,7 +99,7 @@ def build_admin_checklist_edit_context(user, tipo, checklist_id):
 
 
 def update_admin_checklist(user, tipo, checklist_id, form_data):
-    checklist = get_admin_checklist_for_edit(user, tipo, checklist_id)
+    checklist = get_admin_checklist_for_edit(user, tipo, checklist_id, for_update=tipo == "veiculo")
     _, _, bool_labels, text_labels, text_groups = _checklist_edit_config(tipo)
     updates = {}
     for field, label in bool_labels:
@@ -138,7 +107,8 @@ def update_admin_checklist(user, tipo, checklist_id, form_data):
             updates[field] = None
         elif field in form_data:
             if form_data[field] not in {"0", "1"}:
-                raise ValueError(f"Selecione Funcional ou Defeituoso para {label}.")
+                opcao_ok, opcao_falha = OPCOES_POR_CAMPO_VEICULO.get(field, ("Funcional", "Defeituoso"))
+                raise ValueError(f"Selecione {opcao_ok} ou {opcao_falha} para {label}.")
             updates[field] = form_data[field] == "1"
 
     numeric_fields = [("km_leitura", "Quilometragem", float)] if tipo == "veiculo" else [
@@ -188,19 +158,12 @@ def _format_km_admin(value):
         return "-"
 
 
-def _checklist_status_items(checklist, labels):
-    items = []
-    failures = 0
-
-    for field, label in labels:
-        if field == "tanque" and not _drone_has_tanque(checklist.drone):
-            continue
-        ok = bool(getattr(checklist, field))
-        if not ok:
-            failures += 1
-        items.append({"label": label, "ok": ok})
-
-    return items, failures
+def _status_label(falhas, urgencias=0):
+    if urgencias:
+        return "1 URGÊNCIA" if urgencias == 1 else f"{urgencias} URGÊNCIAS"
+    if falhas:
+        return "1 pendência" if falhas == 1 else f"{falhas} pendências"
+    return "Conforme"
 
 
 def _checklist_notes_items(checklist, labels):
@@ -243,7 +206,9 @@ def _checklist_actor_info(checklist):
 
 
 def normalize_checklist_veiculo_admin(checklist):
-    items, failures = _checklist_status_items(checklist, CHECKLIST_VEICULO_BOOL_LABELS)
+    items = itens_status_checklist(checklist, CHECKLIST_VEICULO_BOOL_LABELS, CAMPOS_URGENTES_VEICULO)
+    failures = sum(not item["ok"] for item in items)
+    urgencias = sum(item["urgente"] for item in items)
     notes = _checklist_notes_items(checklist, CHECKLIST_VEICULO_TEXT_LABELS)
     veiculo = checklist.veiculo
     actor = _checklist_actor_info(checklist)
@@ -271,8 +236,9 @@ def normalize_checklist_veiculo_admin(checklist):
         "subtitulo": (veiculo.placa if veiculo else "") or "-",
         "complemento": (veiculo.responsavel if veiculo else "") or actor["actor_nome"] or "",
         "piloto_nome": actor["actor_nome"],
-        "status_label": "Conforme" if failures == 0 else f"{failures} pendencia(s)",
-        "status_class": "success" if failures == 0 else "warning",
+        "status_label": _status_label(failures, urgencias),
+        "status_class": "danger" if urgencias else ("warning" if failures else "success"),
+        "urgencias": urgencias,
         "falhas": failures,
         "itens_ok": total_items - failures,
         "itens_total": total_items,
@@ -285,7 +251,8 @@ def normalize_checklist_veiculo_admin(checklist):
 
 
 def normalize_checklist_drone_admin(checklist):
-    items, failures = _checklist_status_items(checklist, CHECKLIST_DRONE_BOOL_LABELS)
+    items = itens_status_checklist(checklist, CHECKLIST_DRONE_BOOL_LABELS)
+    failures = sum(not item["ok"] for item in items)
     notes = _checklist_notes_items(checklist, CHECKLIST_DRONE_TEXT_LABELS)
     drone = checklist.drone
     actor = _checklist_actor_info(checklist)
@@ -358,6 +325,7 @@ def group_admin_checklists_by_week(records):
                 "veiculos": [],
                 "drones": [],
                 "falhas": 0,
+                "urgencias": 0,
                 "itens_ok": 0,
                 "itens_total": 0,
                 "observacoes_total": 0,
@@ -373,6 +341,7 @@ def group_admin_checklists_by_week(records):
             group["drones"].append(item)
 
         group["falhas"] += int(item.get("falhas") or 0)
+        group["urgencias"] += item.get("urgencias", 0)
         group["itens_ok"] += int(item.get("itens_ok") or 0)
         group["itens_total"] += int(item.get("itens_total") or 0)
         group["observacoes_total"] += int(item.get("observacoes_total") or 0)
@@ -381,7 +350,7 @@ def group_admin_checklists_by_week(records):
     for group in groups.values():
         group["veiculos"].sort(key=lambda item: item.get("data_registro") or datetime.min, reverse=True)
         group["drones"].sort(key=lambda item: item.get("data_registro") or datetime.min, reverse=True)
-        group["status_label"] = "Conforme" if group["falhas"] == 0 else f"{group['falhas']} pendencia(s)"
+        group["status_label"] = _status_label(group["falhas"], group["urgencias"])
         group["resumo_label"] = f"{len(group['veiculos'])} veiculo(s) • {len(group['drones'])} drone(s)"
         grouped.append(group)
 
@@ -389,7 +358,23 @@ def group_admin_checklists_by_week(records):
     return grouped
 
 
-def build_admin_checklists_weekly_groups(q: str, data_inicio: str, data_fim: str, user=None):
+def _filtrar_periodo(query, data_registro, data_inicio, data_fim):
+    if data_inicio:
+        try:
+            inicio = datetime.strptime(data_inicio, "%Y-%m-%d")
+            query = query.filter(data_registro >= inicio)
+        except ValueError:
+            pass
+    if data_fim:
+        try:
+            fim = datetime.strptime(data_fim, "%Y-%m-%d").date()
+            query = query.filter(data_registro <= datetime.combine(fim, datetime.max.time()))
+        except ValueError:
+            pass
+    return query
+
+
+def build_admin_checklists_weekly_groups(q="", data_inicio="", data_fim="", user=None, *, situacao=""):
     records = []
 
     query_veiculos = (
@@ -416,25 +401,15 @@ def build_admin_checklists_weekly_groups(q: str, data_inicio: str, data_fim: str
                 id_search_clause(Equipe.id, q),
                 Veiculos.modelo.ilike(like),
                 Veiculos.placa.ilike(like),
+                Veiculos.renomacao.ilike(like),
+                Veiculos.numero_serie.ilike(like),
                 Veiculos.responsavel.ilike(like),
                 Pilotos.nome_piloto.ilike(like),
                 Equipe.nome_equipe.ilike(like),
             )
         )
 
-    if data_inicio:
-        try:
-            dt_ini = datetime.strptime(data_inicio, "%Y-%m-%d")
-            query_veiculos = query_veiculos.filter(ChecklistSemanalVeiculo.data_registro >= dt_ini)
-        except ValueError:
-            pass
-
-    if data_fim:
-        try:
-            dt_fim = datetime.strptime(data_fim, "%Y-%m-%d").replace(hour=23, minute=59, second=59)
-            query_veiculos = query_veiculos.filter(ChecklistSemanalVeiculo.data_registro <= dt_fim)
-        except ValueError:
-            pass
+    query_veiculos = _filtrar_periodo(query_veiculos, ChecklistSemanalVeiculo.data_registro, data_inicio, data_fim)
 
     records.extend(
         normalize_checklist_veiculo_admin(item)
@@ -465,31 +440,27 @@ def build_admin_checklists_weekly_groups(q: str, data_inicio: str, data_fim: str
                 Drones.renomacao.ilike(like),
                 Drones.modelo.ilike(like),
                 Drones.numero_serie.ilike(like),
+                ChecklistSemanalDrone.nome_responsavel.ilike(like),
                 Pilotos.nome_piloto.ilike(like),
                 Equipe.nome_equipe.ilike(like),
             )
         )
 
-    if data_inicio:
-        try:
-            dt_ini = datetime.strptime(data_inicio, "%Y-%m-%d")
-            query_drones = query_drones.filter(ChecklistSemanalDrone.data_registro >= dt_ini)
-        except ValueError:
-            pass
-
-    if data_fim:
-        try:
-            dt_fim = datetime.strptime(data_fim, "%Y-%m-%d").replace(hour=23, minute=59, second=59)
-            query_drones = query_drones.filter(ChecklistSemanalDrone.data_registro <= dt_fim)
-        except ValueError:
-            pass
+    query_drones = _filtrar_periodo(query_drones, ChecklistSemanalDrone.data_registro, data_inicio, data_fim)
 
     records.extend(
         normalize_checklist_drone_admin(item)
         for item in query_drones.order_by(ChecklistSemanalDrone.data_registro.desc()).all()
     )
 
-    return group_admin_checklists_by_week(records)
+    groups = group_admin_checklists_by_week(records)
+    if situacao == "urgencia":
+        return [group for group in groups if group["urgencias"]]
+    if situacao == "pendencia":
+        return [group for group in groups if group["falhas"] > group["urgencias"]]
+    if situacao == "conforme":
+        return [group for group in groups if group["falhas"] == 0]
+    return groups
 
 
 def build_admin_checklists_totals(groups):
@@ -500,7 +471,8 @@ def build_admin_checklists_totals(groups):
         "geral": len(groups),
         "veiculo": sum(len(item["veiculos"]) for item in groups),
         "drone": sum(len(item["drones"]) for item in groups),
-        "pendencias": sum(1 for item in groups if item["falhas"] > 0),
+        "pendencias": sum(1 for item in groups if item["falhas"] > item["urgencias"]),
+        "urgencias": sum(1 for item in groups if item["urgencias"]),
         "semana_atual": sum(1 for item in groups if item["semana_inicio"] == week_start),
     }
 
@@ -583,7 +555,8 @@ def build_admin_checklist_detail(actor_id: int, semana_inicio: str, actor_type: 
     totais = {
         "veiculo": len(veiculos),
         "drone": len(drones),
-        "pendencias": sum(item["falhas"] for item in (veiculos + drones)),
+        "pendencias": sum(item["falhas"] - item.get("urgencias", 0) for item in (veiculos + drones)),
+        "urgencias": sum(item["urgencias"] for item in veiculos),
         "itens_ok": sum(item["itens_ok"] for item in (veiculos + drones)),
         "itens_total": sum(item["itens_total"] for item in (veiculos + drones)),
     }

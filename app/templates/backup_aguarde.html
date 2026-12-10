@@ -83,7 +83,7 @@
       const actions = document.getElementById("actions");
 
       if (data.running) {
-        statusLine.textContent = "Backup em andamento... aguarde.";
+        statusLine.textContent = data.stage || "Backup em andamento... aguarde.";
         return;
       }
 
@@ -96,17 +96,21 @@
           <a href="{{ url_for('main.dashboard') }}" class="btn btn-primary px-4 rounded-pill shadow-sm" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.dashboard')) if central_ti_url_allowed is defined else true) else 'false' }}">
             <i class="bi bi-house-door-fill me-2"></i>Voltar ao início
           </a>
-          <button type="button" class="btn btn-outline-danger px-4 rounded-pill" onclick="location.reload()">
-            <i class="bi bi-arrow-clockwise me-2"></i>Tentar novamente
+          <button type="button" class="btn btn-outline-danger px-4 rounded-pill" onclick="location.href='{{ url_for('main.backups_list_page') }}'">
+            <i class="bi bi-arrow-clockwise me-2"></i>Voltar aos backups
           </button>
         `;
         statusLine.textContent = "Backup finalizado com erro.";
+        clearInterval(pollTimer);
         return;
       }
 
       // sucesso
-      title.textContent = "Backup gerado com sucesso";
-      msg.textContent = "Backup concluído. Você pode ver a lista de backups gerados.";
+      const pending = (data.warnings || []).length > 0;
+      title.textContent = pending ? "Backup salvo com pendências" : "Backup gerado com sucesso";
+      msg.textContent = pending
+        ? "A cópia local foi preservada. " + data.warnings.join(" ")
+        : "Cópia local preservada e envios para Dropbox e Skybox confirmados.";
       iconWrap.innerHTML = '<i class="bi bi-check-circle-fill text-success" style="font-size: 2.2rem;"></i>';
     actions.innerHTML = `
         <a href="{{ url_for('main.backups_list_page') }}" class="btn btn-success px-4 rounded-pill shadow-sm" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.backups_list_page')) if central_ti_url_allowed is defined else true) else 'false' }}">
@@ -116,7 +120,9 @@
             <i class="bi bi-house-door me-2"></i>Voltar
         </a>
         `;
-      statusLine.textContent = "Backup finalizado.";
+      if (pending) iconWrap.innerHTML = '<i class="bi bi-exclamation-triangle-fill text-warning" style="font-size: 2.2rem;"></i>';
+      statusLine.textContent = data.last_file || "Backup finalizado.";
+      clearInterval(pollTimer);
 
     } catch (e) {
       const statusLine = document.getElementById("statusLine");
@@ -125,7 +131,7 @@
   }
 
   // checa a cada 1.5s
-  setInterval(pollStatus, 1500);
+  const pollTimer = setInterval(pollStatus, 1500);
   pollStatus();
 </script>
 {% endif %}

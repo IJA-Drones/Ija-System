@@ -443,7 +443,7 @@ O projeto integra ou prepara integração com:
 - **Google Maps**: mapas, geocodificação, rotas, visualização geográfica e KML;
 - **Correios, ViaCEP e BrasilAPI**: consulta de endereço por CEP, conforme configuração e fallback;
 - **Skybox/Nextcloud via WebDAV**: armazenamento de mídias de OS e arquivos operacionais;
-- **Dropbox**: rotina de backup e currículos do banco de talentos;
+- **Dropbox e Skybox**: cópias do banco em ZIP com senha (AES-256); Dropbox também armazena currículos do banco de talentos;
 - **Gemini**: processamento de currículos e importação assistida de drones;
 - **InfoDengue, feeds de saúde e clima**: conteúdo público e contexto operacional;
 - **RedGPS**: apresentação de posições persistidas; ingestão externa a confirmar;

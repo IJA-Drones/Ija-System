@@ -17,6 +17,9 @@
           Monitore o desenvolvimento, identifique falhas e investigue com a Azul.
         </p>
         <div class="dev-hero-actions">
+          {% if is_dev_user(current_user) %}
+          <a class="btn btn-outline-light btn-sm" href="{{ url_for('main.dev_video_uploads') }}"><i class="bi bi-cloud-arrow-up me-1" aria-hidden="true"></i>Envios de vídeos</a>
+          {% endif %}
           <button class="btn btn-light btn-sm dev-refresh-control" type="button" id="devRefreshNow" aria-label="Atualizar painel" title="Atualizar painel">
             <i class="bi bi-arrow-clockwise" aria-hidden="true"></i><span>Atualizar</span>
           </button>
@@ -45,6 +48,17 @@
           <strong>{{ 'Debug ativo' if runtime.debug else 'Produção' }}</strong>
         </div>
         <div class="dev-command-row">
+          <span class="text-white-50">Versão</span>
+          <strong>
+            v{{ config.APP_RELEASE_VERSION }} <span class="text-white-50" aria-hidden="true">·</span>
+            {% if release_sha %}
+            <code class="text-white-50" title="{{ release_sha }}">{{ release_sha[:8] }}</code>
+            {% else %}
+            <span class="text-white-50">Commit indisponível</span>
+            {% endif %}
+          </strong>
+        </div>
+        <div class="dev-command-row">
           <span class="text-white-50">Usuários online</span>
           <strong id="heroOnlineUsers">{{ metrics.online_users }}</strong>
         </div>
@@ -65,7 +79,7 @@
     <div class="dev-briefing-main">
       <span class="dev-label">Azul · Seu início de trabalho</span>
       <h2 class="h5 fw-bold">Gostaria de ouvir suas pendências de hoje?</h2>
-      <p class="small text-muted">Um resumo das falhas e dos novos bugs técnicos ainda abertos nas últimas 24 horas. Você escolhe quando ouvir.</p>
+      <p class="small text-muted">Um resumo das falhas registradas no Painel Dev nas últimas 24 horas. Você escolhe quando ouvir.</p>
       <div class="d-flex flex-wrap gap-2">
         <button class="btn btn-primary btn-sm" type="button" id="devBriefingListen"><i class="bi bi-play-fill" aria-hidden="true"></i> Ouvir pendências</button>
         <button class="btn btn-outline-secondary btn-sm" type="button" id="devBriefingRead">Ler resumo</button>
@@ -500,7 +514,7 @@
 
 {% block scripts %}
 {{ super() }}
-<script src="{{ url_for('static', filename='js/dev-briefing.js', v='20261124-bossa-v1') }}" defer></script>
+<script src="{{ url_for('static', filename='js/dev-briefing.js', v='20261209') }}" defer></script>
 <script>
   (function () {
     const mapsKey = {{ maps_key|tojson }};
@@ -853,12 +867,17 @@
       lastErrorDetailText = [
         detail.title || `Erro ${detail.status_code}`,
         `Registro: #${detail.id}`,
+        `Requisição: ${detail.request_id || "Não disponível neste registro"}`,
+        `Versão: ${detail.release_sha || "Não disponível neste registro"}`,
+        `Destino: ${detail.destination || "Não informado"}`,
+        `Página de origem: ${detail.source_route || "Não informada"}`,
+        `Diagnóstico: ${JSON.stringify(detail.diagnostics || {})}`,
         `O que verificar: ${detail.guidance || "-"}`,
         `Data: ${formatDateTime(detail.created_at)}`,
         `Usuário: ${detail.user_name || "-"} (${detail.user_type || "-"})`,
         `Método: ${detail.method || "-"}`,
         `Endpoint: ${detail.endpoint || "-"}`,
-        `Path: ${detail.path || "-"}`,
+        `URL (sem parâmetros): ${detail.path || "-"}`,
         `Query: ${detail.query_string || "-"}`,
         `IP: ${detail.ip || "-"}`,
         `User-Agent: ${detail.user_agent || "-"}`,
@@ -869,6 +888,11 @@
       if (subtitle) subtitle.textContent = `${formatDateTime(detail.created_at)} - ${detail.endpoint || detail.path || "-"}`;
       const rows = [
         ["Registro", escapeHtml(`#${detail.id}`)],
+        ["Requisição", escapeHtml(detail.request_id || "Não disponível neste registro")],
+        ["Versão", escapeHtml(detail.release_sha || "Não disponível neste registro")],
+        ["Destino", escapeHtml(detail.destination || "Não informado")],
+        ["Página de origem", escapeHtml(detail.source_route || "Não informada")],
+        ["Diagnóstico", `<pre class="small text-wrap">${escapeHtml(JSON.stringify(detail.diagnostics || {}, null, 2))}</pre>`],
         ["O que verificar", escapeHtml(detail.guidance || "-")],
         ["Status", statusBadge(detail.status_code)],
         ["Data", escapeHtml(formatDateTime(detail.created_at))],
@@ -877,13 +901,13 @@
         ["Método", escapeHtml(detail.method || "-")],
         ["Evento", escapeHtml(detail.event_type || "-")],
         ["Endpoint", `<code>${escapeHtml(detail.endpoint || "-")}</code>`],
-        ["Path", `<code>${escapeHtml(detail.path || "-")}</code>`],
+        ["URL (sem parâmetros)", `<code>${escapeHtml(detail.path || "-")}</code>`],
         ["Query", escapeHtml(detail.query_string || "-")],
         ["IP", escapeHtml(detail.ip || "-")],
         ["Referrer", escapeHtml(detail.referrer || "-")],
         ["User-Agent", escapeHtml(detail.user_agent || "-")],
       ];
-      const technicalLabels = new Set(["Login", "Evento", "Query", "IP", "Referrer", "User-Agent"]);
+      const technicalLabels = new Set(["Login", "Evento", "Query", "IP", "Referrer", "User-Agent", "Diagnóstico", "Destino", "Versão"]);
       const renderRows = (items) => items.map(([label, value]) => `
         <dt class="col-sm-3">${escapeHtml(label)}</dt>
         <dd class="col-sm-9 dev-path">${value}</dd>

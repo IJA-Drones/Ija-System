@@ -287,9 +287,9 @@
               <aside class="os-evidence-panel" aria-labelledby="os-evidence-title" data-photo-dropzone>
                 <h4 id="os-evidence-title">Anexos (fotos e evidências)</h4>
                 {% if reenviar_imagens %}<p class="os-error">As novas fotos ainda não foram salvas. Selecione os arquivos novamente antes de reenviar.</p>{% endif %}
-                <div class="os-photo-grid" id="os-photo-preview">
-                  {% for image in imagens_manutencao %}
-                  {% set photo_url = url_for('main.equipamento_manutencao_imagem', manutencao_id=manutencao.id, index=loop.index0) %}
+                <div class="os-photo-grid" id="os-photo-preview" data-maintenance-gallery>
+                  {% for index in indices_imagens %}
+                  {% set photo_url = url_for('main.equipamento_manutencao_imagem', manutencao_id=manutencao.id, index=index) %}
                   <a href="{{ photo_url }}" target="_blank" rel="noopener">
                     <img src="{{ photo_url }}" alt="Foto da avaria {{ loop.index }}" loading="lazy">
                   </a>
@@ -408,6 +408,7 @@
 {% endblock %}
 
 {% block scripts %}
+<script src="{{ url_for('static', filename='js/manutencao-galeria.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/manutencao-os.js', v='20261127-veiculos') }}" defer></script>
 <script src="{{ url_for('static', filename='js/manutencao-assinaturas.js', v='20261126-os-layout-3') }}" defer></script>
 {% endblock %}

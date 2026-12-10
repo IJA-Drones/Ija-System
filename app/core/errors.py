@@ -17,6 +17,7 @@ def _error_payload(code: int):
         408: ("Tempo esgotado", "A solicitacao demorou demais. Tente novamente."),
         409: ("Conflito", "Houve um conflito ao processar sua solicitacao."),
         410: ("Recurso indisponivel", "Esse conteudo nao esta mais disponivel."),
+        413: ("Arquivo muito grande", "O arquivo excede o tamanho permitido. Reduza o tamanho e tente novamente."),
         415: ("Midia nao suportada", "Formato de arquivo ou dados nao suportado."),
         422: ("Nao foi possivel processar", "Verifique os campos informados e tente novamente."),
         429: ("Muitas tentativas", "Voce fez muitas solicitacoes em pouco tempo. Aguarde e tente novamente."),
@@ -33,6 +34,7 @@ def _render_error(code: int, titulo=None, mensagem=None):
         db.session.rollback()
 
     request_id = getattr(g, "audit_request_id", None) or str(uuid.uuid4())[:8]
+    g.audit_request_id = request_id
     if not titulo or not mensagem:
         default_title, default_message = _error_payload(code)
         titulo = titulo or default_title
@@ -62,7 +64,7 @@ def _wants_json_response():
         return True
     return (
         request.accept_mimetypes["application/json"]
-        >= request.accept_mimetypes["text/html"]
+        > request.accept_mimetypes["text/html"]
     )
 
 
@@ -92,14 +94,19 @@ def register_error_handlers(bp):
 
     @bp.app_errorhandler(HTTPException)
     def handle_http_exception(e: HTTPException):
-        return _render_error(e.code or 500)
+        response = current_app.make_response(_render_error(e.code or 500))
+        # Keep protocol headers such as Allow, Retry-After and WWW-Authenticate.
+        for key, value in e.get_headers():
+            if key.lower() not in {"content-type", "content-length"}:
+                response.headers.add(key, value)
+        return response
 
     @bp.app_errorhandler(Exception)
     def handle_exception(e: Exception):
         from app.modules.auditoria.diagnostics import record_exception
         record_exception(e)
         try:
-            current_app.logger.exception(e)
+            current_app.logger.exception("Erro interno não tratado.")
         except Exception:
             pass
         return _render_error(500)

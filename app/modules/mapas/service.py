@@ -3,10 +3,11 @@ import os
 from math import isfinite
 
 from flask import current_app
-from sqlalchemy import extract, func, or_
+from sqlalchemy import extract, or_
 
 from app.extensions import db
 from app.shared.municipality_visibility import visible_prefeitura_links
+from app.shared.query_filters import normalize_larva_filter, normalized_larva_answer
 from app.models import OrdemServico, OrdemServicoEquipeUvis, Prefeitura, Solicitacao, Usuario
 from app.shared.access import (
     apply_prefeitura_scope,

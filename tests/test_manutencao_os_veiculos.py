@@ -1,5 +1,5 @@
 """Vehicle worksheets, weekly defects and preventive plans in a disposable database."""
-from datetime import timedelta
+from datetime import datetime, timedelta
 from io import BytesIO
 import unittest
 
@@ -9,7 +9,7 @@ from werkzeug.datastructures import MultiDict
 
 from app.extensions import db
 from app.models import (
-    ChecklistSemanalVeiculo, Equipe, EstoquePeca, ManutencaoEquipamento, ManutencaoPecaUso,
+    CentralTiUsuarioConfiguracao, ChecklistSemanalVeiculo, Equipe, EstoquePeca, ManutencaoEquipamento, ManutencaoPecaUso,
     Notificacao, PreventivaPlano, PreventivaRegistro, Usuario, Veiculos,
 )
 from app.modules.equipamentos.preventivas import today_local
@@ -169,6 +169,210 @@ class VehicleMaintenanceTests(unittest.TestCase):
         self.save_weekly_checklist()
         self.assertIsNotNone(alert.apagada_em)
         self.assertNotIn(alert.titulo, self.client.get("/notificacoes").text)
+
+    def test_urgent_vehicle_checklist_notifies_maintenance_and_dev_until_corrected(self):
+        db.session.add(Usuario(
+            nome_uvis="Outra oficina", login="manutencao.outra", senha_hash="test-only",
+            tipo_usuario="manutencao", prefeitura_id=2,
+        ))
+        db.session.commit()
+        self.users["equipe_oceano"] = self.checklist_user
+        self.login("equipe_oceano")
+        response = self.client.post("/piloto/checklists/semanais", data={
+            "veiculo_id": self.vehicle.id, "assinatura_piloto": "assinatura de teste",
+            "pneus": "0", "condicao_pneus_estepe": "Pneu dianteiro furado",
+        })
+        self.assertEqual(response.status_code, 302)
+        with self.client.session_transaction() as session:
+            self.assertTrue(any(
+                category == "danger" and "urgência" in message.lower() and "Pneus" in message
+                for category, message in session["_flashes"]
+            ))
+
+        checklist = ChecklistSemanalVeiculo.query.one()
+        alerts = Notificacao.query.filter_by(checklist_veiculo_id=checklist.id)
+        by_user = {alert.usuario_id: alert for alert in alerts}
+        self.assertEqual(set(by_user), {self.user.id, self.users["dev"].id})
+        self.assertEqual(Notificacao.query.filter_by(usuario_id=self.users["dev"].id, apagada_em=None).count(), 1)
+        for role in ("manutencao", "dev"):
+            self.login(role)
+            alert = by_user[self.users[role].id]
+            self.assertIn("urgência", alert.titulo.lower())
+            self.assertIn(self.vehicle.placa, alert.titulo)
+            self.assertIn("Pneus", alert.mensagem)
+            self.assertIn(alert.titulo, self.client.get("/notificacoes").text)
+            self.assertEqual(self.client.get(f"/notificacoes/{alert.id}/ler", follow_redirects=True).status_code, 200)
+        maintenance_alert = by_user[self.user.id]
+        self.assertEqual(self.client.get(f"/notificacoes/{maintenance_alert.id}/ler").status_code, 404)
+
+        self.save_weekly_checklist(pneus="0", condicao_pneus_estepe="Pneu dianteiro furado")
+        self.assertEqual(alerts.count(), 2)
+        self.assertTrue(all(alert.lida_em for alert in alerts))
+
+        self.login("admin")
+        edit_url = f"/admin/checklists/veiculo/{checklist.id}/editar"
+        response = self.client.post(edit_url, data={"pneus": "1", "freio_pe": "0"})
+        self.assertEqual(response.status_code, 302)
+        self.assertIsNotNone(by_user[self.users["dev"].id].apagada_em)
+        regular = alerts.filter_by(apagada_em=None).one()
+        self.assertEqual(regular.usuario_id, self.user.id)
+        self.assertIn("pendência", regular.titulo.lower())
+        self.assertIn("Freio do pé", regular.mensagem)
+
+        response = self.client.post(edit_url, data={"pneus": "0"})
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(alerts.filter_by(apagada_em=None).count(), 2)
+        self.assertTrue(all(alert.lida_em is None for alert in alerts))
+        for url in (response.location, "/admin/checklists/semanais"):
+            page = self.client.get(url)
+            self.assertEqual(page.status_code, 200)
+            self.assertIn("urgência", page.text.lower())
+            self.assertIn("alert-danger", page.text)
+
+    def test_coolant_level_labels_and_alert_delivery_on_weekly_checklist_submission(self):
+        self.users["equipe_oceano"] = self.checklist_user
+        self.login("equipe_oceano")
+        path = "/piloto/checklists/semanais"
+        page = self.client.get(path)
+        self.assertEqual(page.status_code, 200)
+        item = "Nível do líquido de arrefecimento (com o motor frio)"
+        self.assertIn(f">{item}<", page.text)
+        self.assertIn(f'aria-label="{item}"', page.text)
+        for radio, value, label in (("ok", "1", "Nível normal"), ("na", "0", "Nível baixo")):
+            self.assertRegex(page.text, rf'name="agua_radiador"\s+id="agua_radiador_{radio}"\s+value="{value}"')
+            self.assertIn(f'for="agua_radiador_{radio}">{label}</label>', page.text)
+
+        data = {"veiculo_id": self.vehicle.id, "assinatura_piloto": "assinatura de teste"}
+        low = self.client.post(path, data={
+            **data, "agua_radiador": "0", "condicao_itens_manutencao": "Abaixo do mínimo",
+        })
+        self.assertEqual(low.status_code, 302)
+        checklist = ChecklistSemanalVeiculo.query.one()
+        self.assertIs(checklist.agua_radiador, False)
+        alerts = Notificacao.query.filter_by(checklist_veiculo_id=checklist.id, apagada_em=None)
+        self.assertCountEqual([n.usuario_id for n in alerts], [self.users["dev"].id, self.user.id])
+        for alert in alerts:
+            self.assertTrue(alert.urgencia_checklist)
+            self.assertIn(item, alert.mensagem)
+
+        self.login("admin")
+        edit = self.client.get(f"/admin/checklists/veiculo/{checklist.id}/editar")
+        self.assertIn(f'for="agua_radiador">{item}</label>', edit.text)
+        self.assertIn('value="0" selected>Nível baixo</option>', edit.text)
+        week = checklist.data_registro.date() - timedelta(days=checklist.data_registro.weekday())
+        detail_path = f"/admin/checklists/semanais/equipe/{self.team.id}/{week.isoformat()}"
+        self.assertIn(f"{item} · Nível baixo · URGÊNCIA", self.client.get(detail_path).text)
+
+        self.login("equipe_oceano")
+        normal = self.client.post(path, data={**data, "agua_radiador": "1"})
+        self.assertEqual(normal.status_code, 302)
+        self.assertIs(ChecklistSemanalVeiculo.query.one().agua_radiador, True)
+        self.assertEqual(alerts.count(), 0)
+        self.login("admin")
+        self.assertIn(f"{item} · Nível normal", self.client.get(detail_path).text)
+
+    def test_maintenance_with_checklist_consultation_can_open_urgent_alert(self):
+        self.configure(["prefeitura.checklists.consultar"])
+        checklist = self.save_weekly_checklist(luz_painel="0")
+        alert = Notificacao.query.filter_by(checklist_veiculo_id=checklist.id, usuario_id=self.user.id).one()
+        open_alert = f"/notificacoes/{alert.id}/ler"
+        response = self.client.get(open_alert, follow_redirects=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(self.vehicle.placa, response.text)
+        self.assertIn("Luz do painel", response.text)
+
+        self.configure(["prefeitura.equipamentos.consultar"])
+        self.save_weekly_checklist(oleo_motor="0")
+        self.assertIsNone(alert.lida_em)
+        response = self.client.get(open_alert)
+        self.assertEqual((response.status_code, response.location), (302, "/notificacoes"))
+        self.assertIsNotNone(alert.lida_em)
+        for path in (OPEN, "/admin/checklists/semanais", "/veiculos"):
+            self.assertEqual(self.client.get(path).status_code, 403)
+
+    def test_notification_center_recovers_missing_and_legacy_urgent_checklist_alerts(self):
+        self.app.config["CENTRAL_TI_USER_PERMISSIONS_ENABLED"] = True
+        db.session.add(CentralTiUsuarioConfiguracao(usuario_id=self.users["dev"].id, versao=2))
+        local = ChecklistSemanalVeiculo(veiculo=self.vehicle, equipe=self.team, km_leitura=1000, pneus=False)
+        foreign = ChecklistSemanalVeiculo(veiculo=self.foreign, km_leitura=2000, estepe=False)
+        db.session.add_all([local, foreign])
+        db.session.flush()
+        legacy = Notificacao(
+            usuario_id=self.user.id, checklist_veiculo_id=local.id,
+            titulo=f"Pendências no checklist · {self.vehicle.placa}", mensagem="Pneus",
+            lida_em=datetime(2026, 1, 1),
+        )
+        reminder = Notificacao(usuario_id=self.user.id, titulo="Lembrete comum de teste",
+                               criada_em=datetime.now() + timedelta(days=1))
+        db.session.add_all([legacy, reminder])
+        db.session.commit()
+        local_title = f"URGÊNCIA no checklist · {self.vehicle.placa}"
+        foreign_title = f"URGÊNCIA no checklist · {self.foreign.placa}"
+
+        for role in ("manutencao", "dev"):
+            with self.subTest(role=role):
+                self.login(role)
+                page = self.client.get("/notificacoes")
+                self.assertEqual(page.status_code, 200)
+                self.assertIn(local_title, page.text, "A central deve mostrar a urgência já salva.")
+                self.assertIn("Pneus", page.text)
+                self.assertLess(page.text.index(local_title), page.text.index(reminder.titulo))
+                own_alerts = Notificacao.query.filter_by(usuario_id=self.users[role].id)
+                if role == "manutencao":
+                    self.assertNotIn(foreign_title, page.text)
+                    self.assertIsNone(own_alerts.filter_by(checklist_veiculo_id=foreign.id).first())
+                else:
+                    self.assertIn(foreign_title, page.text)
+
+                linked = own_alerts.filter_by(checklist_veiculo_id=local.id)
+                alert = linked.one()
+                if role == "manutencao":
+                    self.assertEqual(alert.id, legacy.id)
+                self.assertIsNone(alert.lida_em)
+                clicked = self.client.get(f"/notificacoes/{alert.id}/ler")
+                self.assertEqual(clicked.status_code, 302)
+                if role == "dev":
+                    self.assertEqual(clicked.location, "/notificacoes")
+                    self.assertEqual(self.client.get(OPEN).status_code, 403)
+                seen = alert.lida_em
+                self.assertIsNotNone(seen)
+                self.assertIn(local_title, self.client.get("/notificacoes").text)
+                self.assertEqual(linked.one().lida_em, seen)
+
+        self.login("admin")
+        response = self.client.post(f"/admin/checklists/veiculo/{local.id}/editar", data={"pneus": "1"})
+        self.assertEqual(response.status_code, 302)
+        for role in ("dev", "manutencao"):
+            self.login(role)
+            self.assertNotIn(local_title, self.client.get("/notificacoes").text)
+        alerts = Notificacao.query.filter_by(checklist_veiculo_id=local.id)
+        self.assertEqual(alerts.count(), 2)
+        self.assertEqual(alerts.filter_by(apagada_em=None).count(), 0)
+
+    def test_notification_center_skips_superseded_checklists_and_preserves_dismissal(self):
+        current_time = datetime.now()
+        old = ChecklistSemanalVeiculo(veiculo=self.vehicle, equipe=self.team, km_leitura=1000,
+                                      luz_painel=False, data_registro=current_time - timedelta(weeks=1))
+        latest = ChecklistSemanalVeiculo(veiculo=self.vehicle, equipe=self.team, km_leitura=1100,
+                                         data_registro=current_time)
+        db.session.add_all([old, latest])
+        db.session.commit()
+        self.assertEqual(self.client.get("/notificacoes").status_code, 200)
+        self.assertEqual(Notificacao.query.filter_by(checklist_veiculo_id=old.id).count(), 0)
+
+        latest.luz_painel = False
+        db.session.commit()
+        bell = self.client.get("/veiculos/menu")
+        self.assertEqual(bell.status_code, 200)
+        self.assertIn('aria-label="Notificações (1 não lida)"', bell.text,
+                      "O sino deve indicar a urgência antes da abertura da central.")
+        self.assertEqual(self.client.get("/notificacoes").status_code, 200)
+        own_alerts = Notificacao.query.filter_by(checklist_veiculo_id=latest.id, usuario_id=self.user.id)
+        alert = own_alerts.one()
+        self.assertEqual(self.client.post(f"/notificacoes/{alert.id}/excluir").status_code, 302)
+        self.assertNotIn(alert.titulo, self.client.get("/notificacoes").text)
+        self.assertIsNotNone(own_alerts.one().apagada_em)
+        self.assertEqual(Notificacao.query.filter_by(checklist_veiculo_id=old.id).count(), 0)
 
     def test_preventive_alert_starts_a_vehicle_or_drone_os_after_confirmation(self):
         today = today_local()

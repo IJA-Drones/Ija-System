@@ -34,6 +34,14 @@ def _expected_edit_event():
 
 def _error_guidance(log):
     status = log.status_code or 0
+    details = log.detalhes if isinstance(log.detalhes, dict) else {}
+    routing = details.get('roteamento') if isinstance(details.get('roteamento'), dict) else {}
+    if status == 404 and log.path == '/rota-nao-encontrada':
+        return {"title": "Endereço desconhecido (registro antigo)", "guidance": "Este registro não preservou o endereço original. O grupo pode reunir URLs diferentes; não é possível reconstruí-las pela auditoria."}
+    if status == 404 and routing.get('tipo') == 'rota_desconhecida':
+        auxiliary = routing.get('destino') in {'image', 'script', 'style', 'font', 'manifest', 'worker', 'serviceworker'}
+        return {"title": "Recurso auxiliar não encontrado" if auxiliary else "Endereço sem rota",
+                "guidance": "Confira o recurso solicitado pela página. Esta ocorrência não comprova falha na navegação principal." if auxiliary else "Confira a URL e a página de origem. Parâmetros e trechos não reconhecidos como públicos são omitidos para proteger dados sensíveis."}
     if status == 409 and log.endpoint == "edit_control.lease":
         return {"title": "Conflito de reserva de edição", "guidance": "Reserva ocupada ou expirada. Reabra a edição; este evento não indica falha do servidor."}
     titles = {400: "Requisição inválida", 401: "Autenticação necessária", 403: "Acesso negado",
@@ -153,6 +161,12 @@ def _format_brazil_datetime(value):
 
 
 def _serialize_error_log(log):
+    from app.modules.chatbot.dev_audit import _row
+    import re
+    details = log.detalhes if isinstance(log.detalhes, dict) else {}
+    diagnostic = details.get('diagnostico') if isinstance(details.get('diagnostico'), dict) else {}
+    routing = details.get('roteamento') if isinstance(details.get('roteamento'), dict) else {}
+    release = diagnostic.get('release_sha', '')
     return {
         **_error_guidance(log),
         "occurrences": getattr(log, "occurrences", 1),
@@ -174,6 +188,11 @@ def _serialize_error_log(log):
         "ip": log.ip,
         "user_agent": log.user_agent,
         "referrer": log.referrer,
+        "request_id": log.requisicao_id,
+        "release_sha": release if isinstance(release, str) and re.fullmatch(r'[0-9a-fA-F]{7,40}', release) else None,
+        "destination": routing.get('destino'),
+        "source_route": routing.get('origem'),
+        "diagnostics": _row(log, include_diagnostics=True).get('diagnostico'),
     }
 
 

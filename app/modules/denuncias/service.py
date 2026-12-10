@@ -106,14 +106,16 @@ def count_denuncias_alerta(user):
     return query.filter(Denuncia.status.in_(DENUNCIA_TRIAGEM_STATUSES)).count()
 
 
-def build_denuncias_query(args):
+def build_denuncias_query(args, *, user=None):
     status = (args.get("status") or "").strip()
     q = (args.get("q") or "").strip()
     tipo_visita = (args.get("tipo_visita") or "").strip()
 
     query = Denuncia.query.options(joinedload(Denuncia.anexos))
     from flask import has_request_context
-    if has_request_context():
+    if user is not None:
+        query = _scope_denuncias(query, user)
+    elif has_request_context():
         from flask_login import current_user
         query = _scope_denuncias(query, current_user)
 
@@ -141,7 +143,7 @@ def build_denuncias_query(args):
 
 def build_denuncias_coordenadoria_query(user, args):
     regiao = get_user_regiao(user)
-    query = build_denuncias_query(args)
+    query = build_denuncias_query(args, user=user)
     if not regiao:
         return query.filter(db.false())
     return query.filter(func.upper(func.trim(func.coalesce(Denuncia.coordenadoria, ""))) == regiao)
@@ -149,7 +151,7 @@ def build_denuncias_coordenadoria_query(user, args):
 
 def build_denuncias_uvis_query(user, args):
     return (
-        build_denuncias_query(args)
+        build_denuncias_query(args, user=user)
         .filter(Denuncia.uvis_usuario_id == getattr(user, "id", None))
         .filter(Denuncia.status.in_((Denuncia.STATUS_ENCAMINHADA_UVIS, Denuncia.STATUS_CONVERTIDA_SOLICITACAO)))
     )

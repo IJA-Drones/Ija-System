@@ -54,28 +54,32 @@ O [workflow Render Watchdog](../.github/workflows/render-watchdog.yml) está con
 
 ## Backup implementado e suas limitações
 
-[backup/service.py](../app/modules/backup/service.py) chama `pg_dump --format=plain --no-owner --no-privileges`, grava em `app/backup/`, comprime em `.sql.gz` e tenta enviar para `/backups` no Dropbox. Após envio bem-sucedido, apaga as cópias locais SQL e gzip.
+[backup/service.py](../app/modules/backup/service.py) chama `pg_dump --format=plain --no-owner --no-privileges` e compacta o SQL em **ZIP com senha e AES-256**, usando pyzipper. A rotina valida a leitura do arquivo protegido antes de publicar a cópia. O ZIP contém `database.sql`. Não é mantido SQL aberto como arquivo nomeado; o dump intermediário usa arquivo temporário removido ao fechar. Backups antigos `.sql` e `.sql.gz` continuam listados e não são convertidos automaticamente.
 
-O scheduler é iniciado no registro do blueprint e agenda às **05:00 em America/Sao_Paulo**. A proteção `_scheduler_started` existe apenas no processo. Com vários workers ou instâncias, não há trava distribuída que garanta uma execução única. A rota `GET /backup`, exclusiva de `dev`, já dispara um backup; não é uma consulta sem efeito.
+No **Render → serviço → Environment**, configure `BACKUP_PASSWORD` com uma senha, salve e faça redeploy. A rotina não gera novas cópias sem essa configuração. Guarde a senha em um gerenciador externo: ela não é incluída no ZIP, histórico ou logs. Ao trocar a senha, preserve também as anteriores para restaurar cópias antigas. A implementação usa [ZIP AES do pyzipper](https://pypi.org/project/pyzipper/).
 
-Há uma falha de sinalização atual: se o dump for gerado mas `upload_to_dropbox()` retornar falso, `run_postgres_backup()` apenas escreve no log e retorna. `run_backup_async()` pode então informar “Enviado para Nuvem” mesmo sem confirmação do envio. Verifique a existência do arquivo no destino e sua recuperabilidade; o texto da interface não basta. O estado de progresso também é local ao worker.
+O mesmo ZIP é enviado independentemente a `/backups` no **Dropbox** e à pasta `BACKUP_SKYBOX_DIR` (padrão `backups`, relativa à raiz WebDAV) no **Skybox**. São usadas as credenciais existentes `DROPBOX_APP_KEY`, `DROPBOX_APP_SECRET`, `DROPBOX_REFRESH_TOKEN`, `SKYBOX_WEBDAV_URL`, `SKYBOX_USERNAME` e `SKYBOX_APP_PASSWORD`. A falha em um destino não impede a tentativa do outro. O tamanho retornado pelo Dropbox e o HEAD do Skybox são comparados ao tamanho local. Isso confirma o envio; um ensaio de restauração continua necessário.
 
-Esse backup cobre **o banco**, não os arquivos de `upload-files/`, os objetos Skybox/WebDAV nem todos os arquivos de negócio guardados no Dropbox. A cópia desses armazenamentos precisa de processo próprio e de uma referência temporal compatível com o dump. A listagem Dropbox atual não percorre explicitamente todas as páginas; uma lista curta não comprova ausência de backups antigos.
+A cópia local compactada é preservada com histórico JSON (SHA-256, tamanho, datas e resultado por destino). A tela distingue conclusão completa, pendência de envio e falha na geração. A lista combina arquivos locais com todas as páginas do Dropbox; as cópias Skybox são exibidas pelo histórico de confirmação no envio, sem inventário remoto contínuo. Não há exclusão automática: monitore espaço em disco e defina retenção operacional.
+
+`BACKUP_DIR` define a pasta local; o padrão continua `app/backup`. Em produção, configure essa variável em um **volume persistente**, por exemplo `/app/instance/backups` se esse diretório estiver montado. No Render sem disco persistente, as cópias e o histórico local podem desaparecer após reinício/redeploy; as cópias remotas permanecem.
+
+O scheduler agenda às **05:00 em America/Sao_Paulo**. Backups manuais começam por `POST /backup`, com a mesma autorização e proteção CSRF da aplicação; `GET /backup` só consulta o andamento. Trava de arquivo e status persistido coordenam workers que compartilham `BACKUP_DIR`. Instâncias com discos diferentes continuam exigindo um scheduler externo único; a trava evita sobreposição, não execuções sequenciais de schedulers distintos.
+
+Esse backup cobre **o banco**, não os arquivos de `upload-files/`, os objetos Skybox/WebDAV nem todos os arquivos de negócio guardados no Dropbox. A cópia desses armazenamentos precisa de processo próprio e de uma referência temporal compatível com o dump.
 
 ## Ensaio de restauração
 
 Este procedimento deve ser executado em um PostgreSQL **vazio, isolado e descartável**, com nome que deixe claro que é restauração de teste. Ainda não foi executado nesta revisão.
 
-1. Selecione um `.sql.gz` confirmado no Dropbox e registre data, tamanho, hash e revisão esperada. Mantenha a cópia original.
-2. Valide o gzip, extraia o SQL e examine seu início. Como o formato é SQL texto, a restauração usa `psql`, não `pg_restore`.
+1. Selecione um `.zip` confirmado no Dropbox ou Skybox e registre data, tamanho, SHA-256 e revisão esperada. Compare o SHA-256 ao histórico local, se disponível, e mantenha a cópia original.
+2. Abra o ZIP com um extrator compatível com ZIP AES-256 (por exemplo, 7-Zip), forneça a senha usada na criação e extraia `database.sql` para um local privado. Não coloque a senha em argumentos de terminal. Como o formato é SQL texto, a restauração usa `psql`, não `pg_restore`. Para cópias antigas `.sql.gz`, valide com `gzip -t` e extraia o SQL.
 3. Crie um banco vazio de teste e uma conexão libpq chamada `ija_restore_test`, definida localmente para esse destino. Confira host/banco/usuário antes de executar a importação. Use arquivo de senha com acesso restrito ou prompt, sem incluir credenciais no histórico do terminal.
 4. Restaure parando no primeiro erro:
 
 ```bash
-gzip -t backup.sql.gz
-gzip -dk backup.sql.gz
 psql "service=ija_restore_test" -c 'SELECT current_database(), current_user;'
-psql "service=ija_restore_test" -v ON_ERROR_STOP=1 -f backup.sql
+psql "service=ija_restore_test" -v ON_ERROR_STOP=1 -f database.sql
 psql "service=ija_restore_test" -c 'SELECT version_num FROM alembic_version;'
 ```
 
@@ -135,11 +139,9 @@ Leia argumentos e destino antes de executar. Os scripts que usam `create_app()` 
 
 O upload em partes mantém `session.json`, partes do vídeo e trabalhos de processamento em disco. Um deploy que substitua o disco temporário, a limpeza desses arquivos ou uma requisição encaminhada para outra instância sem esse armazenamento pode causar `video_upload_session_missing`. Esse erro é diferente de logout (401) e conflito de edição (409).
 
-O formulário recria a sessão e reenvia todas as partes uma única vez quando recebe esse código, inclusive na finalização. O arquivo selecionado permanece no navegador; não recarregue a página durante o envio. Uma segunda perda interrompe o envio com orientação para avisar o suporte. Falhas de login, permissão, outros 404 e falhas de rede com resultado incerto na finalização não disparam esse reenvio automático. O primeiro 404 continua visível na auditoria, mesmo se o reenvio concluir.
+Se a sessão sumir antes da finalização, a fila pode iniciar outra sessão usando o arquivo guardado no navegador. Se a finalização já foi solicitada e a sessão sumiu, o navegador conserva o arquivo para uma nova tentativa manual. O 404 continua visível na auditoria mesmo depois de o reenvio terminar.
 
-Para preservar a recepção de vídeos entre deploys, configure `VIDEO_UPLOAD_TEMP_DIR` com o caminho absoluto de um volume **realmente persistente**, gravável pela aplicação, fora da pasta pública. A aplicação usa as subpastas `video_upload_sessions` e `video_upload_jobs`; sem configuração, mantém o diretório `instance` atual. Configurar apenas o nome da pasta não torna o disco persistente. Se houver múltiplas instâncias, elas precisam enxergar os mesmos arquivos nesse caminho ou o tráfego do envio deve permanecer na instância que possui os arquivos. Workers do mesmo servidor que compartilham disco não são, por si só, a causa desse 404.
-
-Essa opção não transforma o executor de conversão em uma fila durável: um processo interrompido durante a conversão/transferência para o Skybox ainda requer recuperação separada. A mudança do caminho não migra uploads antigos; faça a troca sem envios ativos ou preserve as duas subpastas no novo volume antes de reiniciar.
+Para preservar o recebimento e processamento de vídeos entre deploys, configure `VIDEO_UPLOAD_TEMP_DIR` dentro de um disco persistente gravável e privado. Mantenha o banco SQLite da fila, `video_upload_sessions` e `video_upload_jobs` juntos nesse caminho. Na subida, o serviço retoma os trabalhos registrados no disco. Aguarde os envios terminarem antes da primeira troca de armazenamento. Consulte a [ativação no Render](fila-videos-os.md#ativação-no-render).
 
 Os logs do servidor registram a criação e a ausência da sessão com usuário, identificador da sessão e nome do servidor. Compare essas entradas e os eventos de deploy para identificar a causa. O tratamento não exige migração de banco; exige publicar o código e recarregar os formulários. A configuração do volume deve ser feita na hospedagem.
 
@@ -154,7 +156,7 @@ Os logs do servidor registram a criação e a ausência da sessão com usuário,
 | Mídia não encontrada | Escopo do usuário, referência no banco, arquivo local/remoto e credenciais do armazenamento. |
 | Conversão falha | `ffmpeg`, espaço temporário, log do job, formato e timeout. |
 | Exportação pesada falha | Limites de itens, imagem, concorrência por processo e disponibilidade de mídia. |
-| Backup informa sucesso sem arquivo remoto | Conferir log e objeto Dropbox; considerar a falha de sinalização descrita acima. |
+| Backup salvo com pendências | Conferir o resultado por destino na tela e as credenciais/conectividade do Dropbox e Skybox. A cópia local permanece preservada. |
 | Boletim sem informação | Configuração municipal, erro do provedor e fallback; não tratar indisponibilidade como zero casos. |
 
 Para encaminhar um incidente, registre horário/fuso, versão, perfil, endpoint, status e passos para reproduzir. Remova senhas, tokens, documentos pessoais e conteúdo sensível das evidências.

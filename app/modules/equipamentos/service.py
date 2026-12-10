@@ -20,6 +20,7 @@ from app.shared.skybox import (
     build_manutencao_media_remote_path,
     delete_skybox_file,
     is_skybox_path,
+    missing_skybox_files,
     upload_file_to_skybox,
 )
 
@@ -247,6 +248,12 @@ def list_imagens_manutencao(manutencao):
     if not isinstance(values, list):
         return []
     return [value for value in values if isinstance(value, str) and is_skybox_path(value)]
+
+
+def indices_imagens_disponiveis(manutencao):
+    imagens = list_imagens_manutencao(manutencao)
+    ausentes = missing_skybox_files(imagens)
+    return [indice for indice, imagem in enumerate(imagens) if imagem not in ausentes]
 
 
 def _signature_value(raw, label, errors):

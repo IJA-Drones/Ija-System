@@ -27,9 +27,13 @@ VISIBLE_FIELDS = {
     'gerada_automaticamente', 'uvis_visualizado', 'trabalha_agro',
     'trabalha_oceano_azul', 'suporte_operacional', 'suporte_tecnico',
     'habilitada', 'opacidade', 'tamanho_percentual', 'incluir_usuario',
+    'endereco_bloqueado',
 }
 LOGIN_ENDPOINTS = {'auth.login', 'auth.login_piloto_agro', 'auth.login_uvis_operacional'}
-QUIET_ENDPOINTS = {'static', 'healthz', 'healthz_full', 'main.larvascan_asset', 'main.larvascan_status'}
+QUIET_ENDPOINTS = {
+    'static', 'healthz', 'healthz_full', 'main.site_icon',
+    'main.larvascan_asset', 'main.larvascan_status',
+}
 
 
 def utcnow():
@@ -59,7 +63,8 @@ def event_values(kind, result, *, actor=None, **extra):
     if has_request_context():
         from app.shared.login_protection import client_ip
         # Route templates avoid copying tokens/PII embedded in arbitrary URL paths.
-        path = request.url_rule.rule if request.url_rule else '/rota-nao-encontrada'
+        from app.modules.auditoria.routing import request_route_evidence
+        path = request_route_evidence()['path']
         context = dict(metodo=request.method, endpoint=request.endpoint, path=path[:255],
                        ip=client_ip(), requisicao_id=getattr(g, 'audit_request_id', None))
     else:
@@ -204,13 +209,14 @@ def register_audit(app):
 
     @app.after_request
     def record_response(response):
+        response.headers['X-Request-ID'] = getattr(g, 'audit_request_id', '')
         endpoint = request.endpoint or ''
         is_login = endpoint in LOGIN_ENDPOINTS and request.method == 'POST'
         actor = getattr(g, 'audit_actor', None) or actor_snapshot()
         authenticated = actor.get('usuario_id') is not None
         denied = response.status_code in (401, 403, 429)
         # Polling/presence and static assets are not sensitive consultations.
-        if endpoint in QUIET_ENDPOINTS or endpoint.startswith(('session_security.', 'edit_control.')):
+        if (endpoint in QUIET_ENDPOINTS and response.status_code < 400) or endpoint.startswith(('session_security.', 'edit_control.')):
             if not getattr(g, 'audit_outcome', None):
                 return response
         elif not (authenticated or is_login or denied or request.method in {'POST', 'PUT', 'PATCH', 'DELETE'}):
@@ -240,6 +246,8 @@ def register_audit(app):
         row['detalhes'] = {'identificadores': identifiers}
         if response.status_code >= 400:
             row['detalhes']['diagnostico'] = request_diagnostics()
+            from app.modules.auditoria.routing import request_route_evidence
+            row['detalhes']['roteamento'] = request_route_evidence()
         if identifiers:
             row['objeto_id'] = str(next(iter(identifiers.values())))
         row['objeto_tipo'] = (endpoint or 'requisicao')[:100]

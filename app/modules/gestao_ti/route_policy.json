@@ -275,6 +275,12 @@
   "main.os_upload_video_background_init": {
     "POST": "prefeitura.os.midias"
   },
+  "main.video_upload_session_cancel": {
+    "POST": "prefeitura.os.midias"
+  },
+  "main.video_upload_session_status": {
+    "GET": "prefeitura.os.consultar"
+  },
   "main.video_upload_session_chunk": {
     "PUT": "prefeitura.os.midias"
   },
@@ -298,6 +304,9 @@
   },
   "main.admin_os_formulario_view": {
     "GET": "prefeitura.os.consultar",
+    "POST": "prefeitura.os.editar"
+  },
+  "main.admin_os_status_endereco": {
     "POST": "prefeitura.os.editar"
   },
   "main.admin_export_os_pdf_v2": {
@@ -939,7 +948,8 @@
     "POST": "prefeitura.checklists.corrigir"
   },
   "main.backup_page": {
-    "GET": "sistema.backups.operar"
+    "GET": "sistema.backups.operar",
+    "POST": "sistema.backups.operar"
   },
   "main.backup_status": {
     "GET": "sistema.backups.consultar"

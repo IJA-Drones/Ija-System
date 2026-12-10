@@ -213,6 +213,9 @@ def test_admin_list_filters_and_group_detail_reuse_the_agro_checklists(app, form
     assert listing.status_code == 200
     assert "Piloto Agro de teste" in body and "1 veiculo(s) • 1 drone(s)" in body
     assert "Alerta de pendência" in body
+    unchanged = admin.get(ADMIN_URL, query_string={"situacao": "urgencia"})
+    assert unchanged.status_code == 200 and "Alerta de pendência" in unchanged.text
+    assert 'name="situacao"' not in unchanged.text
     assert form["assinatura_piloto"] not in body
     assert "Nenhum checklist semanal encontrado" in admin.get(
         ADMIN_URL, query_string={"data_inicio": "2026-11-25"},

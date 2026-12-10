@@ -355,6 +355,19 @@
               <i class="bi bi-journal-bookmark-fill me-2" aria-hidden="true"></i><span>Treinamentos</span>
             </a>
           </li>
+          {% if suporte_interno_disponivel|default(false) %}
+          <li class="nav-item">
+            <a class="nav-link{% if request.blueprint == 'suporte_interno' %} active{% endif %}"
+               href="{{ url_for('suporte_interno.fila' if is_dev_user(current_user) else 'suporte_interno.index') }}"
+               {% if request.blueprint == 'suporte_interno' %}aria-current="page"{% endif %}>
+              <i class="bi bi-headset me-2" aria-hidden="true"></i><span>Suporte e melhorias</span>
+              {% set chamados_com_novidade = 0 if is_dev_user(current_user) else suporte_interno_nao_lidos() %}
+              {% if chamados_com_novidade %}
+              <span class="badge rounded-pill bg-primary ms-auto">{{ chamados_com_novidade }}<span class="visually-hidden"> com atualização</span></span>
+              {% endif %}
+            </a>
+          </li>
+          {% endif %}
           {% if current_user.tipo_usuario == 'dev' and can_manage_central_ti is defined and can_manage_central_ti(current_user) %}
           <li class="nav-item">
             <a class="nav-link {% if request.endpoint == 'main.central_ti' %}active{% endif %}" href="{{ url_for('main.central_ti') }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.central_ti')) if central_ti_url_allowed is defined else true) else 'false' }}">
@@ -409,39 +422,6 @@
             </a>
           </li>
           {% endif %}
-          {% set can_report_bugs_user = current_user.tipo_usuario == 'regional' or (current_user.tipo_usuario == 'visualizar' and (current_user.regiao or '')|upper == 'COVISA') %}
-          {% if (central_ti_ui_guard(['main.bug_report_novo', 'main.bugs_listar'], can_report_bugs_user) if central_ti_ui_guard is defined else (can_report_bugs_user)) %}
-          <li class="nav-item">
-            <a
-              class="nav-link {% if request.endpoint in ['main.bug_report_novo', 'main.bug_acompanhamento'] or (request.endpoint == 'main.feedback_novo' and request.args.get('tipo') == 'bug') %}active{% endif %}"
-              href="{{ url_for('main.bug_report_novo') }}"
-             data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.bug_report_novo')) if central_ti_url_allowed is defined else true) else 'false' }}">
-              <i class="bi bi-bug-fill me-2"></i><span>Reportar bug</span>
-            </a>
-          </li>
-          <li class="nav-item">
-            <a
-              class="nav-link {% if request.endpoint in ['main.bugs_listar', 'main.bug_acompanhamento', 'main.bugs_ajuda'] %}active{% endif %}"
-              href="{{ url_for('main.bugs_listar') }}"
-             data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.bugs_listar')) if central_ti_url_allowed is defined else true) else 'false' }}">
-              <i class="bi bi-inbox-fill me-2"></i><span>Caixa de bugs</span>
-            </a>
-          </li>
-          {% endif %}
-          {% if (central_ti_ui_guard(['main.feedback_listar'], is_dev_user(current_user)) if central_ti_ui_guard is defined else (is_dev_user(current_user))) %}
-          <li class="nav-item">
-            <a
-              class="nav-link {% if request.endpoint in ['main.feedback_listar', 'main.feedback_detalhe'] %}active{% endif %}"
-              href="{{ url_for('main.feedback_listar') }}"
-             data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.feedback_listar')) if central_ti_url_allowed is defined else true) else 'false' }}">
-              <i class="bi bi-tools me-2"></i><span>Bugs reportados</span>
-              {% if support_nav_count and support_nav_count > 0 %}
-              <span class="badge bg-danger ms-auto" style="border-radius: 999px">{{ support_nav_count }}</span>
-              {% endif %}
-            </a>
-          </li>
-          {% endif %}
-
           {% if not is_agro_context and central_ti_profile_active|default(false) and not is_admin_panel_user and current_user.tipo_usuario != 'uvis' and central_ti_permission('prefeitura.denuncias.consultar') %}
           <li class="nav-item">
             <a class="nav-link {% if request.endpoint in ['main.denuncias_listar', 'main.denuncia_detalhe'] %}active{% endif %}" href="{{ url_for('main.denuncias_listar') }}">
@@ -619,11 +599,13 @@
           </li>
           {% endif %}
 
-          {% if (is_admin_panel_user or current_user.tipo_usuario == 'manutencao') and not is_agro_context %}
+          {% if (is_admin_panel_user or current_user.tipo_usuario|trim|lower in ['manutencao', 'piloto']) and not is_agro_context %}
           <li class="nav-item">
+            {% set notificacoes_label %}Notificações{% if notif_count %} ({{ notif_count }} {{ 'não lida' if notif_count == 1 else 'não lidas' }}){% endif %}{% endset %}
             <a
-              class="nav-link {% if request.endpoint == 'main.notificacoes' %}active{% endif %}"
+              class="nav-link sidebar-notificacoes {% if request.endpoint == 'main.notificacoes' %}active{% endif %}"
               href="{{ url_for('main.notificacoes') }}"
+              title="{{ notificacoes_label }}" aria-label="{{ notificacoes_label }}"
              data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.notificacoes')) if central_ti_url_allowed is defined else true) else 'false' }}">
               <i class="bi bi-bell-fill me-2"></i><span>Notificações</span>
               {% if notif_count and notif_count > 0 %}
@@ -1014,6 +996,14 @@
   </li>
 {% endif %}
           {% endif %} 
+{% if is_dev_user(current_user) %}
+  <li class="nav-item">
+    <a class="nav-link {% if request.endpoint == 'main.dev_video_uploads' %}active{% endif %}"
+       href="{{ url_for('main.dev_video_uploads') }}">
+      <i class="bi bi-cloud-arrow-up me-2" aria-hidden="true"></i><span>Envios de vídeos</span>
+    </a>
+  </li>
+{% endif %}
           {% if (central_ti_ui_guard(['main.estoque_listar'], current_user.tipo_usuario in ['dev', 'diretor', 'manutencao']) if central_ti_ui_guard is defined else (current_user.tipo_usuario in ['dev', 'diretor', 'manutencao'])) %}
           <li class="nav-item">
             <a
@@ -1261,6 +1251,7 @@
               {% if request.endpoint in ['main.dashboard', 'main.admin_dashboard', 'main.dashboard_equipe_uvis', 'main.piloto_os'] %}
               <a href="{{ url_for('main.privacidade_uvis_prefeitura') }}" class="ms-1 link-offset-2">Política de privacidade</a>
               {% endif %}
+              <span class="text-nowrap"><span class="mx-1" aria-hidden="true">·</span>IJA System <strong>v{{ config.APP_RELEASE_VERSION }}</strong></span>
             </p>
           </div>
         </footer>
@@ -1271,22 +1262,13 @@
     {% endif %}
 
     {% if current_user.is_authenticated %}
-    <div class="global-video-upload-status d-none" id="globalVideoUploadStatus">
-      <div class="d-flex align-items-start justify-content-between gap-2 mb-2">
-        <div>
-          <div class="global-video-upload-title">Upload de video</div>
-          <div class="global-video-upload-message" id="globalVideoUploadMessage">Preparando envio...</div>
-        </div>
-        <span class="badge text-bg-primary" id="globalVideoUploadPercent">0%</span>
+    <aside class="global-video-upload-status d-none" id="globalVideoUploadStatus" data-user-id="{{ current_user.id }}" aria-label="Envios de vídeos">
+      <div class="d-flex justify-content-between align-items-center gap-2 mb-2">
+        <div class="global-video-upload-title">Envios de vídeos <span id="globalVideoUploadCount" class="badge text-bg-primary">0</span></div>
+        <button type="button" id="globalVideoUploadToggle" class="btn btn-sm btn-outline-secondary" aria-controls="globalVideoUploadList" aria-expanded="true">Recolher</button>
       </div>
-      <div class="progress" role="progressbar" aria-label="Status do upload de video" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-        <div class="progress-bar progress-bar-striped progress-bar-animated" id="globalVideoUploadProgressBar" style="width: 0%"></div>
-      </div>
-      <div class="d-flex justify-content-end gap-2 mt-2">
-        <a href="#" class="btn btn-sm btn-outline-primary d-none" id="globalVideoUploadOpen">Abrir video</a>
-        <button type="button" class="btn btn-sm btn-outline-secondary d-none" id="globalVideoUploadDismiss">Fechar</button>
-      </div>
-    </div>
+      <div id="globalVideoUploadList"></div>
+    </aside>
     {% endif %}
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
@@ -1744,121 +1726,7 @@
           iosLink.style.display = "block";
       }
 
-      const videoUploadWidget = document.getElementById("globalVideoUploadStatus");
-      const videoUploadMessage = document.getElementById("globalVideoUploadMessage");
-      const videoUploadPercent = document.getElementById("globalVideoUploadPercent");
-      const videoUploadProgressBar = document.getElementById("globalVideoUploadProgressBar");
-      const videoUploadOpen = document.getElementById("globalVideoUploadOpen");
-      const videoUploadDismiss = document.getElementById("globalVideoUploadDismiss");
-      const videoUploadStorageKey = "ijaActiveVideoUploadJobId";
-      let videoUploadPollTimer = null;
-      let videoUploadMissingPolls = 0;
 
-      function readVideoUploadJobRecord() {
-          const raw = localStorage.getItem(videoUploadStorageKey);
-          if (!raw) return null;
-          try {
-              const parsed = JSON.parse(raw);
-              if (parsed && parsed.jobId) return parsed;
-          } catch (error) {
-              return { jobId: raw };
-          }
-          return { jobId: raw };
-      }
-
-      function setGlobalVideoUploadProgress(progress, message, status, mediaUrl) {
-          if (!videoUploadWidget) return;
-          const normalized = Math.max(0, Math.min(100, Math.round(Number(progress) || 0)));
-          videoUploadWidget.classList.remove("d-none");
-          if (videoUploadMessage) videoUploadMessage.textContent = message || "Enviando video...";
-          if (videoUploadPercent) {
-              videoUploadPercent.textContent = `${normalized}%`;
-              videoUploadPercent.className = status === "error" ? "badge text-bg-danger" : status === "success" ? "badge text-bg-success" : "badge text-bg-primary";
-          }
-          if (videoUploadProgressBar) {
-              videoUploadProgressBar.style.width = `${normalized}%`;
-              videoUploadProgressBar.setAttribute("aria-valuenow", String(normalized));
-              videoUploadProgressBar.classList.toggle("progress-bar-animated", status !== "success" && status !== "error");
-              videoUploadProgressBar.classList.toggle("bg-danger", status === "error");
-              videoUploadProgressBar.classList.toggle("bg-success", status === "success");
-          }
-          if (videoUploadOpen) {
-              videoUploadOpen.classList.toggle("d-none", !(status === "success" && mediaUrl));
-              if (mediaUrl) videoUploadOpen.href = mediaUrl;
-          }
-          if (videoUploadDismiss) {
-              videoUploadDismiss.classList.toggle("d-none", !(status === "success" || status === "error"));
-          }
-      }
-
-      async function pollGlobalVideoUploadJob() {
-          const jobRecord = readVideoUploadJobRecord();
-          const jobId = jobRecord?.jobId;
-          if (!jobId || !videoUploadWidget) return;
-
-          try {
-              const params = jobRecord?.osId ? `?os_id=${encodeURIComponent(jobRecord.osId)}` : "";
-              const response = await fetch(`/api/video-upload-jobs/${encodeURIComponent(jobId)}${params}`, {
-                  headers: { "Accept": "application/json" },
-              });
-              const payload = await response.json().catch(() => ({}));
-              if (!response.ok || !payload.success) {
-                  if (response.status === 404 || payload.status === "missing") {
-                      videoUploadMissingPolls += 1;
-                      if (videoUploadMissingPolls <= 12) {
-                          setGlobalVideoUploadProgress(1, "Sincronizando status do upload do video...", "queued");
-                          return;
-                      }
-                      localStorage.removeItem(videoUploadStorageKey);
-                  }
-                  setGlobalVideoUploadProgress(0, payload.error || "Nao foi possivel consultar o upload do video.", "error");
-                  return;
-              }
-
-              videoUploadMissingPolls = 0;
-              const displayMessage = payload.status === "error"
-                  ? (payload.error || payload.message || "Nao foi possivel concluir o upload do video.")
-                  : payload.message;
-              setGlobalVideoUploadProgress(payload.progress, displayMessage, payload.status, payload.media_url);
-              if (payload.status === "success") {
-                  window.dispatchEvent(new CustomEvent("ija:video-upload-complete", { detail: payload }));
-              }
-              if (payload.status === "error") {
-                  window.dispatchEvent(new CustomEvent("ija:video-upload-failed", { detail: payload }));
-              }
-              if (payload.status === "success" || payload.status === "error") {
-                  localStorage.removeItem(videoUploadStorageKey);
-                  if (videoUploadPollTimer) clearInterval(videoUploadPollTimer);
-                  videoUploadPollTimer = null;
-              }
-          } catch (error) {
-              setGlobalVideoUploadProgress(0, "Conexao instavel ao consultar o upload do video.", "error");
-          }
-      }
-
-      window.trackBackgroundVideoUpload = function (jobId, osId) {
-          if (!jobId) return;
-          videoUploadMissingPolls = 0;
-          localStorage.setItem(videoUploadStorageKey, JSON.stringify({ jobId, osId: osId || null, createdAt: Date.now() }));
-          setGlobalVideoUploadProgress(0, "Video recebido. Envio em segundo plano iniciado.", "queued");
-          pollGlobalVideoUploadJob();
-          if (videoUploadPollTimer) clearInterval(videoUploadPollTimer);
-          videoUploadPollTimer = setInterval(pollGlobalVideoUploadJob, 2500);
-      };
-
-      if (videoUploadDismiss) {
-          videoUploadDismiss.addEventListener("click", () => {
-              localStorage.removeItem(videoUploadStorageKey);
-              if (videoUploadPollTimer) clearInterval(videoUploadPollTimer);
-              videoUploadPollTimer = null;
-              if (videoUploadWidget) videoUploadWidget.classList.add("d-none");
-          });
-      }
-
-      if (localStorage.getItem(videoUploadStorageKey)) {
-          pollGlobalVideoUploadJob();
-          videoUploadPollTimer = setInterval(pollGlobalVideoUploadJob, 2500);
-      }
   });
 
   document.addEventListener("DOMContentLoaded", () => {
@@ -1967,7 +1835,7 @@
     <script src="{{ url_for('static', filename='js/session-security.js', v='20261113-upload') }}" defer></script>
     {% endif %}
     {% if edit_control_enabled|default(false) %}
-    <script src="{{ url_for('static', filename='js/edit-control.js', v='20261017a') }}"></script>
+    <script src="{{ url_for('static', filename='js/edit-control.js', v='20261208a') }}"></script>
     {% endif %}
     {% if public_azul|default(false) %}
     {% include "_portal_chatbot.html" %}
@@ -1975,6 +1843,9 @@
     {% set chatbot_id_prefix = 'azulInternal' %}
     {% set chatbot_api_url = azul_help_url %}
     {% include "_chatbot_widget.html" %}
+    {% endif %}
+    {% if current_user.is_authenticated %}
+    <script src="{{ url_for('static', filename='js/video-upload-queue.js', v='20261208a') }}"></script>
     {% endif %}
     {% block scripts %}{% endblock %}
   </body>

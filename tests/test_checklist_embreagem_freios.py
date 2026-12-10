@@ -190,6 +190,27 @@ class ChecklistEmbreagemFreiosTests(unittest.TestCase):
         )
         self.assertEqual(result["pendencias_semanais"], [])
 
+    def test_each_urgent_item_is_separate_from_other_defects_in_the_same_section(self):
+        labels = dict(piloto_service.CHECKLIST_VEICULO_BOOL_LABELS)
+        admin_labels = dict(admin_service.CHECKLIST_VEICULO_BOOL_LABELS)
+        for field in ("pneus", "estepe", "luz_painel", "oleo_motor", "agua_radiador"):
+            with self.subTest(field=field):
+                checklist, result = self._save(**{field: "0", "fluido_freio": "0", "macaco": "0"})
+                self.assertEqual(len(result["urgencias_semanais"]), 1)
+                self.assertIn(labels[field], result["urgencias_semanais"][0])
+                self.assertNotIn(labels[field], result["pendencias_semanais"][0])
+                for common in ("fluido_freio", "macaco"):
+                    self.assertIn(labels[common], result["pendencias_semanais"][0])
+                    self.assertNotIn(labels[common], result["urgencias_semanais"][0])
+
+                record = admin_service.normalize_checklist_veiculo_admin(checklist)
+                self.assertEqual(record["falhas"], 3)
+                self.assertEqual(record["urgencias"], 1)
+                self.assertEqual(
+                    [item["label"] for item in record["detalhes_itens"] if item["urgente"]],
+                    [admin_labels[field]],
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

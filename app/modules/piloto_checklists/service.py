@@ -19,6 +19,11 @@ from app.models import (
 from app.modules.agenda_notificacoes import agora_brasilia_naive, criar_notificacao
 from app.modules.equipamentos.checklist_notificacoes import sync_vehicle_checklist_alerts
 from app.shared.access import is_veiculos_supervisor, apply_prefeitura_scope
+from app.shared.checklist_veiculo import (
+    CAMPOS_URGENTES_VEICULO,
+    OPCOES_POR_CAMPO_VEICULO,
+    ROTULO_ARREFECIMENTO,
+)
 from app.shared.vehicle_supervisor import get_supervisor_equipe, supervisor_equipment_query
 
 
@@ -31,9 +36,9 @@ CHECKLIST_VEICULO_BOOL_LABELS = [
     ("piscaalerta_funcionando", "Pisca-alerta"),
     ("luz_painel", "Luz do painel"),
     ("limpador_parabrisa", "Limpador de parabrisa"),
-    ("agua_radiador", "Agua do radiador"),
+    ("agua_radiador", ROTULO_ARREFECIMENTO),
     ("fluido_freio", "Fluido de freio"),
-    ("oleo_motor", "Oleo do motor"),
+    ("oleo_motor", "Óleo do motor"),
     ("embreagem", "Embreagem"),
     ("freio_mao", "Freio de mão"),
     ("freio_pe", "Freio do pé"),
@@ -165,6 +170,9 @@ def build_piloto_checklist_context(user, args):
 
     return {
         "equipe": state["equipe"],
+        "campos_urgentes": CAMPOS_URGENTES_VEICULO,
+        "rotulo_arrefecimento": ROTULO_ARREFECIMENTO,
+        "opcoes_arrefecimento": OPCOES_POR_CAMPO_VEICULO["agua_radiador"],
         "piloto_nome": state["piloto_nome"],
         "papel_equipe": state["papel_equipe"],
         "veiculos_equipe": state["veiculos_equipe"],
@@ -235,7 +243,7 @@ def save_piloto_checklist(user, form_data):
 
         db.session.flush()
 
-        pendencias_semanais = _coletar_pendencias_checklists_semanais(
+        pendencias_semanais, urgencias_semanais = _coletar_pendencias_checklists_semanais(
             actor_filter,
             week_bounds["inicio_dt"],
             week_bounds["proxima_dt"],
@@ -250,6 +258,7 @@ def save_piloto_checklist(user, form_data):
         "veiculo_id": veiculo_id,
         "drone_id": drone_id,
         "pendencias_semanais": pendencias_semanais,
+        "urgencias_semanais": urgencias_semanais,
     }
 
 
@@ -400,6 +409,10 @@ def _save_vehicle_checklist(user, veiculo_id, veiculos_equipe, form_data, assina
     if not veiculo:
         raise PilotoChecklistError("Selecione um veiculo valido da sua equipe.")
 
+    # O primeiro envio da semana ainda não tem um checklist que possa ser bloqueado.
+    db.session.execute(
+        db.select(Veiculos.id).where(Veiculos.id == veiculo_id).with_for_update(of=Veiculos.__table__)
+    ).scalar_one()
     checklist = (
         ChecklistSemanalVeiculo.query
         .filter(
@@ -408,6 +421,8 @@ def _save_vehicle_checklist(user, veiculo_id, veiculos_equipe, form_data, assina
             ChecklistSemanalVeiculo.data_registro >= week_bounds["inicio_dt"],
             ChecklistSemanalVeiculo.data_registro < week_bounds["proxima_dt"],
         )
+        .with_for_update(of=ChecklistSemanalVeiculo)
+        .populate_existing()
         .first()
     )
     if not checklist:
@@ -496,7 +511,7 @@ def sincronizar_pendencias_registro(checklist):
             "drone": ChecklistSemanalDrone.equipe_id == checklist.equipe_id,
         }
         nome = checklist.equipe.nome_equipe if checklist.equipe else "-"
-    pendencias = _coletar_pendencias_checklists_semanais(
+    pendencias, _ = _coletar_pendencias_checklists_semanais(
         actor_filter, inicio_dt, inicio_dt + timedelta(days=7),
     )
     _sincronizar_pendencias(SimpleNamespace(piloto_id=checklist.piloto_id), nome, pendencias, inicio)
@@ -538,6 +553,7 @@ def _sincronizar_notificacoes_pendencia_checklist(admin_ids, link, titulo, mensa
         .filter(
             Notificacao.usuario_id.in_(admin_ids),
             Notificacao.link == link,
+            Notificacao.checklist_veiculo_id.is_(None),
         )
         .order_by(Notificacao.id.desc())
         .all()
@@ -572,6 +588,7 @@ def _sincronizar_notificacoes_pendencia_checklist(admin_ids, link, titulo, mensa
 
 def _coletar_pendencias_checklists_semanais(actor_filter, inicio_semana_dt, proxima_semana_dt):
     pendencias = []
+    urgencias = []
 
     checklists_veiculo = (
         ChecklistSemanalVeiculo.query
@@ -585,9 +602,14 @@ def _coletar_pendencias_checklists_semanais(actor_filter, inicio_semana_dt, prox
         .all()
     )
     for checklist in checklists_veiculo:
-        defeitos = _campos_defeituosos_checklist(checklist, CHECKLIST_VEICULO_BOOL_LABELS)
-        if defeitos:
-            pendencias.append(f"Veiculo {_identificacao_checklist_veiculo(checklist)}: {', '.join(defeitos)}")
+        itens = itens_status_checklist(checklist, CHECKLIST_VEICULO_BOOL_LABELS, CAMPOS_URGENTES_VEICULO)
+        comuns = [item["label"] for item in itens if not item["ok"] and not item["urgente"]]
+        urgentes = [item["label"] for item in itens if item["urgente"]]
+        identificacao = _identificacao_checklist_veiculo(checklist)
+        if comuns:
+            pendencias.append(f"Veiculo {identificacao}: {', '.join(comuns)}")
+        if urgentes:
+            urgencias.append(f"Veículo {identificacao}: {', '.join(urgentes)}")
 
     checklists_drone = (
         ChecklistSemanalDrone.query
@@ -601,21 +623,30 @@ def _coletar_pendencias_checklists_semanais(actor_filter, inicio_semana_dt, prox
         .all()
     )
     for checklist in checklists_drone:
-        defeitos = _campos_defeituosos_checklist(checklist, CHECKLIST_DRONE_BOOL_LABELS)
+        itens = itens_status_checklist(checklist, CHECKLIST_DRONE_BOOL_LABELS)
+        defeitos = [item["label"] for item in itens if not item["ok"]]
         if defeitos:
             pendencias.append(f"Drone {_identificacao_checklist_drone(checklist)}: {', '.join(defeitos)}")
 
-    return pendencias
+    return pendencias, urgencias
 
 
-def _campos_defeituosos_checklist(checklist, labels):
-    defeitos = []
+def itens_status_checklist(checklist, labels, campos_urgentes=()):
+    itens = []
     for field, label in labels:
         if field == "tanque" and not _drone_has_tanque(checklist.drone):
             continue
-        if not bool(getattr(checklist, field)):
-            defeitos.append(label)
-    return defeitos
+        resposta = getattr(checklist, field)
+        item = {
+            "label": label,
+            "ok": bool(resposta),
+            "urgente": resposta is False and field in campos_urgentes,
+        }
+        if field in OPCOES_POR_CAMPO_VEICULO and resposta is not None:
+            opcao_ok, opcao_falha = OPCOES_POR_CAMPO_VEICULO[field]
+            item["resposta_label"] = opcao_ok if resposta else opcao_falha
+        itens.append(item)
+    return itens
 
 
 def _identificacao_checklist_veiculo(checklist):

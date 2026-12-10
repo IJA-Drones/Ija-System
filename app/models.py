@@ -4,6 +4,7 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from flask_login import UserMixin
+from sqlalchemy.ext.hybrid import hybrid_property
 
 
 class LoginBloqueio(db.Model):
@@ -1191,6 +1192,8 @@ class OrdemServicoEquipeUvis(db.Model):
 class Notificacao(db.Model):
     __tablename__ = "notificacoes"
 
+    TITULO_URGENCIA_CHECKLIST = "URGÊNCIA no checklist"
+
     id = db.Column(db.Integer, primary_key=True)
 
     usuario_id = db.Column(
@@ -1206,6 +1209,7 @@ class Notificacao(db.Model):
     preventiva_plano_id = db.Column(db.Integer, db.ForeignKey("preventiva_planos.id", ondelete="CASCADE"), index=True)
     chave_preventiva = db.Column(db.String(100), unique=True, index=True)
     checklist_veiculo_id = db.Column(db.Integer, db.ForeignKey("checklists_semanais_veiculo.id", ondelete="CASCADE"), index=True)
+    semana_lembrete_checklist = db.Column(db.Date)
 
     criada_em = db.Column(
         db.DateTime,
@@ -1217,7 +1221,18 @@ class Notificacao(db.Model):
     lida_em = db.Column(db.DateTime, index=True)
     apagada_em = db.Column(db.DateTime, index=True)
 
-    __table_args__ = (db.UniqueConstraint("usuario_id", "checklist_veiculo_id", name="uq_notificacao_usuario_checklist_veiculo"),)
+    __table_args__ = (
+        db.UniqueConstraint("usuario_id", "checklist_veiculo_id", name="uq_notificacao_usuario_checklist_veiculo"),
+        db.Index("uq_notificacao_lembrete_checklist_semanal", "usuario_id", "semana_lembrete_checklist", unique=True),
+    )
+
+    @hybrid_property
+    def urgencia_checklist(self):
+        return self.checklist_veiculo_id is not None and self.titulo.startswith(self.TITULO_URGENCIA_CHECKLIST)
+
+    @urgencia_checklist.expression
+    def urgencia_checklist(cls):
+        return cls.checklist_veiculo_id.isnot(None) & cls.titulo.startswith(cls.TITULO_URGENCIA_CHECKLIST)
 
 
 # -------------------------------------------------------------
@@ -1366,6 +1381,9 @@ class OrcamentoAgro(db.Model):
     preco_mapeamento = db.Column("preco_monitoramento", db.Numeric(12, 2), nullable=False, default=0)
     preco_pulverizacao = db.Column(db.Numeric(12, 2), nullable=False, default=0)
     preco_pulverizacao_adicional = db.Column(db.Numeric(12, 2), nullable=False, default=0)
+    deslocamento_habilitado = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
+    deslocamento_valor_km = db.Column(db.Numeric(12, 2), nullable=False, default=0, server_default="0")
+    deslocamento_km = db.Column(db.Numeric(12, 2), nullable=False, default=0, server_default="0")
     drone_agro_id = db.Column(db.Integer, db.ForeignKey("equipamentos_agro.id"), nullable=True, index=True)
     drone_mapeamento_agro_id = db.Column(db.Integer, db.ForeignKey("equipamentos_agro.id"), nullable=True, index=True)
     drone_tipo = db.Column(db.String(50))
@@ -1457,8 +1475,9 @@ class OrcamentoAgro(db.Model):
         mapeamento_ativo=False,
         preco_pulverizacao_adicional=0,
         pulverizacao_adicional_ativa=False,
+        deslocamento_total=0,
     ):
-        total = cls.calcular_valor_item(area_ha, preco_pulverizacao)
+        total = cls.calcular_valor_item(area_ha, preco_pulverizacao) + deslocamento_total
         if mapeamento_ativo:
             total += cls.calcular_valor_item(area_ha, preco_mapeamento)
         if pulverizacao_adicional_ativa:
@@ -1529,6 +1548,12 @@ class OrcamentoAgro(db.Model):
         return self.calcular_valor_item(self.area_ha, self.preco_pulverizacao_adicional)
 
     @property
+    def deslocamento_total(self):
+        if not self.deslocamento_habilitado:
+            return Decimal("0.00")
+        return self.calcular_valor_item(self.deslocamento_km, self.deslocamento_valor_km)
+
+    @property
     def valor_total_calculado(self):
         return self.calcular_valor_total(
             self.area_ha,
@@ -1539,6 +1564,7 @@ class OrcamentoAgro(db.Model):
                 self.preco_pulverizacao_adicional if self.inclui_pulverizacao_adicional else 0
             ),
             pulverizacao_adicional_ativa=self.inclui_pulverizacao_adicional,
+            deslocamento_total=self.deslocamento_total,
         )
 
 
@@ -3321,6 +3347,7 @@ class LimpezaVeiculoAlertaCiencia(db.Model):
 
 class ChecklistSemanalVeiculo(db.Model):
     __tablename__ = "checklists_semanais_veiculo"
+    __table_args__ = (db.Index("ix_checklist_veiculo_ultimo_registro", "veiculo_id", "data_registro", "id"),)
 
     id = db.Column(db.Integer, primary_key=True)
     
@@ -3943,3 +3970,11 @@ class PreventivaRegistro(db.Model):
     descricao = db.Column(db.Text, nullable=False)
     dados = db.Column(db.JSON, nullable=False)
     manutencao_id = db.Column(db.Integer, db.ForeignKey("manutencoes_equipamentos.id", ondelete="RESTRICT"))
+
+
+# Registra as tabelas da central no metadata compartilhado com o Alembic.
+from app.modules.suporte_interno.models import (
+    ChamadoInterno as ChamadoInterno,
+    ChamadoInternoEvento as ChamadoInternoEvento,
+    ChamadoInternoImagem as ChamadoInternoImagem,
+)

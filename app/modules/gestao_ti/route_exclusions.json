@@ -1,4 +1,6 @@
 {
+  "main.dev_video_uploads": "Fixed dev-only read-only monitor; cannot be delegated by Central TI",
+  "main.dev_video_uploads_data": "Fixed dev-only global upload snapshot; no admission, lease renewal or upload mutations",
   "main.portal_azul_transcribe": "Public bounded WAV transcription; same-session header, audio duration checks and independent quotas; no free voice-model session",
   "main.azul_tutorial": "Synthetic read-only training room; public citizen exercises, server-filtered internal catalogue; sandbox and CSP prohibit business requests or form submissions",
   "main.treinamentos": "Authenticated read-only learning center; no operational data or writes",
@@ -54,6 +56,7 @@
   "main.push_remover": "public device opt-out by its own token",
   "main.whatsapp_kapso_webhook": "external webhook authenticated by HMAC signature (Kapso)",
   "main.agente_posicao": "personal endpoint: the authenticated user records their own GPS position",
+  "main.site_icon": "Public browser and Apple touch icons served from static assets",
   "main.service_worker": "public static service worker served at the site root",
   "main.mobile_config": "public app configuration (municipalities and catalogue)",
   "main.mobile_login": "app login issuing a bearer token; same authenticate_user as the web login",
