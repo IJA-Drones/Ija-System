@@ -6,6 +6,20 @@
 .larvascan-stage video, .larvascan-stage img, #live-overlay, #larvascan-openai-overlay { width: 100%; height: 100%; object-fit: contain; display: block; }
 #live-overlay, #larvascan-openai-overlay { position: absolute; inset: 0; pointer-events: none; }
 .larvascan-stage:fullscreen { width: 100%; height: 100%; border-radius: 0 !important; }
+.larvascan-live-review {
+  position: absolute;
+  inset: .75rem .75rem auto;
+  width: fit-content;
+  margin-inline: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem .75rem;
+  padding: .5rem .75rem;
+  border-radius: .5rem;
+  background: #15212a;
+  color: #fff;
+}
 .larvascan .list-group-item {
   background: transparent;
   color: inherit;

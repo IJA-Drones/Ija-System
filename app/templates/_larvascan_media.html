@@ -4,6 +4,11 @@
     <img id="larvascan-photo" alt="{{ photo_alt }}" hidden>
     <canvas id="live-overlay" aria-hidden="true" hidden></canvas>
     <canvas id="larvascan-openai-overlay" aria-hidden="true" hidden></canvas>
+    <div id="live-review" class="larvascan-live-review" hidden>
+      <p id="live-review-status" class="small mb-0" role="status"></p>
+      <button type="button" id="live-resume" class="btn btn-sm btn-light">Continuar vídeo</button>
+      <button type="button" id="live-skip-reviews" class="btn btn-sm btn-outline-light" hidden>Continuar sem pausas automáticas</button>
+    </div>
   </div>
 {%- endmacro %}
 
@@ -29,8 +34,13 @@
       <input type="checkbox" class="form-check-input" id="live-closeup">
       <label class="form-check-label" for="live-closeup">Buscar larvas em tomada de perto</label>
     </div>
+    <div id="live-auto-review-option" class="form-check" hidden>
+      <input type="checkbox" class="form-check-input" id="live-auto-review" checked>
+      <label class="form-check-label" for="live-auto-review">Revisar quadros para encontrar mais larvas</label>
+    </div>
     <p id="live-status" class="mt-2 mb-0 small text-muted" role="status"></p>
     <p id="live-counts" class="mt-1 mb-0 small"></p>
+    <p id="live-video-count" class="mt-1 mb-0 small" role="status" hidden></p>
     <ul class="list-unstyled d-flex flex-wrap gap-3 small mt-2 mb-0" aria-label="Legenda das marcações">
       <li><i class="bi bi-square-fill text-info me-1" aria-hidden="true"></i>Água visível</li>
       <li><i class="bi bi-square-fill text-warning me-1" aria-hidden="true"></i>Possível acúmulo</li>
