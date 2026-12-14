@@ -161,6 +161,159 @@ def test_openai_live_analysis_checks_access_and_returns_boxes_on_the_sample(appl
     assert [item["type"] for item in content] == ["input_text", "input_image"] * 3
 
 
+def _second_look_data():
+    sheet = BytesIO()
+    Image.new("RGB", (160, 64), "#397d80").save(sheet, format="JPEG")
+    return {"modo": "video_segunda_leitura", "regioes": [3, 1],
+            "quadros": [{"tempo_ms": 1000, "jpeg": b64encode(sheet.getvalue()).decode()}]}
+
+
+def test_second_look_uses_one_contact_sheet_and_returns_only_candidate_ids(application, monkeypatch):
+    application.config.update(OPENAI_API_KEY="server-key", OPENAI_LARVASCAN_SECOND_LOOK_ENABLED=True,
+                              OPENAI_LARVASCAN_VIDEO_MODEL="video-test-model")
+    calls = []
+
+    class FakeOpenAI:
+        def __init__(self, **options):
+            assert options["api_key"] == "server-key"
+            self.responses = SimpleNamespace(create=self.create)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+        def create(self, **payload):
+            calls.append(payload)
+            return SimpleNamespace(status="completed", output_text=json.dumps({
+                "regioes": [2, 1, "3", True, 3, 1],
+            }))
+
+    monkeypatch.setattr(openai_vision, "OpenAI", FakeOpenAI)
+    dev = _browser(application, 106)
+    url = CENTRAL + "/openai"
+    payload = _second_look_data()
+    assert _browser(application, 101).post(url, json=payload, headers=CSRF).status_code == 403
+    assert dev.post(url, json=payload).status_code == 403
+    assert calls == []
+
+    response = dev.post(url, json=payload, headers=CSRF)
+    assert response.status_code == 200 and response.cache_control.no_store
+    assert response.json == {"regioes": [1, 3], "modelo": "video-test-model"}
+    assert len(calls) == 1 and calls[0]["store"] is False
+    assert calls[0]["model"] == "video-test-model"
+    format = calls[0]["text"]["format"]
+    assert format["strict"] and format["schema"]["additionalProperties"] is False
+    assert format["schema"]["properties"] == {
+        "regioes": {"type": "array", "maxItems": 2, "items": {"type": "integer", "enum": [3, 1]}},
+    }
+    content = calls[0]["input"][0]["content"]
+    assert [part["type"] for part in content] == ["input_text", "input_image"]
+    assert content[0]["text"] == "Linhas disponíveis, de cima para baixo: 3, 1."
+    assert content[1]["image_url"] == "data:image/jpeg;base64," + payload["quadros"][0]["jpeg"]
+
+
+def test_sequence_second_look_classifies_all_regions_in_sheet_order(application, monkeypatch):
+    application.config.update(OPENAI_API_KEY="server-key", OPENAI_LARVASCAN_SECOND_LOOK_ENABLED=True,
+                              OPENAI_LARVASCAN_VIDEO_MODEL="video-test-model")
+    sheet = BytesIO()
+    Image.effect_noise((650, 955), 48).convert("RGB").save(sheet, format="JPEG", quality=86)
+    jpeg = b64encode(sheet.getvalue()).decode()
+    calls = []
+
+    def answer(key, model, content, instructions, schema, name):
+        calls.append(name)
+        assert key == "server-key" and model == "video-test-model"
+        assert schema["additionalProperties"] is False and schema["required"] == ["avaliacoes"]
+        assessments = schema["properties"]["avaliacoes"]
+        assert assessments["minItems"] == assessments["maxItems"] == 3
+        assert assessments["items"]["additionalProperties"] is False
+        assert assessments["items"]["properties"] == {
+            "regiao": {"type": "integer", "enum": [3, 1, 2]},
+            "classe": {"type": "string", "enum": ["possivel_larva", "detrito", "inconclusivo"]},
+        }
+        assert [item["type"] for item in content] == ["input_text", "input_image"]
+        assert content[1]["image_url"] == "data:image/jpeg;base64," + jpeg
+        return json.dumps({"avaliacoes": [
+            {"regiao": 2, "classe": "inconclusivo"},
+            {"regiao": 1, "classe": "detrito"},
+            {"regiao": 3, "classe": "possivel_larva"},
+        ]})
+
+    monkeypatch.setattr(openai_vision, "_request", answer)
+    dev = _browser(application, 106)
+    response = dev.post(CENTRAL + "/openai", json={
+        "modo": "video_segunda_leitura", "formato": "sequencia", "regioes": [3, 1, 2],
+        "quadros": [{"tempo_ms": 1000, "jpeg": jpeg}],
+    }, headers=CSRF)
+    assert response.status_code == 200 and response.cache_control.no_store
+    assert response.json == {"regioes": [3], "modelo": "video-test-model", "avaliacoes": [
+        {"regiao": 3, "classe": "possivel_larva"},
+        {"regiao": 1, "classe": "detrito"},
+        {"regiao": 2, "classe": "inconclusivo"},
+    ]}
+    assert calls == ["larvascan_classificacao_sequencia"]
+
+
+def test_sequence_second_look_rejects_invalid_model_classifications(application, monkeypatch):
+    application.config.update(OPENAI_API_KEY="server-key", OPENAI_LARVASCAN_SECOND_LOOK_ENABLED=True)
+    dev = _browser(application, 106)
+    payload = {**_second_look_data(), "formato": "sequencia"}
+    positive = {"regiao": 3, "classe": "possivel_larva"}
+    uncertain = {"regiao": 1, "classe": "inconclusivo"}
+    invalid = (
+        {"avaliacoes": [positive]},
+        {"avaliacoes": [positive, positive]},
+        {"avaliacoes": [positive, {**uncertain, "regiao": 2}]},
+        {"avaliacoes": [positive, {**uncertain, "regiao": True}]},
+        {"avaliacoes": [positive, {**uncertain, "classe": "larva"}]},
+        {"avaliacoes": [positive, {**uncertain, "motivo": "texto livre"}]},
+    )
+    for result in invalid:
+        monkeypatch.setattr(openai_vision, "_request", lambda *args: json.dumps(result))
+        response = dev.post(CENTRAL + "/openai", json=payload, headers=CSRF)
+        assert response.status_code == 502
+        assert set(response.json) == {"erro"}
+
+
+def test_second_look_status_requires_flag_key_and_post_permission(application, monkeypatch):
+    application.config.update(OPENAI_API_KEY="server-key", OPENAI_LARVASCAN_SECOND_LOOK_ENABLED=False)
+    monkeypatch.setattr(openai_vision, "OpenAI", lambda **_: pytest.fail("A chamada deve ficar indisponível."))
+    dev = _browser(application, 106)
+    url = CENTRAL + "/openai"
+    status = BASE + "/larvascan/modelos"
+    assert dev.get(status).json["segundaLeituraOpenAI"] is False
+    assert dev.post(url, json=_second_look_data(), headers=CSRF).status_code == 403
+
+    application.config["OPENAI_LARVASCAN_SECOND_LOOK_ENABLED"] = True
+    assert dev.get(status).json["segundaLeituraOpenAI"] is True
+    application.config["OPENAI_API_KEY"] = " "
+    assert dev.get(status).json["segundaLeituraOpenAI"] is False
+    assert dev.post(url, json=_second_look_data(), headers=CSRF).status_code == 503
+
+    application.config["OPENAI_API_KEY"] = "server-key"
+    allowed = larvascan_routes.ui_url_allowed
+    monkeypatch.setattr(larvascan_routes, "ui_url_allowed",
+                        lambda user, target, method: (target, method) != (url, "POST") and allowed(user, target, method))
+    assert dev.get(status).json["segundaLeituraOpenAI"] is False
+
+
+def test_second_look_rejects_invalid_input_before_calling_openai(application, monkeypatch):
+    application.config.update(OPENAI_API_KEY="server-key", OPENAI_LARVASCAN_SECOND_LOOK_ENABLED=True)
+    monkeypatch.setattr(openai_vision, "OpenAI", lambda **_: pytest.fail("O payload inválido fez uma chamada."))
+    dev = _browser(application, 106)
+    payload = _second_look_data()
+    frame = payload["quadros"][0]
+    invalid = [{"regioes": regions} for regions in ([], [1, 1], [1, 4], [True], [1.0], [1, 2, 3, 4], "1")]
+    invalid += [{"quadros": frames} for frames in ([], [frame, frame], [{**frame, "tempo_ms": -1}],
+                                                    [{**frame, "jpeg": "data:image/jpeg;base64,AAAA"}])]
+    invalid += [{"formato": formato} for formato in (None, False, "unica")]
+    for override in invalid:
+        response = dev.post(CENTRAL + "/openai", json={**payload, **override}, headers=CSRF)
+        assert response.status_code == 400
+
+
 def test_recorded_openai_analysis_uses_motion_boxes_and_preserves_water(application, monkeypatch):
     from app.modules.larvascan import motion_crops
 
