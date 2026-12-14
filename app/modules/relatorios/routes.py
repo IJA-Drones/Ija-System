@@ -29,6 +29,7 @@ from app.modules.relatorios.service import (
     can_access_relatorios_menu,
     registrar_visualizacao_coleta_imagens,
 )
+from app.shared.access import can_access_municipal_export, cioest_export_scope
 from app.shared.query_filters import query_args_without_page
 
 
@@ -137,6 +138,7 @@ def _create_coleta_pdf_job(user, args):
     job = {
         "id": job_id,
         "user_id": int(user.id),
+        "cioest_prefeituras": cioest_export_scope(user),
         "args": args_payload,
         "status": "queued",
         "progress": 0,
@@ -169,8 +171,8 @@ def _run_coleta_pdf_job(app, job_id):
                 error=None,
             )
             user = Usuario.query.get(job["user_id"])
-            if not user:
-                raise RuntimeError("Usuario do relatorio nao foi encontrado.")
+            if not can_access_municipal_export(user, job):
+                raise RuntimeError("O acesso municipal da exportação mudou. Gere um novo arquivo.")
 
             if PDF_EXPORT_SEMAPHORE is not None:
                 _set_coleta_pdf_job(
@@ -231,8 +233,8 @@ def _run_coleta_pdf_zip_job(app, job_id):
                 error=None,
             )
             user = Usuario.query.get(job["user_id"])
-            if not user:
-                raise RuntimeError("Usuario do relatorio nao foi encontrado.")
+            if not can_access_municipal_export(user, job):
+                raise RuntimeError("O acesso municipal da exportação mudou. Gere um novo arquivo.")
 
             if PDF_EXPORT_SEMAPHORE is not None:
                 _set_coleta_pdf_job(
@@ -576,7 +578,7 @@ def register_routes(bp):
             return jsonify({"success": False, "error": "Acesso restrito."}), 403
 
         job = _get_coleta_pdf_job(job_id)
-        if not job or int(job.get("user_id") or 0) != int(current_user.id):
+        if not can_access_municipal_export(current_user, job):
             return jsonify({"success": False, "error": "Exportacao nao encontrada."}), 404
 
         return jsonify(_coleta_pdf_job_json(job))
@@ -593,7 +595,7 @@ def register_routes(bp):
             return redirect(url_for("main.dashboard"))
 
         job = _get_coleta_pdf_job(job_id)
-        if not job or int(job.get("user_id") or 0) != int(current_user.id):
+        if not can_access_municipal_export(current_user, job):
             flash("Exportacao nao encontrada.", "warning")
             return redirect(url_for("main.relatorios_coleta_imagens"))
 

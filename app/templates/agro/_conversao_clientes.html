@@ -1,0 +1,61 @@
+{% set conversao = agro_relatorios.conversao %}
+<section class="agro-report agro-conversion" aria-labelledby="agro-report-conversao">
+  <div class="agro-conversion-header">
+    <header class="agro-report-heading">
+      <i class="bi bi-funnel agro-report-icon" aria-hidden="true"></i>
+      <div>
+        <h2 id="agro-report-conversao">Conversão por cliente</h2>
+        <p>Orçamentos criados de {{ agro_relatorios.inicio_clientes.strftime('%d/%m/%Y') }} a {{ agro_relatorios.hoje.strftime('%d/%m/%Y') }}</p>
+      </div>
+    </header>
+    {% if conversao %}
+      <div class="agro-conversion-total">
+        <span>Total fechado</span>
+        <strong>{{ conversao|sum(attribute='valor_fechado')|currencybr }}</strong>
+      </div>
+    {% endif %}
+  </div>
+  {% if conversao %}
+    <div class="agro-conversion-scroll" role="region" aria-label="Resultados de conversão por cliente" tabindex="0">
+      <table class="agro-conversion-table" aria-labelledby="agro-report-conversao" aria-describedby="agro-conversion-method">
+        <thead><tr>
+          <th scope="col">Cliente</th>
+          <th scope="col">Orçamentos</th>
+          <th scope="col">Contratos gerados</th>
+          <th scope="col">Aprovados</th>
+          <th scope="col">Taxa de aprovação</th>
+          <th scope="col">Valor fechado</th>
+        </tr></thead>
+        <tbody>
+          {% for cliente in conversao %}
+            {% set filtro_cliente = {'cliente_id': cliente.id} if cliente.id is not none else {'referencia_manual': cliente.referencia_manual} %}
+            <tr>
+              <th scope="row">
+                <a href="{{ url_for('main.agro_orcamentos_listar', criacao_inicio=agro_relatorios.inicio_clientes.isoformat(), criacao_fim=agro_relatorios.hoje.isoformat(), **filtro_cliente) }}">
+                  {{ cliente.nome or 'Nome não informado' }} <i class="bi bi-arrow-up-right" aria-hidden="true"></i>
+                </a>
+                {% if cliente.id is none %}
+                  <small>Sem cadastro · Orç. #{{ cliente.referencia_manual }}</small>
+                {% endif %}
+              </th>
+              <td data-label="Orçamentos">{{ cliente.total }}</td>
+              <td data-label="Contratos gerados">{{ cliente.contratos }}</td>
+              <td data-label="Aprovados">{{ cliente.aprovados }}</td>
+              <td data-label="Taxa de aprovação">
+                <span class="agro-conversion-rate">{{ cliente.taxa_aprovacao|string|replace('.', ',') }}%
+                  <progress class="agro-report-bar" value="{{ cliente.taxa_aprovacao }}" max="100" aria-hidden="true"></progress>
+                </span>
+              </td>
+              <td data-label="Valor fechado" class="agro-conversion-value">{{ cliente.valor_fechado|currencybr }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="agro-report-note" id="agro-conversion-method">A taxa é o percentual de orçamentos que já têm contrato aprovado. O valor fechado soma esses contratos.</p>
+  {% elif conversao is undefined or conversao is none or agro_relatorios.clientes or agro_relatorios.sem_cliente %}
+    <p class="agro-report-empty">Os dados de conversão estão indisponíveis no momento.</p>
+  {% else %}
+    <p class="agro-report-empty">Nenhum orçamento criado neste período.</p>
+  {% endif %}
+</section>

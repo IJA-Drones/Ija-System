@@ -14,6 +14,7 @@ from app.modules.gestao_ti.permissions import invalidate_request_permissions, pr
 from app.modules.gestao_ti.permission_versions import submitted_permissions, stored_codes
 from app.modules.gestao_ti.service import (ConfigurationConflict, _now, _selection_snapshot,
                                          can_manage_central_ti, load_configurations, validate_configurations)
+from app.shared.access import CIOEST_USER_TYPE
 from app.shared.municipality_visibility import municipality_label, visible_municipalities
 
 
@@ -44,9 +45,10 @@ def _identity(user, actor):
     role = profile_code(user)
     labels = {item["id"]: item["name"] for item in CATALOG["profiles"]}
     labels['dev'] = 'Desenvolvedor'
+    cities = user.prefeituras_cioest if role == CIOEST_USER_TYPE else [user.prefeitura] if user.prefeitura else []
     return {"id": user.id, "name": user.nome_uvis or user.login, "login": user.login,
             "role": role, "role_label": labels.get(role, role),
-            "prefeitura_id": user.prefeitura_id, "prefeitura_nome": municipality_label(user.prefeitura) if user.prefeitura else "",
+            "prefeitura_id": user.prefeitura_id, "prefeitura_nome": ", ".join(map(municipality_label, cities)),
             "regiao": user.regiao or "", "editable": role != 'dev' or profile_code(actor) == 'dev'}
 
 
@@ -71,8 +73,10 @@ def search_filters(actor):
     labels['dev'] = 'Desenvolvedor'
     rows = _visible_users(actor)
     roles = rows.with_entities(_search_profile()).filter(Usuario.tipo_usuario.isnot(None)).distinct().all()
-    cities = (rows.join(Prefeitura).with_entities(Prefeitura.id, Prefeitura.nome)
-              .distinct().order_by(Prefeitura.nome).all())
+    single = rows.join(Usuario.prefeitura).with_entities(Prefeitura.id, Prefeitura.nome)
+    cioest = (rows.filter(Usuario.tipo_usuario == CIOEST_USER_TYPE)
+              .join(Usuario.prefeituras_cioest).with_entities(Prefeitura.id, Prefeitura.nome))
+    cities = single.union(cioest).order_by(Prefeitura.nome).all()
     return {'profiles': sorted([{'id': role, 'name': labels.get(role, role)} for (role,) in roles],
                                key=lambda item: item['name'].casefold()),
             'prefeituras': [{'id': city_id, 'name': name} for city_id, name in visible_municipalities(cities)]}
@@ -93,16 +97,22 @@ def search_users(actor, query="", page=1, profile="", prefeitura=""):
     if profile:
         rows = rows.filter(_search_profile() == profile)
     if prefeitura == 'none':
-        rows = rows.filter(Usuario.prefeitura_id.is_(None))
+        rows = rows.filter(Usuario.prefeitura_id.is_(None), ~Usuario.prefeituras_cioest.any())
     elif prefeitura:
-        rows = rows.filter(Usuario.prefeitura_id == int(prefeitura))
+        city_id = int(prefeitura)
+        rows = rows.filter(or_(Usuario.prefeitura_id == city_id,
+                               and_(Usuario.tipo_usuario == CIOEST_USER_TYPE,
+                                    Usuario.prefeituras_cioest.any(Prefeitura.id == city_id))))
     if query.strip():
         # Escape wildcard characters so the search is a literal name/login.
         term = query.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        rows = rows.outerjoin(Prefeitura).filter(or_(Usuario.nome_uvis.ilike(f"%{term}%", escape="\\"),
+        city_matches = Prefeitura.nome.ilike(f"%{term}%", escape="\\")
+        rows = rows.outerjoin(Usuario.prefeitura).filter(or_(Usuario.nome_uvis.ilike(f"%{term}%", escape="\\"),
                                Usuario.login.ilike(f"%{term}%", escape="\\"),
                                Usuario.regiao.ilike(f"%{term}%", escape="\\"),
-                               Prefeitura.nome.ilike(f"%{term}%", escape="\\")))
+                               city_matches,
+                               and_(Usuario.tipo_usuario == CIOEST_USER_TYPE,
+                                    Usuario.prefeituras_cioest.any(city_matches))))
     size = 30
     total = rows.count()
     pages = max(1, (total + size - 1) // size)

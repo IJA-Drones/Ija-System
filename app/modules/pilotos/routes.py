@@ -130,7 +130,7 @@ def register_routes(bp):
     @login_required
     def listar_pilotos():
         user_tipo = normalize_role(getattr(current_user, "tipo_usuario", None))
-        if not route_access(current_user, user_tipo in ('dev', 'diretor', 'admin', 'uvis', 'visualizar', 'regional', 'operario', 'operador', 'prefeitura_admin')):
+        if not route_access(current_user, user_tipo in ('dev', 'diretor', 'admin', 'uvis', 'visualizar', 'cioest', 'regional', 'operario', 'operador', 'prefeitura_admin')):
             abort(403)
 
         q = (request.args.get("q") or "").strip()
@@ -160,7 +160,7 @@ def register_routes(bp):
         query = build_pilotos_query(user_tipo, regiao, telefone, q, sort, user=current_user)
 
         if export == "xlsx":
-            if not route_access(current_user, user_tipo in ['dev', 'diretor', 'admin', 'visualizar', 'regional']):
+            if not route_access(current_user, user_tipo in ['dev', 'diretor', 'admin', 'visualizar', 'cioest', 'regional']):
                 abort(403)
 
             output, filename = build_pilotos_export(query.all(), user_tipo, uvis_regiao)

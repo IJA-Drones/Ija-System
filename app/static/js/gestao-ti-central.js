@@ -71,6 +71,7 @@
     ["equipe_oceano", "Equipe OA", "Equipe da Oceano Azul", "prefeitura", "operacao", "bi-people"],
     ["equipe_uvis", "Equipe UVIS", "Equipe municipal", "prefeitura", "operacao", "bi-people"],
     ["covisa", "COVISA", "Coordenação municipal", "prefeitura", "administrativo", "bi-diagram-3"],
+    ["cioest", "Cioest", "Coordenação das prefeituras vinculadas", "prefeitura", "administrativo", "bi-diagram-3"],
     ["admin", "Admin", "Administração geral", "prefeitura", "administrativo", "bi-shield-check"],
     ["diretor", "Diretor", "Direção do sistema", "sistema", "administrativo", "bi-person-badge"],
     ["visualizar", "Visualização", "Consulta administrativa", "prefeitura", "administrativo", "bi-eye"],

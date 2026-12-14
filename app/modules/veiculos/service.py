@@ -59,6 +59,7 @@ VEICULOS_ALLOWED_TYPES = (
     "diretor",
     "admin",
     "visualizar",
+    "cioest",
     "operario",
     "operador",
     "uvis",
@@ -83,6 +84,7 @@ VEICULOS_LOGS_ALLOWED_TYPES = (
     "diretor",
     "admin",
     "visualizar",
+    "cioest",
     "operario",
     "operador",
     "prefeitura_admin",
@@ -713,6 +715,7 @@ def can_access_limpeza_alertas_admin(user):
             "operario",
             "operador",
             "visualizar",
+            "cioest",
             "prefeitura_admin",
             "sup_veiculos",
         }

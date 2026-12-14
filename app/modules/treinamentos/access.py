@@ -28,7 +28,7 @@ def _legacy(user, name):
     )
     role = profile_code(user)
     if name == "requests":
-        return getattr(user, "tipo_usuario", "") in {"uvis", "dev", "diretor", "admin", "visualizar", "prefeitura_admin", "sup_veiculos", "sup_veiculo"}
+        return getattr(user, "tipo_usuario", "") in {"uvis", "dev", "diretor", "admin", "visualizar", "cioest", "prefeitura_admin", "sup_veiculos", "sup_veiculo"}
     if name == "dev":
         return is_dev_user(user)
     if name == "preventive":
