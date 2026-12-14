@@ -6,73 +6,88 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/components/forms.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/agro.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/components/chatbot.css') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/admin_agro.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/admin_agro.css', v='painel-previsao') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/agro_previsao.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/agro_dashboard_relatorios.css', v='conversao') }}">
 {% endblock %}
 
 {% block content %}
-<div class="container-fluid py-4 agro-dashboard-page">
-  <div class="page-toolbar agro-dashboard-toolbar mb-4">
-    <div>
-      <h2 class="text-dark mb-1">
-        <i class="bi bi-tree-fill me-2 text-primary"></i> Painel Agro
-      </h2>
-      <p class="text-muted small mb-0">
-        Acesso rapido aos fluxos comercial e operacional do Agro.
-      </p>
+<div class="container-fluid px-0 pb-4 agro-dashboard-page">
+  <header class="page-toolbar agro-dashboard-toolbar mb-3">
+    <div class="agro-dashboard-intro">
+      <div class="agro-dashboard-context">
+        <span><i class="bi bi-compass" aria-hidden="true"></i> Painel Agro</span>
+        <time datetime="{{ data_painel.isoformat() }}">{{ data_painel.strftime('%d/%m/%Y') }}</time>
+      </div>
+      <h1 class="agro-dashboard-title">Bem-vindo, {{ usuario_painel }}!</h1>
     </div>
 
     <div class="agro-dashboard-actions page-toolbar-actions">
-      <a href="{{ url_for('main.agro_cliente_novo') }}" class="btn btn-success d-flex align-items-center gap-2 shadow-sm" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_cliente_novo')) if central_ti_url_allowed is defined else true) else 'false' }}">
-        <i class="bi bi-person-plus-fill"></i> Novo Cliente
+      <a href="{{ url_for('main.agro_cliente_novo') }}" class="btn btn-outline-primary" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_cliente_novo')) if central_ti_url_allowed is defined else true) else 'false' }}">
+        <i class="bi bi-person-plus" aria-hidden="true"></i> Novo Cliente
       </a>
-      <a href="{{ url_for('main.agro_fornecedor_novo') }}" class="btn btn-outline-primary d-flex align-items-center gap-2 shadow-sm" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_fornecedor_novo')) if central_ti_url_allowed is defined else true) else 'false' }}">
-        <i class="bi bi-building-add"></i> Novo Fornecedor
+      <a href="{{ url_for('main.agro_fornecedor_novo') }}" class="btn btn-outline-primary" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_fornecedor_novo')) if central_ti_url_allowed is defined else true) else 'false' }}">
+        <i class="bi bi-buildings" aria-hidden="true"></i> Novo Fornecedor
       </a>
-      <a href="{{ url_for('main.agro_orcamento_novo') }}" class="btn btn-primary d-flex align-items-center gap-2 shadow-sm" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_orcamento_novo')) if central_ti_url_allowed is defined else true) else 'false' }}">
-        <i class="bi bi-file-earmark-plus-fill"></i> Novo Orcamento
+      <a href="{{ url_for('main.agro_orcamento_novo') }}" class="btn btn-primary" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_orcamento_novo')) if central_ti_url_allowed is defined else true) else 'false' }}">
+        <i class="bi bi-plus-lg" aria-hidden="true"></i> Novo Orçamento
       </a>
+      <details class="agro-dashboard-shortcut">
+        <summary aria-label="Abrir atalhos comerciais">
+          <i class="bi bi-handshake" aria-hidden="true"></i>
+          <span>Comercial</span>
+          <i class="bi bi-chevron-down agro-dashboard-shortcut-chevron" aria-hidden="true"></i>
+        </summary>
+        <div class="agro-dashboard-shortcut-menu">
+          <a href="{{ url_for('main.agro_parceiros_listar') }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_parceiros_listar')) if central_ti_url_allowed is defined else true) else 'false' }}">
+            <i class="bi bi-people" aria-hidden="true"></i>
+            <span><strong>Parceiros e oportunidades</strong><small>Relacionamentos para prospectar</small></span>
+          </a>
+        </div>
+      </details>
     </div>
+  </header>
+
+  {% set contratos_sem_os_url = url_for('main.agro_contratos_listar', status=filtro_contratos_aprovados_sem_os) %}
+  <section class="agro-field-overview mb-3{% if total_contratos_agro_aprovados_sem_os %} agro-field-overview-pending{% endif %}" aria-labelledby="agro-field-title">
+    <div class="agro-field-visual" aria-hidden="true">
+      <img src="{{ url_for('static', filename='img/agro/painel-agro-t100.webp') }}" alt="" width="1439" height="810" fetchpriority="high">
+      <span class="agro-field-frame"></span>
+      <span class="agro-field-model">DJI AGRAS T100</span>
+    </div>
+    <div class="agro-field-copy">
+      <i class="bi bi-journal-check agro-field-icon" aria-hidden="true"></i>
+      <h2 id="agro-field-title">Contratos aprovados sem OS</h2>
+      <div class="agro-field-actions">
+        <strong class="agro-field-count">{{ total_contratos_agro_aprovados_sem_os }}</strong>
+        <a href="{{ contratos_sem_os_url }}" class="agro-field-link" aria-label="Ver contratos aprovados sem OS" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(contratos_sem_os_url, 'GET') if central_ti_url_allowed is defined else true) else 'false' }}">
+          Ver contratos <i class="bi bi-arrow-up-right" aria-hidden="true"></i>
+        </a>
+      </div>
+    </div>
+  </section>
+
+  {% set indicadores = [
+    ('Clientes', total_clientes_agro, 'bi-people', url_for('main.agro_clientes_listar')),
+    ('Fornecedores', total_fornecedores_agro, 'bi-buildings', url_for('main.agro_fornecedores_listar')),
+    ('Orçamentos', total_orcamentos_agro, 'bi-file-earmark-text', url_for('main.agro_orcamentos_listar')),
+    ('Contratos aprovados', total_contratos_agro_aprovados, 'bi-patch-check', url_for('main.agro_contratos_listar', status='APROVADO'))
+  ] %}
+  <div class="agro-dashboard-metrics mb-4">
+    {% for label, total, icon, href in indicadores %}
+      <a href="{{ href }}" class="agro-dashboard-metric" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(href, 'GET') if central_ti_url_allowed is defined else true) else 'false' }}">
+        <i class="bi {{ icon }} agro-metric-icon" aria-hidden="true"></i>
+        <span class="agro-metric-copy">
+          <span class="agro-metric-label">{{ label }}</span>
+          <strong>{{ total }}</strong>
+        </span>
+        <i class="bi bi-chevron-right agro-metric-arrow" aria-hidden="true"></i>
+      </a>
+    {% endfor %}
   </div>
 
-  <div class="row g-3 mb-4 agro-dashboard-summary">
-    <div class="col-6 col-lg-3">
-      <div class="card border-0 shadow-sm rounded-4 h-100 agro-dashboard-summary-card">
-        <div class="card-body">
-          <small class="text-muted fw-bold text-uppercase agro-dashboard-summary-label">Clientes</small>
-          <h3 class="fw-bold mb-0 text-dark mt-2">{{ total_clientes_agro }}</h3>
-        </div>
-      </div>
-    </div>
-
-    <div class="col-6 col-lg-3">
-      <div class="card border-0 shadow-sm rounded-4 h-100 agro-dashboard-summary-card">
-        <div class="card-body">
-          <small class="text-muted fw-bold text-uppercase agro-dashboard-summary-label">Fornecedores</small>
-          <h3 class="fw-bold mb-0 text-dark mt-2">{{ total_fornecedores_agro }}</h3>
-        </div>
-      </div>
-    </div>
-
-    <div class="col-6 col-lg-3">
-      <div class="card border-0 shadow-sm rounded-4 h-100 agro-dashboard-summary-card">
-        <div class="card-body">
-          <small class="text-muted fw-bold text-uppercase agro-dashboard-summary-label">Orcamentos</small>
-          <h3 class="fw-bold mb-0 text-dark mt-2">{{ total_orcamentos_agro }}</h3>
-        </div>
-      </div>
-    </div>
-
-    <div class="col-6 col-lg-3">
-      <div class="card border-0 shadow-sm rounded-4 h-100 agro-dashboard-summary-card">
-        <div class="card-body">
-          <small class="text-muted fw-bold text-uppercase agro-dashboard-summary-label">Fila Operacional</small>
-          <h3 class="fw-bold mb-0 text-dark mt-2">{{ total_contratos_agro_aprovados }}</h3>
-          <div class="small text-muted mt-1">de {{ total_contratos_agro }} contrato(s) no total</div>
-        </div>
-      </div>
-    </div>
-
-  </div>
+  {% include 'agro/_previsao.html' %}
+  {% include '_agro_dashboard_relatorios.html' %}
 
   <div class="row g-3 agro-dashboard-menu">
     <div class="col-lg-6">
@@ -81,7 +96,7 @@
           <h5 class="text-dark mb-1">
             <i class="bi bi-briefcase-fill me-2 text-primary"></i> Comercial
           </h5>
-          <p class="text-muted small mb-0">Cadastros, propostas e contratos antes da execucao em campo.</p>
+          <p class="text-muted small mb-0">Cadastros, propostas e contratos antes da execução em campo.</p>
         </div>
         <div class="card-body pt-0">
           <div class="agro-menu-list">
@@ -117,7 +132,7 @@
                   <i class="bi bi-file-earmark-ruled-fill"></i>
                 </span>
                 <div class="agro-menu-copy">
-                  <span class="agro-menu-title">Orcamentos</span>
+                  <span class="agro-menu-title">Orçamentos</span>
                   <span class="agro-menu-subtitle">{{ total_orcamentos_agro }} proposta(s)</span>
                 </div>
               </div>
@@ -144,7 +159,7 @@
                 </span>
                 <div class="agro-menu-copy">
                   <span class="agro-menu-title">Operacional</span>
-                  <span class="agro-menu-subtitle">{{ total_contratos_agro_aprovados }} contrato(s) pronto(s) para seguir para a operacao</span>
+                  <span class="agro-menu-subtitle">{{ total_contratos_agro_aprovados }} contrato(s) pronto(s) para seguir para a operação</span>
                 </div>
               </div>
               <i class="bi bi-arrow-right text-muted"></i>
@@ -160,7 +175,7 @@
           <h5 class="text-dark mb-1">
             <i class="bi bi-gear-fill me-2 text-primary"></i> Operacional
           </h5>
-          <p class="text-muted small mb-0">Planejamento, equipes, pilotos e estrutura da execucao em campo.</p>
+          <p class="text-muted small mb-0">Planejamento, equipes, pilotos e estrutura da execução em campo.</p>
         </div>
         <div class="card-body pt-0">
           <div class="agro-menu-list">
@@ -170,21 +185,8 @@
                   <i class="bi bi-journal-check"></i>
                 </span>
                 <div class="agro-menu-copy">
-                  <span class="agro-menu-title">Ordens de Servico</span>
+                  <span class="agro-menu-title">Ordens de Serviço</span>
                   <span class="agro-menu-subtitle">{{ total_ordens_servico_agro }} OS cadastrada(s)</span>
-                </div>
-              </div>
-              <i class="bi bi-arrow-right text-muted"></i>
-            </a>
-
-            <a href="{{ url_for('main.agro_logs_voo') }}" class="agro-menu-link" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_logs_voo')) if central_ti_url_allowed is defined else true) else 'false' }}">
-              <div class="agro-menu-main">
-                <span class="agro-menu-icon">
-                  <i class="bi bi-airplane-engines-fill"></i>
-                </span>
-                <div class="agro-menu-copy">
-                  <span class="agro-menu-title">Logs de Voo</span>
-                  <span class="agro-menu-subtitle">Excel DJI, rotas KML e vinculo com OS Agro</span>
                 </div>
               </div>
               <i class="bi bi-arrow-right text-muted"></i>
@@ -197,23 +199,7 @@
                 </span>
                 <div class="agro-menu-copy">
                   <span class="agro-menu-title">Pilotos Operacionais</span>
-                  <span class="agro-menu-subtitle">{{ total_pilotos_agro }} piloto(s) disponivel(is)</span>
-                </div>
-              </div>
-              <i class="bi bi-arrow-right text-muted"></i>
-            </a>
-
-            <a href="{{ url_for('main.agro_talentos_listar') }}" class="agro-menu-link" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_talentos_listar')) if central_ti_url_allowed is defined else true) else 'false' }}">
-              <div class="agro-menu-main">
-                <span class="agro-menu-icon">
-                  <i class="bi bi-person-vcard-fill"></i>
-                </span>
-                <div class="agro-menu-copy">
-                  <span class="agro-menu-title">Banco de Talentos</span>
-                  <span class="agro-menu-subtitle">
-                    {{ total_curriculos_agro }} {{ 'candidato' if total_curriculos_agro == 1 else 'candidatos' }},
-                    sendo {{ total_curriculos_agro_novos }} {{ 'novo' if total_curriculos_agro_novos == 1 else 'novos' }}
-                  </span>
+                  <span class="agro-menu-subtitle">{{ total_pilotos_agro }} piloto(s) disponível(is)</span>
                 </div>
               </div>
               <i class="bi bi-arrow-right text-muted"></i>

@@ -39,6 +39,7 @@ class Config:
     )
     uri = os.environ.get('DATABASE_URL')
     Maps_KEY_FRONT = os.getenv("KEY_API_GOOGLE_MAPS")
+    OPEN_METEO_API_KEY = os.getenv("OPEN_METEO_API_KEY", "")
 
     REDGPS_BASE_URL = os.getenv("REDGPS_BASE_URL", "https://api.service24gps.com/api/v1")
     REDGPS_API_KEY = os.getenv("REDGPS_API_KEY", "")

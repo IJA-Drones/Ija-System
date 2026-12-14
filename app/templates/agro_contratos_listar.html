@@ -76,7 +76,7 @@
                 <option value="">Todos</option>
                 {% for status_value in status_options %}
                   <option value="{{ status_value }}" {% if filters.status == status_value %}selected{% endif %}>
-                    {% if status_value == 'APROVADO' %}Aprovado{% else %}Em elaboracao{% endif %}
+                    {% if status_value == filtro_contratos_aprovados_sem_os %}Aprovado sem OS{% elif status_value == 'APROVADO' %}Aprovado{% else %}Em elaboracao{% endif %}
                   </option>
                 {% endfor %}
               </select>

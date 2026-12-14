@@ -10,6 +10,7 @@
 {% endblock %}
 
 {% block content %}
+{% set filtros_ativos = filters.q or filters.cliente_id or filters.referencia_manual or filters.mapeamento or filters.criacao_inicio or filters.criacao_fim %}
 <div class="container-fluid py-4 listing-page">
   <div class="listing-header mb-4">
     <div>
@@ -18,7 +19,7 @@
       </h2>
       <p class="text-muted small mb-0">
         Total de registros: <strong>{{ filters.total }}</strong>
-        {% if filters.q or filters.cliente_id or filters.mapeamento %}
+        {% if filtros_ativos %}
           <span class="badge bg-filter-custom ms-2">Filtrado</span>
         {% endif %}
       </p>
@@ -47,23 +48,23 @@
     <div class="card-header border-0 p-3 d-flex justify-content-between align-items-center listing-filter-header"
          data-bs-toggle="collapse"
          data-bs-target="#collapseFiltrosOrcamentosAgro"
-         aria-expanded="{{ 'true' if (filters.q or filters.cliente_id or filters.mapeamento) else 'false' }}">
+         aria-expanded="{{ 'true' if (filtros_ativos) else 'false' }}">
       <div class="d-flex align-items-center gap-2">
         <i class="bi bi-funnel-fill text-primary"></i>
         <span class="text-dark">Filtros de busca</span>
-        {% if filters.q or filters.cliente_id or filters.mapeamento %}
+        {% if filtros_ativos %}
           <span class="badge bg-danger rounded-circle p-1 listing-filter-dot"></span>
         {% endif %}
       </div>
       <i class="bi bi-chevron-down text-muted"></i>
     </div>
 
-    <div class="collapse {% if filters.q or filters.cliente_id or filters.mapeamento %}show{% endif %}" id="collapseFiltrosOrcamentosAgro">
+    <div class="collapse {% if filtros_ativos %}show{% endif %}" id="collapseFiltrosOrcamentosAgro">
       <div class="card-body pt-0 listing-filter-body">
         <form method="GET" action="{{ financeiro_consulta_url('main.agro_orcamentos_listar') }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(financeiro_consulta_url('main.agro_orcamentos_listar'), 'GET') if central_ti_url_allowed is defined else true) else 'false' }}">
           {% if request.endpoint == "main.financeiro_empresa_comercial" %}<input type="hidden" name="aba" value="orcamentos">{% endif %}
           <div class="row g-2 align-items-end">
-            <div class="col-md-5">
+            <div class="col-md-6">
               <label class="small text-muted mb-1">Busca geral:</label>
               <input
                 type="text"
@@ -75,16 +76,23 @@
             </div>
 
             <div class="col-md-3">
-              <label class="small text-muted mb-1">Cliente:</label>
-              <select name="cliente_id" class="form-select form-select-sm">
+              <label for="orcamentos-cliente" class="small text-muted mb-1">Cliente</label>
+              {% if filters.referencia_manual %}
+              <select id="orcamentos-cliente" name="referencia_manual" class="form-select form-select-sm">
+                <option value="">Todos</option>
+                <option value="{{ filters.referencia_manual }}" selected>{{ orcamentos[0].cliente_nome if orcamentos else 'Cliente do orçamento #' ~ filters.referencia_manual }} (sem cadastro)</option>
+              </select>
+              {% else %}
+              <select id="orcamentos-cliente" name="cliente_id" class="form-select form-select-sm">
                 <option value="">Todos</option>
                 {% for cliente in clientes %}
                   <option value="{{ cliente.id }}" {% if filters.cliente_id == cliente.id %}selected{% endif %}>{{ cliente.nome }}</option>
                 {% endfor %}
               </select>
+              {% endif %}
             </div>
 
-            <div class="col-md-2">
+            <div class="col-md-3">
               <label class="small text-muted mb-1">Mapeamento:</label>
               <select name="mapeamento" class="form-select form-select-sm">
                 <option value="">Todos</option>
@@ -93,12 +101,22 @@
               </select>
             </div>
 
-            <div class="col-md-2 listing-filter-actions">
+            <div class="col-sm-6 col-md-3">
+              <label for="criacao_inicio" class="small text-muted mb-1">Criado a partir de</label>
+              <input type="date" class="form-control form-control-sm" name="criacao_inicio" id="criacao_inicio" value="{{ filters.criacao_inicio }}">
+            </div>
+
+            <div class="col-sm-6 col-md-3">
+              <label for="criacao_fim" class="small text-muted mb-1">Criado até</label>
+              <input type="date" class="form-control form-control-sm" name="criacao_fim" id="criacao_fim" value="{{ filters.criacao_fim }}">
+            </div>
+
+            <div class="col-md-auto listing-filter-actions">
               <button type="submit" class="btn btn-success btn-sm">
                 <i class="bi bi-funnel"></i> Filtrar
               </button>
 
-              {% if filters.q or filters.cliente_id or filters.mapeamento %}
+              {% if filtros_ativos %}
                 <a href="{{ financeiro_consulta_url('main.agro_orcamentos_listar') }}" class="btn btn-outline-secondary btn-sm" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(financeiro_consulta_url('main.agro_orcamentos_listar')) if central_ti_url_allowed is defined else true) else 'false' }}">
                   <i class="bi bi-x-lg"></i> Limpar
                 </a>

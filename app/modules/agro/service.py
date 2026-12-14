@@ -1,13 +1,15 @@
 from __future__ import annotations
 from app.modules.gestao_ti.permissions import capability
 
+from collections import defaultdict
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 import os
+import unicodedata
 import uuid
 
 from flask import current_app, g, has_request_context
-from sqlalchemy import false, or_
+from sqlalchemy import Numeric, case, false, func, or_
 from sqlalchemy.orm import joinedload, lazyload, selectinload
 from werkzeug.utils import secure_filename
 
@@ -45,6 +47,7 @@ from app.shared.access import (
 )
 from app.shared.formatters import format_cep, format_currency_br, format_documento, only_digits
 from app.shared.query_filters import id_search_clause
+from app.shared.timezone import current_brazil_date
 from app.shared.skybox import (
     SkyboxError,
     delete_skybox_file,
@@ -57,6 +60,18 @@ from app.shared.uploads import get_upload_folder
 
 AGRO_CONTRATO_PAYMENT_RECEIPT_EXTENSIONS = {"pdf", "jpg", "jpeg", "jfif"}
 AGRO_CONTRATO_PAYMENT_RECEIPT_SKYBOX_DIR = "Comprovantes Agro"
+AGRO_CONTRATO_FILTRO_APROVADO_SEM_OS = "APROVADO_SEM_OS"
+
+AGRO_EQUIPAMENTO_CATEGORIAS = (
+    ("drones", "Drones", "bi-airplane"),
+    ("baterias", "Baterias", "bi-battery-full"),
+    ("controles", "Controles", "bi-controller"),
+    ("carregadores", "Carregadores", "bi-plug"),
+    ("geradores", "Geradores", "bi-lightning-charge"),
+    ("misturadores", "Misturadores", "bi-arrow-repeat"),
+    ("veiculos", "Veículos", "bi-truck"),
+    ("outros", "Outros equipamentos", "bi-tools"),
+)
 
 
 AGRO_REPORT_MONTHS = (
@@ -341,7 +356,214 @@ def build_fornecedores_agro_query(user, q: str = ""):
     return query.order_by(FornecedorAgro.nome.asc(), FornecedorAgro.id.desc())
 
 
-def build_orcamentos_agro_query(user, q: str = "", cliente_id: int | None = None, mapeamento: str = ""):
+def _normalizar_texto_equipamento(texto):
+    return unicodedata.normalize("NFKD", texto or "").encode("ascii", "ignore").decode("ascii").lower().strip()
+
+
+def categoria_equipamento_agro(tipo):
+    # The first word identifies the item itself in types such as "Bateria de drone".
+    palavra = _normalizar_texto_equipamento(tipo).replace("-", " ").partition(" ")[0]
+    tipos = {
+        "drones": {"drone", "drones", "pulverizacao", "pulverizador", "mapeamento"},
+        "baterias": {"bateria", "baterias"},
+        "controles": {"controle", "controles", "controlador", "radiocontrole"},
+        "carregadores": {"carregador", "carregadores"},
+        "geradores": {"gerador", "geradores"},
+        "misturadores": {"misturador", "misturadores"},
+        "veiculos": {
+            "veiculo", "veiculos", "carro", "caminhonete", "caminhao",
+            "picape", "pickup", "automovel", "utilitario", "van",
+        },
+    }
+    return next((categoria for categoria, palavras in tipos.items() if palavra in palavras), "outros")
+
+
+def get_agro_equipamentos_context(user, args):
+    q = (args.get("q") or "").strip()
+    categoria = (args.get("categoria") or "").strip()
+    equipe_id = (args.get("equipe_id") or "").strip()
+    status = (args.get("status") or "").strip()
+    equipes = (
+        apply_prefeitura_scope(EquipeAgro.query, user, EquipeAgro.prefeitura_id)
+        .order_by(EquipeAgro.nome.asc()).all()
+    )
+    query = apply_prefeitura_scope(EquipamentoAgro.query, user, EquipamentoAgro.prefeitura_id)
+    status_query = query.with_entities(EquipamentoAgro.status).distinct().order_by(EquipamentoAgro.status)
+    status_opcoes = [valor for (valor,) in status_query.all() if valor]
+    equipe_ids = {str(equipe.id) for equipe in equipes}
+    if categoria not in {key for key, _, _ in AGRO_EQUIPAMENTO_CATEGORIAS}:
+        categoria = ""
+    if equipe_id != "sem_equipe" and equipe_id not in equipe_ids:
+        equipe_id = ""
+    if status not in status_opcoes:
+        status = ""
+    if q:
+        like = f"%{q}%"
+        query = query.filter(or_(
+            id_search_clause(EquipamentoAgro.id, q),
+            id_search_clause(EquipamentoAgro.equipe_agro_id, q),
+            EquipamentoAgro.tipo.ilike(like),
+            EquipamentoAgro.funcao_operacional.ilike(like),
+            EquipamentoAgro.modelo.ilike(like),
+            EquipamentoAgro.identificacao.ilike(like),
+            EquipamentoAgro.numero_serie.ilike(like),
+            EquipamentoAgro.registro_anatel.ilike(like),
+            EquipamentoAgro.registro_anac.ilike(like),
+        ))
+    if equipe_id == "sem_equipe":
+        query = query.filter(EquipamentoAgro.equipe_agro_id.is_(None))
+    elif equipe_id:
+        query = query.filter(EquipamentoAgro.equipe_agro_id == int(equipe_id))
+    if status:
+        query = query.filter(EquipamentoAgro.status == status)
+
+    itens = query.order_by(EquipamentoAgro.identificacao.asc(), EquipamentoAgro.id.desc()).all()
+    por_categoria = {key: [] for key, _, _ in AGRO_EQUIPAMENTO_CATEGORIAS}
+    for equipamento in itens:
+        por_categoria[categoria_equipamento_agro(equipamento.tipo)].append(equipamento)
+    categorias = [{"key": "", "nome": "Todos", "icone": "bi-grid", "total": len(itens)}]
+    grupos = []
+    for key, nome, icone in AGRO_EQUIPAMENTO_CATEGORIAS:
+        grupo = {"key": key, "nome": nome, "icone": icone, "total": len(por_categoria[key])}
+        categorias.append(grupo)
+        if grupo["total"] and (not categoria or categoria == key):
+            grupos.append({**grupo, "equipamentos": por_categoria[key]})
+    equipamentos = por_categoria[categoria] if categoria else itens
+    return {
+        "equipamentos": equipamentos,
+        "grupos": grupos,
+        "categorias": categorias,
+        "equipes": equipes,
+        "status_opcoes": status_opcoes,
+        "filters": {
+            "q": q, "categoria": categoria, "equipe_id": equipe_id,
+            "status": status, "total": len(equipamentos),
+        },
+        "resumo": {
+            "total": len(equipamentos),
+            "ativos": sum(
+                _normalizar_texto_equipamento(item.status) in {"ativo", "operacional"}
+                for item in equipamentos
+            ),
+            "manutencao": sum(
+                _normalizar_texto_equipamento(item.status) in {"manutencao", "revisao"}
+                for item in equipamentos
+            ),
+            "sem_equipe": sum(item.equipe_agro_id is None for item in equipamentos),
+        },
+    }
+
+
+def get_agro_equipes_context(user, args):
+    q = (args.get("q") or "").strip()
+    status = (args.get("status") or "").strip()
+    if status not in {"ativa", "inativa"}:
+        status = ""
+
+    equipes_query = apply_prefeitura_scope(
+        EquipeAgro.query.options(lazyload("*")), user, EquipeAgro.prefeitura_id,
+    )
+    pilotos_query = apply_prefeitura_scope(
+        PilotoAgro.query.options(lazyload("*")), user, PilotoAgro.prefeitura_id,
+    )
+    equipamentos_query = apply_prefeitura_scope(
+        EquipamentoAgro.query.options(lazyload("*")), user, EquipamentoAgro.prefeitura_id,
+    )
+    if status:
+        equipes_query = equipes_query.filter(EquipeAgro.ativa.is_(status == "ativa"))
+    if q:
+        like = f"%{q}%"
+        pilotos_encontrados = pilotos_query.filter(PilotoAgro.nome.ilike(like)).with_entities(
+            PilotoAgro.equipe_agro_id,
+        )
+        equipamentos_encontrados = equipamentos_query.filter(or_(
+            EquipamentoAgro.identificacao.ilike(like),
+            EquipamentoAgro.modelo.ilike(like),
+            EquipamentoAgro.numero_serie.ilike(like),
+            EquipamentoAgro.tipo.ilike(like),
+        )).with_entities(EquipamentoAgro.equipe_agro_id)
+        equipes_query = equipes_query.filter(or_(
+            id_search_clause(EquipeAgro.id, q),
+            EquipeAgro.nome.ilike(like),
+            EquipeAgro.descricao.ilike(like),
+            EquipeAgro.id.in_(pilotos_encontrados),
+            EquipeAgro.id.in_(equipamentos_encontrados),
+        ))
+
+    equipes = equipes_query.order_by(EquipeAgro.nome.asc(), EquipeAgro.id.desc()).all()
+    equipe_ids = [equipe.id for equipe in equipes]
+    pilotos = (
+        pilotos_query.filter(PilotoAgro.equipe_agro_id.in_(equipe_ids))
+        .order_by(PilotoAgro.nome.asc(), PilotoAgro.id.asc()).all()
+    )
+    equipamentos = (
+        equipamentos_query.filter(EquipamentoAgro.equipe_agro_id.in_(equipe_ids))
+        .order_by(EquipamentoAgro.identificacao.asc(), EquipamentoAgro.id.asc()).all()
+    )
+    pilotos_por_equipe = defaultdict(list)
+    for piloto in pilotos:
+        pilotos_por_equipe[piloto.equipe_agro_id].append(piloto)
+    equipamentos_por_grupo = defaultdict(list)
+    for equipamento in equipamentos:
+        categoria = categoria_equipamento_agro(equipamento.tipo)
+        equipamentos_por_grupo[equipamento.equipe_agro_id, categoria].append(equipamento)
+
+    composicao_equipes = {}
+    for equipe in equipes:
+        grupos = []
+        for key, nome, icone in AGRO_EQUIPAMENTO_CATEGORIAS:
+            itens = equipamentos_por_grupo[equipe.id, key]
+            if itens:
+                grupos.append({
+                    "key": key, "nome": nome, "icone": icone,
+                    "total": len(itens), "equipamentos": itens,
+                })
+        composicao_equipes[equipe.id] = {
+            "pilotos": pilotos_por_equipe[equipe.id],
+            "grupos": grupos,
+            "total_equipamentos": sum(grupo["total"] for grupo in grupos),
+        }
+    return {
+        "equipes": equipes,
+        "composicao_equipes": composicao_equipes,
+        "filters": {"q": q, "status": status, "total": len(equipes)},
+    }
+
+
+def _filter_orcamentos_agro_criacao(query, inicio, fim):
+    if inicio:
+        query = query.filter(OrcamentoAgro.data_criacao >= datetime.combine(inicio, datetime.min.time()))
+    if fim:
+        query = query.filter(OrcamentoAgro.data_criacao <= datetime.combine(fim, datetime.max.time()))
+    return query
+
+
+def _identidade_cliente_manual_agro():
+    nome = func.trim(func.coalesce(OrcamentoAgro.cliente_nome, ""))
+    documento = func.trim(func.coalesce(OrcamentoAgro.cliente_documento, ""))
+    return OrcamentoAgro.prefeitura_id, nome, documento
+
+
+def _filter_orcamentos_cliente_manual(query, referencia):
+    prefeitura, nome, documento = _identidade_cliente_manual_agro()
+    manuais = query.filter(OrcamentoAgro.cliente_agro_id.is_(None))
+    identidade = (
+        manuais.filter(OrcamentoAgro.id == referencia)
+        .with_entities(prefeitura, nome.label("nome"), documento.label("documento"))
+        .one_or_none()
+    )
+    if identidade is None:
+        return query.filter(false())
+    return manuais.filter(
+        prefeitura == identidade.prefeitura_id, nome == identidade.nome, documento == identidade.documento,
+    )
+
+
+def build_orcamentos_agro_query(
+    user, q: str = "", cliente_id: int | None = None, mapeamento: str = "",
+    *, criacao_inicio: date | None = None, criacao_fim: date | None = None,
+    referencia_manual: int | None = None,
+):
     query = OrcamentoAgro.query.options(
         joinedload(OrcamentoAgro.cliente),
         joinedload(OrcamentoAgro.contrato),
@@ -350,6 +572,9 @@ def build_orcamentos_agro_query(user, q: str = "", cliente_id: int | None = None
         joinedload(OrcamentoAgro.drone_mapeamento_agro),
     )
     query = apply_prefeitura_scope(query, user, OrcamentoAgro.prefeitura_id)
+    if referencia_manual is not None:
+        query = _filter_orcamentos_cliente_manual(query, referencia_manual)
+    query = _filter_orcamentos_agro_criacao(query, criacao_inicio, criacao_fim)
 
     if q:
         like = f"%{q}%"
@@ -386,7 +611,12 @@ def build_contratos_agro_query(user, q: str = "", status: str = "", equipe_id: i
     )
     query = apply_prefeitura_scope(query, user, ContratoAgro.prefeitura_id)
 
-    if status:
+    if status == AGRO_CONTRATO_FILTRO_APROVADO_SEM_OS:
+        query = query.filter(
+            ContratoAgro.status == ContratoAgro.STATUS_APROVADO,
+            ~ContratoAgro.ordens_servico.any(),
+        )
+    elif status:
         query = query.filter(ContratoAgro.status == status)
 
     if q:
@@ -1503,7 +1733,70 @@ def build_agro_caixa_diario_report(user, data_caixa: date | None = None) -> dict
     }
 
 
+def _agro_conversao_por_cliente(orcamentos_periodo, clientes_query, contratos_query):
+    clientes = clientes_query.with_entities(ClienteAgro.id, ClienteAgro.nome).subquery()
+    contratos = contratos_query.with_entities(
+        ContratoAgro.orcamento_agro_id, ContratoAgro.status, ContratoAgro.valor_total,
+    ).subquery()
+    prefeitura, nome_manual, documento = _identidade_cliente_manual_agro()
+    manual = OrcamentoAgro.cliente_agro_id.is_(None)
+    nome = case((manual, nome_manual), else_=clientes.c.nome)
+    referencia_manual = func.min(case((manual, OrcamentoAgro.id)))
+    total_orcamentos = func.count(OrcamentoAgro.id)
+    aprovado = contratos.c.status == ContratoAgro.STATUS_APROVADO
+    aprovados = func.count(contratos.c.orcamento_agro_id).filter(aprovado)
+    valor_fechado = func.coalesce(func.sum(contratos.c.valor_total).filter(aprovado), 0)
+    taxa = func.round(aprovados * 100 / total_orcamentos, 1).cast(Numeric(5, 1))
+    return (
+        orcamentos_periodo.outerjoin(clientes, OrcamentoAgro.cliente_agro_id == clientes.c.id)
+        .outerjoin(contratos, OrcamentoAgro.id == contratos.c.orcamento_agro_id)
+        .filter(or_(manual, clientes.c.id.isnot(None)))
+        .with_entities(
+            clientes.c.id, nome.label("nome"), referencia_manual.label("referencia_manual"),
+            total_orcamentos.label("total"), func.count(contratos.c.orcamento_agro_id).label("contratos"),
+            aprovados.label("aprovados"), taxa.label("taxa_aprovacao"), valor_fechado.label("valor_fechado"),
+        )
+        .group_by(clientes.c.id, nome, case((manual, prefeitura)), case((manual, documento)))
+        .order_by(total_orcamentos.desc(), nome, clientes.c.id, referencia_manual)
+        .all()
+    )
+
+
+def _agro_dashboard_reports(clientes_query, orcamentos_query, contratos_query, ordens_query, equipes_query, hoje):
+    inicio_clientes = date(2026, 10, 1)
+    fim_agenda = hoje + timedelta(days=6)
+    orcamentos_periodo = _filter_orcamentos_agro_criacao(orcamentos_query, inicio_clientes, hoje)
+    por_cliente = _agro_conversao_por_cliente(orcamentos_periodo, clientes_query, contratos_query)
+    equipes = equipes_query.with_entities(EquipeAgro.id, EquipeAgro.nome).subquery()
+    agenda = (
+        ordens_query.outerjoin(equipes, OrdemServicoAgro.equipe_agro_id == equipes.c.id)
+        .with_entities(
+            OrdemServicoAgro.identificador_os, OrdemServicoAgro.propriedade_nome,
+            OrdemServicoAgro.data_aplicacao, OrdemServicoAgro.status, equipes.c.nome.label("equipe_nome"),
+        )
+        .filter(
+            OrdemServicoAgro.data_aplicacao.between(hoje, fim_agenda),
+            OrdemServicoAgro.status.in_((OrdemServicoAgro.STATUS_PLANEJADA, OrdemServicoAgro.STATUS_EM_EXECUCAO)),
+        )
+        .order_by(OrdemServicoAgro.data_aplicacao, OrdemServicoAgro.id)
+        .limit(3)
+        .all()
+    )
+    return {
+        "inicio_clientes": inicio_clientes,
+        "hoje": hoje,
+        "fim_agenda": fim_agenda,
+        "clientes": [linha for linha in por_cliente if linha.id is not None][:3],
+        "sem_cliente": sum(linha.total for linha in por_cliente if linha.id is None),
+        "conversao": sorted(
+            por_cliente, key=lambda linha: (linha.valor_fechado, linha.aprovados, linha.total), reverse=True,
+        ),
+        "agenda": agenda,
+    }
+
+
 def get_agro_dashboard_context(user) -> dict:
+    hoje = current_brazil_date()
     clientes_query = clientes_agro_scope(user)
     fornecedores_query = fornecedores_agro_scope(user)
     orcamentos_query = apply_prefeitura_scope(OrcamentoAgro.query, user, OrcamentoAgro.prefeitura_id)
@@ -1514,6 +1807,10 @@ def get_agro_dashboard_context(user) -> dict:
     equipamentos_query = apply_prefeitura_scope(EquipamentoAgro.query, user, EquipamentoAgro.prefeitura_id)
     ordens_servico_query = apply_prefeitura_scope(OrdemServicoAgro.query, user, OrdemServicoAgro.prefeitura_id)
     return {
+        "data_painel": hoje,
+        "agro_relatorios": _agro_dashboard_reports(
+            clientes_query, orcamentos_query, contratos_query, ordens_servico_query, equipes_query, hoje,
+        ),
         "total_clientes_agro": clientes_query.count(),
         "total_fornecedores_agro": fornecedores_query.count(),
         "total_orcamentos_agro": orcamentos_query.count(),
@@ -1525,6 +1822,10 @@ def get_agro_dashboard_context(user) -> dict:
         "total_contratos_agro_aprovados": contratos_query.filter(
             ContratoAgro.status == ContratoAgro.STATUS_APROVADO
         ).count(),
+        "total_contratos_agro_aprovados_sem_os": build_contratos_agro_query(
+            user, status=AGRO_CONTRATO_FILTRO_APROVADO_SEM_OS
+        ).order_by(None).count(),
+        "filtro_contratos_aprovados_sem_os": AGRO_CONTRATO_FILTRO_APROVADO_SEM_OS,
         "total_ordens_servico_agro": ordens_servico_query.count(),
         "total_pilotos_agro": pilotos_query.count(),
         "total_equipes_agro": equipes_query.count(),

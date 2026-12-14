@@ -1,0 +1,577 @@
+.app-content:has(.agro-teams-page) {
+  margin-top: 0 !important;
+  height: auto;
+}
+
+.agro-teams-page {
+  --team-surface: #fff;
+  --team-soft: #f5f8f1;
+  --team-border: #dce7dc;
+  --team-ink: #183624;
+  --team-muted: #596c5f;
+  --team-accent: #266c45;
+  --team-icon: #e8f1e3;
+  --team-warning-bg: #fff3d8;
+  --team-warning: #8c5c0b;
+  max-width: 1440px;
+  color: var(--team-ink);
+}
+
+body.dark-mode .agro-teams-page {
+  --team-surface: #172a36;
+  --team-soft: #1b303b;
+  --team-border: #365047;
+  --team-ink: #edf7ef;
+  --team-muted: #acbeb4;
+  --team-accent: #9adcb0;
+  --team-icon: #223d38;
+  --team-warning-bg: #493c22;
+  --team-warning: #f3d186;
+}
+
+.agro-teams-header,
+.agro-team-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+.agro-teams-header {
+  margin-bottom: 1.5rem;
+}
+
+.agro-teams-back {
+  display: inline-flex;
+  gap: 0.5rem;
+  align-items: center;
+  color: var(--team-muted);
+  font-size: 0.8rem;
+  text-decoration: none;
+}
+
+.agro-teams-header h1 {
+  margin: 0.6rem 0 0.25rem;
+  color: var(--team-ink);
+  font-size: clamp(1.5rem, 2.3vw, 2rem);
+  font-weight: 700;
+  letter-spacing: -0.04em;
+}
+
+.agro-teams-header p {
+  margin: 0;
+  color: var(--team-muted);
+  font-size: 0.85rem;
+}
+
+.agro-teams-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.agro-teams-page .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  font-size: 0.8rem;
+}
+
+.agro-teams-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.75rem;
+  padding: 1rem;
+  background: var(--team-surface);
+  border: 1px solid var(--team-border);
+  border-radius: 1rem;
+}
+
+.agro-teams-filters > div {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.agro-teams-filters > .agro-teams-search {
+  flex: 3 1 280px;
+}
+
+.agro-teams-filters label {
+  display: block;
+  margin-bottom: 0.35rem;
+  font-size: 0.75rem;
+  color: var(--team-muted);
+  font-weight: 600;
+}
+
+.agro-teams-filters :is(.form-control, .form-select, .btn) {
+  min-height: 2.55rem;
+  font-size: 0.8rem;
+}
+
+.agro-teams-search-input {
+  position: relative;
+}
+
+.agro-teams-search-input > i {
+  position: absolute;
+  top: 0.7rem;
+  left: 0.8rem;
+  color: var(--team-muted);
+  pointer-events: none;
+}
+
+.agro-teams-search-input .form-control {
+  padding-left: 2.25rem;
+}
+
+.agro-teams-clear {
+  align-self: center;
+  color: var(--team-accent);
+  font-size: 0.8rem;
+}
+
+.agro-teams-results {
+  margin: 1rem 0;
+  color: var(--team-muted);
+  font-size: 0.8rem;
+}
+
+.agro-teams-results strong {
+  color: var(--team-ink);
+}
+
+.agro-team {
+  margin-bottom: 1.5rem;
+  border: 1px solid var(--team-border);
+  border-radius: 1.25rem;
+  background: var(--team-surface);
+  overflow: hidden;
+}
+
+.agro-team-header {
+  padding: 1.4rem 1.5rem;
+  background: #234d35;
+  color: #fff;
+}
+
+.agro-team-title {
+  display: flex;
+  align-items: start;
+  gap: 1rem;
+  min-width: 0;
+  flex: 1 1 300px;
+}
+
+.agro-team-title > div {
+  min-width: 0;
+}
+
+.agro-team-icon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 3rem;
+  height: 3rem;
+  border: 1px solid #b8dcaa4d;
+  border-radius: 0.9rem;
+  color: #d3edb9;
+  font-size: 1.4rem;
+}
+
+.agro-team-name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.8rem;
+}
+
+.agro-team-name h2 {
+  margin: 0;
+  color: #fff;
+  font-size: 1.4rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  overflow-wrap: anywhere;
+}
+
+.agro-team-state {
+  padding: 0.2rem 0.65rem;
+  border-radius: 2rem;
+  background: #d3edb9;
+  color: #234d35;
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+.agro-team-state.is-inactive {
+  background: #f1dfd3;
+  color: #794222;
+}
+
+.agro-team-title p {
+  margin: 0.5rem 0 0;
+  color: #e1ebdf;
+  font-size: 0.8rem;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.agro-team-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin-top: 0.6rem;
+  color: #e1ebdf;
+  font-size: 0.75rem;
+}
+
+.agro-team-counts span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.agro-team-edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.6rem 0.9rem;
+  border: 1px solid #b8dcaa80;
+  border-radius: 0.7rem;
+  color: #fff;
+  font-size: 0.75rem;
+  text-decoration: none;
+}
+
+.agro-team-edit:hover {
+  color: #fff;
+  background: #ffffff15;
+}
+
+.agro-team-body {
+  display: grid;
+  grid-template-columns: minmax(220px, 0.8fr) minmax(0, 2fr);
+}
+
+.agro-team-pilots {
+  min-width: 0;
+  padding: 1.5rem;
+  border-right: 1px solid var(--team-border);
+  background: var(--team-soft);
+}
+
+.agro-team-body h3 {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  margin: 0;
+  color: var(--team-ink);
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.agro-team-body h3 > span,
+.agro-team-equipment-group h4 span {
+  padding: 0.15rem 0.45rem;
+  border-radius: 0.4rem;
+  background: var(--team-icon);
+  color: var(--team-accent);
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+.agro-team-pilot-list,
+.agro-team-equipment-list {
+  margin: 1rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agro-team-pilot-list > li {
+  display: flex;
+  align-items: start;
+  gap: 0.65rem;
+  padding: 1rem 0;
+}
+
+.agro-team-pilot-list > li + li {
+  border-top: 1px solid var(--team-border);
+}
+
+.agro-team-avatar {
+  display: grid;
+  place-items: center;
+  width: 2.4rem;
+  height: 2.4rem;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--team-icon);
+  color: var(--team-accent);
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.agro-team-pilot-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.agro-team-pilot-info strong {
+  display: block;
+  color: var(--team-ink);
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+.agro-team-pilot-status,
+.agro-team-phone {
+  display: block;
+  margin-top: 0.3rem;
+  color: var(--team-muted);
+  font-size: 0.7rem;
+}
+
+.agro-team-pilot-status.is-active {
+  color: var(--team-accent);
+}
+
+.agro-team-phone {
+  overflow-wrap: anywhere;
+}
+
+.agro-team-item-edit {
+  display: inline-grid;
+  place-items: center;
+  min-width: 2rem;
+  min-height: 2rem;
+  flex-shrink: 0;
+  border-radius: 0.5rem;
+  color: var(--team-accent);
+  font-size: 0.85rem;
+  text-decoration: none;
+}
+
+.agro-team-item-edit:hover {
+  background: var(--team-icon);
+  color: var(--team-accent);
+}
+
+.agro-team-equipment {
+  min-width: 0;
+  padding: 1.5rem;
+}
+
+.agro-team-equipment-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-bottom: 1.3rem;
+}
+
+.agro-team-equipment-heading > a {
+  color: var(--team-accent);
+  font-size: 0.75rem;
+  text-decoration: none;
+}
+
+.agro-team-equipment-group + .agro-team-equipment-group {
+  margin-top: 1.25rem;
+}
+
+.agro-team-equipment-group h4 {
+  margin: 0;
+  font-size: 0.8rem;
+}
+
+.agro-team-equipment-group h4 a {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--team-accent);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.agro-team-equipment-group h4 a > i:last-child {
+  font-size: 0.6rem;
+}
+
+.agro-team-equipment-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.65rem;
+  margin-top: 0.6rem;
+}
+
+.agro-team-equipment-list > li {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  gap: 0.65rem;
+  padding: 0.9rem;
+  border: 1px solid var(--team-border);
+  border-radius: 0.75rem;
+}
+
+.agro-team-equipment-info {
+  min-width: 0;
+}
+
+.agro-team-equipment-info strong,
+.agro-team-equipment-info span,
+.agro-team-equipment-info small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.agro-team-equipment-info strong {
+  color: var(--team-ink);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.agro-team-equipment-info span {
+  margin-top: 0.25rem;
+  color: var(--team-muted);
+  font-size: 0.75rem;
+}
+
+.agro-team-equipment-info small {
+  margin-top: 0.4rem;
+  color: var(--team-muted);
+  font-size: 0.65rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.agro-team-equipment-end {
+  display: grid;
+  justify-items: end;
+  gap: 0.6rem;
+  max-width: 45%;
+}
+
+.agro-team-equipment-status {
+  padding: 0.2rem 0.5rem;
+  border: 1px solid var(--team-border);
+  border-radius: 2rem;
+  color: var(--team-muted);
+  font-size: 0.65rem;
+  overflow-wrap: anywhere;
+}
+
+.agro-team-equipment-status.is-active {
+  border-color: transparent;
+  background: var(--team-icon);
+  color: var(--team-accent);
+}
+
+.agro-team-equipment-status.is-maintenance {
+  border-color: transparent;
+  background: var(--team-warning-bg);
+  color: var(--team-warning);
+}
+
+.agro-team-empty {
+  color: var(--team-muted);
+  font-size: 0.8rem;
+}
+
+.agro-team-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 1rem;
+  padding: 0.8rem 1.5rem;
+  border-top: 1px solid var(--team-border);
+  color: var(--team-muted);
+  font-size: 0.7rem;
+}
+
+.agro-team-delete {
+  padding: 0.3rem 0;
+  border: 0;
+  background: transparent;
+  color: var(--team-muted);
+  font: inherit;
+}
+
+.agro-team-delete:hover {
+  color: #b8483b;
+}
+
+.agro-teams-page :is(a, button):focus-visible {
+  outline: 2px solid var(--team-accent);
+  outline-offset: 3px;
+}
+
+.agro-team-header a:focus-visible {
+  outline-color: #d3edb9;
+}
+
+.agro-teams-empty {
+  padding: 3rem 1rem;
+  border: 1px dashed var(--team-border);
+  border-radius: 1rem;
+  text-align: center;
+  color: var(--team-muted);
+}
+
+.agro-teams-empty > i {
+  font-size: 2rem;
+}
+
+.agro-teams-empty h2 {
+  margin-top: 1rem;
+  color: var(--team-ink);
+  font-size: 1.1rem;
+}
+
+.agro-teams-empty p {
+  font-size: 0.85rem;
+}
+
+@media (max-width: 1199.98px) {
+  .agro-team-body {
+    grid-template-columns: minmax(200px, 0.8fr) minmax(0, 1.5fr);
+  }
+
+  .agro-team-equipment-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 767.98px) {
+  .agro-team-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .agro-team-pilots {
+    border-right: 0;
+    border-bottom: 1px solid var(--team-border);
+  }
+
+  .agro-team-pilot-list > li:first-child {
+    padding-top: 0;
+  }
+
+  .agro-team-header,
+  .agro-team-pilots,
+  .agro-team-equipment {
+    padding: 1.1rem;
+  }
+
+  .agro-team-footer {
+    padding-inline: 1.1rem;
+  }
+
+  .agro-team-equipment-end {
+    max-width: 40%;
+  }
+}

@@ -38,6 +38,7 @@ from app.models import (
     RdMapeamentoAgro,
     Usuario,
 )
+from app.modules.agro import weather as agro_weather
 from app.modules.agro.exporters import (
     build_contrato_agro_pdf,
     build_orcamento_agro_pdf,
@@ -59,6 +60,7 @@ from app.modules.agro.finance_tax_form import (
 )
 from app.shared.finance_values import IMPOSTOS, LIMITE_MONETARIO, calcular_baixa, decimal_br, total_retido, valor_monetario
 from app.modules.agro.service import (
+    AGRO_CONTRATO_FILTRO_APROVADO_SEM_OS,
     SaldoBancarioForaDoLimite,
     agro_bool_label,
     agro_finance_competencia_prefeitura_id,
@@ -91,6 +93,8 @@ from app.modules.agro.service import (
     can_user_write_agro_finance_competencia,
     get_os_agro_attachment_folder,
     get_agro_dashboard_context,
+    get_agro_equipamentos_context,
+    get_agro_equipes_context,
     get_agro_finance_dashboard_context,
     get_agro_finance_competencia_controle,
     is_financeiro_agro_only_user,
@@ -4033,8 +4037,15 @@ def register_routes(bp):
             return redirect(url_for(first_allowed_screen_endpoint(current_user, "agro") or "main.inicio"))
         if is_financeiro_agro_only_user(current_user):
             return redirect(url_for("main.financeiro_empresa", empresa_slug="ija"))
+        if request.args.get("painel") == "previsao":
+            return agro_weather.forecast_response(current_user)
         context = get_agro_dashboard_context(current_user)
-        return render_template("admin_agro.html", **context)
+        return render_template(
+            "admin_agro.html",
+            **context,
+            usuario_painel=_current_user_display_name(),
+            cidades_previsao=agro_weather.forecast_cities(current_user),
+        )
 
     @bp.route("/agro/financeiro", endpoint="agro_financeiro_dashboard")
     @bp.route("/financeiro/painel", endpoint="agro_financeiro_dashboard")
@@ -4763,11 +4774,21 @@ def register_routes(bp):
 
         q = (request.args.get("q") or "").strip()
         cliente_id = request.args.get("cliente_id", type=int)
+        referencia_manual = request.args.get("referencia_manual", type=int)
+        if request.args.get("referencia_manual") and not (referencia_manual and 0 < referencia_manual <= 2**31 - 1):
+            abort(400, description="Referência de orçamento inválida.")
         mapeamento = (request.args.get("mapeamento") or "").strip().upper()
+        criacao_inicio = _parse_agro_report_date(request.args.get("criacao_inicio"))
+        criacao_fim = _parse_agro_report_date(request.args.get("criacao_fim"))
+        if criacao_inicio and criacao_fim and criacao_inicio > criacao_fim:
+            criacao_inicio, criacao_fim = criacao_fim, criacao_inicio
         page = request.args.get("page", 1, type=int)
         per_page = 12
 
-        query = build_orcamentos_agro_query(current_user, q=q, cliente_id=cliente_id, mapeamento=mapeamento)
+        query = build_orcamentos_agro_query(
+            current_user, q=q, cliente_id=cliente_id, mapeamento=mapeamento,
+            criacao_inicio=criacao_inicio, criacao_fim=criacao_fim, referencia_manual=referencia_manual,
+        )
         total = query.count()
         total_pages = max(1, math.ceil(total / per_page))
         page = min(max(1, page), total_pages)
@@ -4782,7 +4803,10 @@ def register_routes(bp):
             filters={
                 "q": q,
                 "cliente_id": cliente_id,
+                "referencia_manual": referencia_manual,
                 "mapeamento": mapeamento,
+                "criacao_inicio": criacao_inicio.isoformat() if criacao_inicio else "",
+                "criacao_fim": criacao_fim.isoformat() if criacao_fim else "",
                 "page": page,
                 "total": total,
                 "total_pages": total_pages,
@@ -5421,7 +5445,8 @@ def register_routes(bp):
 
         q = (request.args.get("q") or "").strip()
         status = (request.args.get("status") or "").strip().upper()
-        if status and status not in AGRO_CONTRATO_STATUS_OPTIONS:
+        status_options = (*AGRO_CONTRATO_STATUS_OPTIONS, AGRO_CONTRATO_FILTRO_APROVADO_SEM_OS)
+        if status not in status_options:
             status = ""
 
         equipe_id = request.args.get("equipe_id", type=int)
@@ -5449,7 +5474,8 @@ def register_routes(bp):
                 "total_pages": total_pages,
             },
             pagination_args=_query_args_without_page(),
-            status_options=AGRO_CONTRATO_STATUS_OPTIONS,
+            status_options=status_options,
+            filtro_contratos_aprovados_sem_os=AGRO_CONTRATO_FILTRO_APROVADO_SEM_OS,
             is_editable=can_edit_agro_panel(current_user),
             can_edit_payment_receipts=can_edit_agro_panel(current_user) or can_edit_agro_finance_panel(current_user),
             is_admin_agro=is_admin_global_user(current_user) and can_access_agro_panel(current_user),
@@ -7677,21 +7703,9 @@ def register_routes(bp):
     @login_required
     def agro_equipes_listar():
         _require_agro_access()
-        q = (request.args.get("q") or "").strip()
-        query = apply_prefeitura_scope(EquipeAgro.query, current_user, EquipeAgro.prefeitura_id)
-        if q:
-            query = query.filter(
-                db.or_(
-                    id_search_clause(EquipeAgro.id, q),
-                    EquipeAgro.nome.ilike(f"%{q}%"),
-                    EquipeAgro.descricao.ilike(f"%{q}%"),
-                )
-            )
-        equipes = query.order_by(EquipeAgro.nome.asc(), EquipeAgro.id.desc()).all()
         return render_template(
             "agro_equipes_listar.html",
-            equipes=equipes,
-            filters={"q": q, "total": len(equipes)},
+            **get_agro_equipes_context(current_user, request.args),
             is_editable=can_edit_agro_panel(current_user),
         )
 
@@ -7889,27 +7903,9 @@ def register_routes(bp):
     @login_required
     def agro_equipamentos_listar():
         _require_agro_access()
-        q = (request.args.get("q") or "").strip()
-        query = apply_prefeitura_scope(EquipamentoAgro.query, current_user, EquipamentoAgro.prefeitura_id)
-        if q:
-            query = query.filter(
-                db.or_(
-                    id_search_clause(EquipamentoAgro.id, q),
-                    id_search_clause(EquipamentoAgro.equipe_agro_id, q),
-                    EquipamentoAgro.tipo.ilike(f"%{q}%"),
-                    EquipamentoAgro.funcao_operacional.ilike(f"%{q}%"),
-                    EquipamentoAgro.modelo.ilike(f"%{q}%"),
-                    EquipamentoAgro.identificacao.ilike(f"%{q}%"),
-                    EquipamentoAgro.numero_serie.ilike(f"%{q}%"),
-                    EquipamentoAgro.registro_anatel.ilike(f"%{q}%"),
-                    EquipamentoAgro.registro_anac.ilike(f"%{q}%"),
-                )
-            )
-        equipamentos = query.order_by(EquipamentoAgro.identificacao.asc(), EquipamentoAgro.id.desc()).all()
         return render_template(
             "agro_equipamentos_listar.html",
-            equipamentos=equipamentos,
-            filters={"q": q, "total": len(equipamentos)},
+            **get_agro_equipamentos_context(current_user, request.args),
             is_editable=can_edit_agro_panel(current_user),
         )
 

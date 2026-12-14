@@ -1,0 +1,18 @@
+{% set weekdays = ('Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom') %}
+<ul class="agro-weather-days">
+  {% for dia in dias %}
+    <li class="agro-weather-day">
+      <time datetime="{{ dia.date.isoformat() }}">{{ weekdays[dia.date.weekday()] }} <span>{{ dia.date.strftime('%d/%m') }}</span></time>
+      <div class="agro-weather-condition">
+        <i class="bi {{ dia.icon }}" aria-hidden="true"></i>
+        <span>{{ dia.condition }}</span>
+      </div>
+      <div class="agro-weather-temperature">
+        <span><small>Máx.</small> <strong>{{ dia.max ~ '°' if dia.max is not none else '—' }}</strong></span>
+        <span><small>Mín.</small> <b>{{ dia.min ~ '°' if dia.min is not none else '—' }}</b></span>
+      </div>
+      <div class="agro-weather-detail"><i class="bi bi-droplet" aria-hidden="true"></i> Chuva <b>{{ dia.rain ~ '%' if dia.rain is not none else '—' }}</b></div>
+      <div class="agro-weather-detail"><i class="bi bi-wind" aria-hidden="true"></i> Vento máx. <b>{{ dia.wind ~ ' km/h' if dia.wind is not none else '—' }}</b></div>
+    </li>
+  {% endfor %}
+</ul>
