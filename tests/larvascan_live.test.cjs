@@ -20,7 +20,7 @@ function sceneLuma(u, v, light = 0, scene = 0) {
     125 + 45 * Math.sin(39 * u + 14 * v) + 35 * Math.cos(69 * u - 37 * v);
 }
 
-async function videoMonitor({ recorded = false, reviewSource, secondLook = false } = {}) {
+async function videoMonitor({ recorded = false, reviewSource, secondLook = false, waitForReviewBitmap } = {}) {
   let nextAnimation;
   let nextVideoFrame;
   let worker;
@@ -119,11 +119,14 @@ async function videoMonitor({ recorded = false, reviewSource, secondLook = false
       }
       terminate() {}
     },
-    createImageBitmap: async (source, options) => ({
-      shiftX: source.shiftX, scene: source.scene, light: source.light,
-      width: options?.resizeWidth ?? source.videoWidth, height: options?.resizeHeight ?? source.videoHeight,
-      close() {},
-    }),
+    createImageBitmap: async (source, options) => {
+      if (source !== video && waitForReviewBitmap) await waitForReviewBitmap();
+      return {
+        shiftX: source.shiftX, scene: source.scene, light: source.light,
+        width: options?.resizeWidth ?? source.videoWidth, height: options?.resizeHeight ?? source.videoHeight,
+        close() {},
+      };
+    },
     requestAnimationFrame(callback) { nextAnimation = callback; return 1; },
     cancelAnimationFrame() {},
   };
@@ -190,6 +193,48 @@ test('recaptura os tempos apresentados durante a reprodução e pausa no quadro 
   const reviewed = monitor.reviewRequest.neighbors.map(frame => frame.time);
   assert.ok(reviewed.length);
   assert.ok(reviewed.every(time => Math.abs(time - 5.073) >= .02 && Math.abs(time - 5.273) >= .02));
+});
+
+test('analisa o vídeo enquanto a leitura de uma lacuna aguarda os quadros', async () => {
+  let releaseReader;
+  const reading = new Promise(resolve => { releaseReader = resolve; });
+  const monitor = await videoMonitor({ recorded: true, reviewSource: 'blob:amostra', waitForReviewBitmap: () => reading });
+  monitor.present(5.007);
+  await monitor.advance(5.02);
+  const beforeGap = monitor.request.id;
+  for (const time of [5.04, 5.107, 5.173, 5.273, 5.373, 5.407]) monitor.present(time);
+  await monitor.advance(5.7);
+  monitor.reply([water], 'result', { movimento: { hasReference: true } });
+
+  monitor.present(5.74);
+  await monitor.advance(5.75);
+  const duringGap = monitor.request.id;
+  assert.notEqual(duringGap, beforeGap);
+  releaseReader();
+  await new Promise(setImmediate);
+  assert.equal(monitor.gap, undefined);
+
+  monitor.reply([water], 'result', { movimento: { hasReference: true } });
+  await monitor.advance(5.92);
+  assert.equal(monitor.request.id, duringGap);
+  assert.deepEqual(Array.from(monitor.gap.frames.filter(frame => frame.inspect), frame => frame.time), [5.173, 5.107]);
+});
+
+test('recaptura um quadro já apresentado antes do último quadro analisado', async () => {
+  const monitor = await videoMonitor({ recorded: true, reviewSource: 'blob:amostra' });
+  monitor.present(4.48);
+  await monitor.advance(4.49);
+  monitor.reply([water]);
+  for (const time of [4.773, 4.807, 4.84, 4.907, 4.94, 4.973, 5.007]) monitor.present(time);
+  await monitor.advance(5.02);
+  for (const time of [5.073, 5.107, 5.173, 5.207, 5.273, 5.34, 5.407]) monitor.present(time);
+  await monitor.advance(5.7);
+  monitor.reply([], 'result', { movimento: { hasReference: true, compared: 1, candidates: 1 } });
+  await new Promise(setImmediate);
+
+  const frames = monitor.gap.frames;
+  assert.deepEqual(Array.from(frames.filter(frame => frame.inspect), frame => frame.time), [4.907]);
+  assert.ok(frames.some(frame => !frame.inspect && frame.referenceFor === 4.907 && frame.time < 4.907));
 });
 
 test('pausa no quadro analisado, espera pelo pente-fino e mostra a contagem sem retomar sozinho', async () => {

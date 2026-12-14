@@ -180,6 +180,8 @@ test('a revisão descarta detrito claro e colorido sem descartar um corpo escuro
 
   rgba = colorFrame([110, 165, 140, 255]);
   assert.equal(filter(bitmap, box), true);
+  rgba = colorFrame([101, 141, 113, 255], 8);
+  assert.equal(filter(bitmap, box), true);
   const border = { width: 100, height: 100, boundary: true };
   rgba = colorFrame([192, 187, 175, 255], 9);
   assert.equal(filter(bitmap, box, { ...border, boundary: false }), false);

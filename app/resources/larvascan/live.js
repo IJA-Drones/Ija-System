@@ -257,6 +257,7 @@ export function createLiveMonitor(video, { statusUrl, workerUrl, openaiUrl }) {
   let reviewReader;
   let reviewReaderSource;
   let gapCapture;
+  let readyGap;
   let nextGapCapture = 0;
   let reviewCacheSource;
   let reviewModelKey;
@@ -400,7 +401,7 @@ export function createLiveMonitor(video, { statusUrl, workerUrl, openaiUrl }) {
     worker?.terminate();
     worker = null;
     pending = null;
-    gapCapture?.abort();
+    clearPlaybackGap();
     nextGapCapture = 0;
     clearPausedReview();
     reviewingId = null;
@@ -681,47 +682,92 @@ export function createLiveMonitor(video, { statusUrl, workerUrl, openaiUrl }) {
     return nearest;
   }
 
+  function clearPlaybackGap() {
+    gapCapture?.abort();
+    gapCapture = undefined;
+    readyGap?.bitmaps.forEach(bitmap => bitmap.close());
+    readyGap = undefined;
+  }
+
+  function submitPlaybackGap() {
+    if (pending || !readyGap) return false;
+    const { request, frames, bitmaps, source, runningWorker, expires } = readyGap;
+    readyGap = undefined;
+    if (worker !== runningWorker || request.seekVersion !== seekVersion || source !== video.currentSrc ||
+        media !== video || video.paused || video.seeking || video.currentTime > expires ||
+        !autoReview.checked || !closeup.checked) {
+      bitmaps.forEach(bitmap => bitmap.close());
+      return false;
+    }
+    request.id = performance.now();
+    try {
+      request.scenes = new Map(frames.filter(frame => frame.inspect)
+        .map(({ time, bitmap }) => [time, sampleScene(videoSceneContext, bitmap)]));
+      pending = request;
+      runningWorker.postMessage({
+        type: 'gap', id: request.id, tempoVideo: request.time, geracao: request.seekVersion, frames,
+      }, bitmaps);
+      return true;
+    } catch {
+      pending = null;
+      bitmaps.forEach(bitmap => bitmap.close());
+      return false;
+    }
+  }
+
   async function recapturePlaybackGap(result, previous) {
     const playhead = video.currentTime;
-    if (previous.recaptured || !video.currentSrc || video.paused || video.seeking || playhead < nextGapCapture ||
+    if (gapCapture || readyGap || previous.recaptured || !video.currentSrc || video.paused || video.seeking ||
+        playhead < nextGapCapture ||
         playhead - previous.time < .32 || !result.movimento?.hasReference) return;
     const water = result.boxes.some(box => box.label === 'agua_visivel' && box.score >= .29 &&
       box.width * box.height >= .045 * result.width * result.height);
-    if (!water && !(result.movimento.compared >= 2)) return;
+    const canInspectLater = water || result.movimento.compared >= 2;
+    const earlierGap = previous.priorTime >= 0 ? previous.time - previous.priorTime : 0;
+    const canInspectEarlier = earlierGap >= .45 && result.movimento.compared > 0 && result.movimento.candidates > 0;
+    if (!canInspectLater && !canInspectEarlier) return;
     const gapTimes = presentedFrames.filter(time => time <= playhead);
-    const missed = gapTimes.filter(time => time > previous.time && playhead - time >= .10 &&
+    const missed = gapTimes.filter(time => playhead - time >= .10 &&
       time >= nextLarvaReview && !recalledFrame(time, true));
     // Usa dois instantes separados que já passaram e que têm quadros dos dois lados.
-    const targets = [.167, .10].map(offset => nearestPresentedFrame(missed, previous.time + offset, .037));
-    const [time = previous.time + .10, ...extra] = [...new Set(targets.filter(at => at !== undefined))];
-    if (time < nextLarvaReview || recalledFrame(time, true) || playhead - time < .10) return;
+    const later = missed.filter(time => time > previous.time);
+    const targets = [.167, .10].map(offset => nearestPresentedFrame(later, previous.time + offset, .037));
+    const fallback = previous.time + .10;
+    const times = canInspectLater ? [...new Set(targets.filter(at => at !== undefined))] : [];
+    if (canInspectLater && !times.length && fallback >= nextLarvaReview && !recalledFrame(fallback, true)) {
+      times.push(fallback);
+    }
+    if (earlierGap >= .45 && (canInspectLater || canInspectEarlier)) {
+      const earlier = missed.filter(time => time < previous.time && time - previous.priorTime >= .10);
+      const distance = Math.min(.46, Math.max(.10, (earlierGap - .65) * 1.1));
+      const skippedBefore = nearestPresentedFrame(earlier, previous.time - distance, .037);
+      if (skippedBefore !== undefined) {
+        if (!canInspectLater || earlierGap >= .90) times.unshift(skippedBefore);
+        else times.push(skippedBefore);
+      }
+    }
+    const [time, ...extra] = times;
+    if (time === undefined) return;
     const source = video.currentSrc;
     const runningWorker = worker;
     const controller = new AbortController();
     gapCapture = controller;
     nextGapCapture = playhead + 1.6;
-    const request = { ...previous, id: performance.now(), time, recaptured: true };
-    pending = request;
+    // A leitura auxiliar dos quadros da lacuna deixa a análise do vídeo continuar.
     const frames = await captureReviewNeighbors(time, extra, controller, { gapTimes });
-    if (gapCapture === controller) gapCapture = undefined;
-    const anchors = frames.filter(frame => frame.inspect);
-    const transferred = [...new Set(frames.map(({ bitmap }) => bitmap))];
-    if (!anchors.length || worker !== runningWorker ||
-        pending !== request || seekVersion !== request.seekVersion || source !== video.currentSrc ||
-        media !== video || video.paused || video.seeking || !autoReview.checked || !closeup.checked) {
-      if (pending === request) pending = null;
-      transferred.forEach(bitmap => bitmap.close());
+    const bitmaps = [...new Set(frames.map(({ bitmap }) => bitmap))];
+    if (gapCapture !== controller) {
+      bitmaps.forEach(bitmap => bitmap.close());
       return;
     }
-    request.scenes = new Map(anchors.map(({ time, bitmap }) => [time, sampleScene(videoSceneContext, bitmap)]));
-    try {
-      runningWorker.postMessage({
-        type: 'gap', id: request.id, tempoVideo: time, geracao: request.seekVersion, frames,
-      }, transferred);
-    } catch {
-      if (pending === request) pending = null;
-      transferred.forEach(bitmap => bitmap.close());
+    gapCapture = undefined;
+    if (!frames.some(frame => frame.inspect)) {
+      bitmaps.forEach(bitmap => bitmap.close());
+      return;
     }
+    const request = { ...previous, time, recaptured: true };
+    readyGap = { request, frames, bitmaps, source, runningWorker, expires: playhead + 1.6 };
+    submitPlaybackGap();
   }
 
   function expandPausedReview(id) {
@@ -849,12 +895,14 @@ export function createLiveMonitor(video, { statusUrl, workerUrl, openaiUrl }) {
     const detail = media !== video || (!sceneContext && video.paused);
     const searchLarvae = hasLarvaModel && closeup.checked;
     if (ready && searchLarvae && !detail) captureMotionReference(now, time);
+    if (submitPlaybackGap()) return;
     if (pending || !ready || time === lastTime || now - lastCycle < 120) return;
+    const priorTime = lastTime;
     lastTime = time;
     lastCycle = now;
     const videoGravado = media === video && !sceneContext;
     const manualReview = videoGravado && detail && searchLarvae;
-    const request = { id: now, time: lastTime, seekVersion, searchLarvae,
+    const request = { id: now, time: lastTime, priorTime, seekVersion, searchLarvae,
       autoReview: videoGravado && !detail && searchLarvae && autoReview.checked };
     const cached = videoGravado && searchLarvae ? recalledFrame(time, !detail) : undefined;
     if (cached) {
@@ -1021,7 +1069,7 @@ export function createLiveMonitor(video, { statusUrl, workerUrl, openaiUrl }) {
     presentedFrames = [];
     if (pausedReview && Math.abs(video.currentTime - pausedReview.seekTarget) <= .06) return;
     uncheckedFrames = [];
-    gapCapture?.abort();
+    clearPlaybackGap();
     nextGapCapture = 0;
     presentedTime = undefined;
     clearPausedReview();
@@ -1033,7 +1081,7 @@ export function createLiveMonitor(video, { statusUrl, workerUrl, openaiUrl }) {
     clearFrame();
   });
   video.addEventListener('emptied', () => {
-    gapCapture?.abort();
+    clearPlaybackGap();
     nextGapCapture = 0;
     presentedFrames = [];
     reviewedFrames.clear();
@@ -1046,6 +1094,7 @@ export function createLiveMonitor(video, { statusUrl, workerUrl, openaiUrl }) {
     }
   });
   video.addEventListener('pause', () => {
+    clearPlaybackGap();
     lastTime = -1;
     if (sceneContext || !enabled) clearMotionReferences();
   });
@@ -1062,7 +1111,7 @@ export function createLiveMonitor(video, { statusUrl, workerUrl, openaiUrl }) {
   });
   closeup.addEventListener('change', () => {
     uncheckedFrames = [];
-    gapCapture?.abort();
+    clearPlaybackGap();
     clearPausedReview();
     seekVersion++;
     lastTime = -1;
@@ -1093,7 +1142,9 @@ export function createLiveMonitor(video, { statusUrl, workerUrl, openaiUrl }) {
 
   resumeButton.addEventListener('click', resumePlayback);
   autoReview.addEventListener('change', () => {
-    if (!autoReview.checked && pausedReview?.automatic) resumePlayback();
+    if (autoReview.checked) return;
+    clearPlaybackGap();
+    if (pausedReview?.automatic) resumePlayback();
   });
   skipReviews.addEventListener('click', () => {
     autoReview.checked = false;

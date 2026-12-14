@@ -245,6 +245,7 @@ function hasBrightColoredFragment(bitmap, box, frame) {
   }
   const [r0, g0, b0] = surround.map(values => values.sort((a, b) => a - b)[Math.floor(values.length / 2)]);
   let tinted = 0, bright = 0, pale = 0;
+  let coloredGlint = 0, brightGlint = 0, darkBody = 0;
   const surroundingLight = .299 * r0 + .587 * g0 + .114 * b0;
   for (let row = top; row < bottom; row++) {
     for (let col = left; col < right; col++) {
@@ -253,13 +254,21 @@ function hasBrightColoredFragment(bitmap, box, frame) {
       const light = .299 * red + .587 * green + .114 * blue;
       const spread = Math.max(rgba[i], rgba[i + 1], rgba[i + 2]) - Math.min(rgba[i], rgba[i + 1], rgba[i + 2]);
       if (light >= 28 && light + surroundingLight >= 155 && spread <= 45) pale++;
+      if (light <= -9) darkBody++;
+      if (light >= 16 && spread >= 30 && red - blue >= 14 && green - blue >= 12) {
+        coloredGlint++;
+        if (light >= 34) brightGlint++;
+      }
       if (light < 10 || red - blue < 22 || green - blue < 14) continue;
       tinted++;
       if (light >= 23) bright++;
     }
   }
   const samples = (right - left) * (bottom - top);
-  if (samples <= 0 || bright < .075 * samples) return false;
+  if (samples <= 0) return false;
+  // Uma partícula colorida pode ocupar só uma parte da caixa e deixar uma sombra pequena ao lado.
+  if (coloredGlint >= .059 * samples && brightGlint >= .018 * samples && darkBody <= 3.2 * coloredGlint) return true;
+  if (bright < .075 * samples) return false;
   // Uma borda contínua pode ocupar boa parte da caixa e diluir a cor do fragmento preso a ela.
   return tinted >= .138 * samples || Boolean(frame && pale >= .085 * samples &&
     crossesStrongSurfaceBoundary(frame, reviewBounds(bitmap, frame, box)));
