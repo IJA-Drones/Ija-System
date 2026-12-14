@@ -127,6 +127,7 @@ def help_material(channel, context):
 
 
 def help_context(user, page):
+    from app.shared.financeiro_navigation import canonical_financeiro_page
     from app.shared.interface_visibility import interface_module_visible
     from app.shared.access import is_admin_global_user
     from app.modules.agro.service import can_access_agro_panel, can_edit_agro_panel
@@ -181,6 +182,7 @@ def help_context(user, page):
     capabilities = [{'modulo': labels.get(code.rsplit('.', 1)[0], code),
                      'acao': code.rsplit('.', 1)[1]} for code in allowed]
     # Ignore arbitrary URLs, query strings, record IDs and client-supplied roles.
+    page = canonical_financeiro_page(page)
     current_page = next((link['label'] for link in links if link['url'] == page), 'Página não identificada entre os atalhos autorizados')
     role = profile_code(user)
     scope = UVIS_SCOPES.get(role, 'Acesso a registros depende dos vínculos e das validações de cada módulo.')

@@ -87,11 +87,19 @@ def _consulta_url(endpoint, **values):
 
 
 def register_routes(bp):
+    @bp.url_value_preprocessor
+    def read_shared_financial_route(_endpoint, values):
+        if values is not None:
+            g.financeiro_rota_compartilhada = values.pop("_financeiro", False)
+
     @bp.before_request
     def restrict_financial_users_to_finance():
         if not current_user.is_authenticated:
             return None
         endpoint = request.endpoint or ""
+        if g.get("financeiro_rota_compartilhada"):
+            g.financeiro_empresa = _resolve_empresa(request.args.get("empresa") or "ija", existing_data=True)
+            return None
         if endpoint in SHARED_SUPPLIER_ENDPOINTS and "empresa" in request.args:
             # O formulário pertence à empresa da URL, mesmo em outra aba.
             g.financeiro_empresa = _resolve_empresa(request.args["empresa"], existing_data=True)
@@ -119,14 +127,23 @@ def register_routes(bp):
             abort(403)
         if is_financeiro_settings_endpoint(request.endpoint) and not route_access(current_user, can_manage_financeiro_settings(current_user)):
             abort(403)
+        if request.method in {"GET", "HEAD"} and request.url_rule.rule.startswith("/agro/"):
+            location = url_for(request.endpoint, **request.view_args)
+            if request.query_string:
+                location += "?" + request.query_string.decode("latin-1")
+            return redirect(location)
         g.financeiro_empresa = empresa
 
     @bp.url_defaults
     def preserve_financeiro_empresa_context(endpoint, values):
         empresa = getattr(g, "financeiro_empresa", None)
-        if empresa and (endpoint in SHARED_SUPPLIER_ENDPOINTS or (
-            is_financeiro_legacy_endpoint(endpoint) and empresa["slug"] != "ija"
-        )):
+        if not empresa:
+            return
+        if endpoint in SHARED_FINANCE_ENDPOINTS:
+            values.setdefault("_financeiro", True)
+            if endpoint in SHARED_SUPPLIER_ENDPOINTS or empresa["slug"] != "ija":
+                values.setdefault("empresa", empresa["slug"])
+        elif is_financeiro_legacy_endpoint(endpoint) and empresa["slug"] != "ija":
             values.setdefault("empresa", empresa["slug"])
 
     @bp.app_context_processor
