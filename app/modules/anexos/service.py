@@ -7,7 +7,7 @@ from app.shared.access import can_access_regiao, can_access_prefeitura
 from app.shared.uploads import get_upload_folder
 
 
-ALLOWED_ATTACHMENT_VIEW_TYPES = {"dev", "diretor", "admin", "operario", "visualizar", "covisa", "prefeitura_admin", "uvis", "regional"}
+ALLOWED_ATTACHMENT_VIEW_TYPES = {"dev", "diretor", "admin", "operario", "visualizar", "cioest", "covisa", "prefeitura_admin", "uvis", "regional"}
 ALLOWED_ATTACHMENT_EDIT_TYPES = {"dev", "diretor", "admin", "operario"}
 
 

@@ -7,7 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.exc import StaleDataError
 from app.extensions import db
 from app.models import RelatoSaude
-from app.shared.access import is_admin_global_user
+from app.shared.access import can_access_prefeitura
 from app.modules.portal_cidadao.routes import list_public_prefeituras
 from .service import STATUS, allowed, create_report, manager, scope, transition, units, filtered
 
@@ -99,7 +99,7 @@ def register_routes(bp):
         return private(render_template('relatos_saude/lista.html', pagination=page, status=STATUS,
             selected=selected, pending=pending,
             filters={k:v for k,v in request.args.items() if k in {'status','inicio','fim','prefeitura_id'}},
-            prefeituras=[p for p in list_public_prefeituras() if is_admin_global_user(current_user) or p.id == current_user.prefeitura_id] if manager(current_user) else [], can_export=allowed(current_user,'exportar')))
+            prefeituras=[p for p in list_public_prefeituras() if can_access_prefeitura(current_user, p.id)] if manager(current_user) else [], can_export=allowed(current_user,'exportar')))
 
     @bp.route('/relatos-saude/relatorio.pdf', endpoint='relatos_saude_pdf')
     @login_required

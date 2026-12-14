@@ -16,6 +16,7 @@ from app.modules.denuncias.service import can_access_denuncias
 from app.modules.dji_flight_logs.service import can_access_dji_logs, can_import_dji_logs
 from app.modules.feedback.service import can_access_feedback, can_open_support_ticket
 from app.modules.gestao_ti.catalog import PERMISSION_CODES, PROFILE_CODES
+from app.modules.solicitacoes.service import REQUEST_CREATE_TYPES
 from app.modules.painel_operacional.service import can_access_operational_panel
 from app.modules.relatorios.service import can_access_relatorios_menu, can_access_relatorio_coleta_imagens
 from app.shared.access import (
@@ -30,7 +31,6 @@ from app.shared.access import (
 MANAGEMENT_ROLES = GLOBAL_ADMIN_USER_TYPES | {"operario", "operador", "prefeitura_admin"} | VEICULOS_SUPERVISOR_USER_TYPES
 VEHICLE_MANAGEMENT_ROLES = GLOBAL_ADMIN_USER_TYPES | {"operario", "operador", "prefeitura_admin", "sup_veiculos"}
 DRONE_IMPORT_ROLES = GLOBAL_ADMIN_USER_TYPES | {"operario", "operador", "prefeitura_admin"}
-REQUEST_CREATE_ROLES = {"uvis", "dev", "diretor", "admin", "visualizar", "prefeitura_admin", "sup_veiculos", "sup_veiculo"}
 OPERATIONAL_ROLES = {"piloto", "equipe_oceano"}
 
 
@@ -61,7 +61,7 @@ def current_rules(profile_code):
         operational_os = operational or role in VEICULOS_SUPERVISOR_USER_TYPES
         if administrative or role in {"uvis", "equipe_uvis"}:
             allow("prefeitura.solicitacoes", "consultar")
-        if role in REQUEST_CREATE_ROLES:
+        if role in REQUEST_CREATE_TYPES:
             allow("prefeitura.solicitacoes", "criar")
         if editable:
             allow("prefeitura.solicitacoes", "editar aprovar cancelar")
@@ -97,7 +97,7 @@ def current_rules(profile_code):
             allow("prefeitura.equipes", "consultar criar editar excluir")
             allow("prefeitura.equipamentos", "consultar criar editar excluir")
             allow("prefeitura.equipamentos", "exportar")
-        elif role in {"regional", "visualizar", "uvis"}:
+        elif role in {"regional", "visualizar", "cioest", "uvis"}:
             allow("prefeitura.equipes", "consultar")
         if editable or role == "uvis":
             allow("prefeitura.equipes", "atribuir")
@@ -115,11 +115,11 @@ def current_rules(profile_code):
             allow("prefeitura.mapas", "consultar")
         if role in VEHICLE_MANAGEMENT_ROLES:
             allow("prefeitura.veiculos", "consultar criar editar excluir corrigir exportar")
-        elif operational or role == "visualizar":
+        elif operational or role in {"visualizar", "cioest"}:
             allow("prefeitura.veiculos", "consultar")
         if operational or role == "sup_veiculos":
             allow("prefeitura.veiculos", "operar")
-        if role in {"dev", "diretor", "admin", "operario", "operador", "prefeitura_admin", "sup_veiculos", "sup_veiculo", "visualizar"}:
+        if role in {"dev", "diretor", "admin", "operario", "operador", "prefeitura_admin", "sup_veiculos", "sup_veiculo", "visualizar", "cioest"}:
             allow("prefeitura.logs_veiculos", "consultar exportar")
         if role in {"dev", "diretor", "admin", "sup_veiculos"}:
             allow("prefeitura.logs_veiculos", "corrigir")

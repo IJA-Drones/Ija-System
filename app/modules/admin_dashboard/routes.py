@@ -35,7 +35,9 @@ from app.modules.admin_dashboard.service import (
     get_google_maps_key,
     save_admin_attachment,
 )
-from app.shared.access import apply_regiao_scope, apply_solicitacao_prefeitura_scope
+from app.shared.access import (
+    apply_regiao_scope, apply_solicitacao_prefeitura_scope, can_access_municipal_export, cioest_export_scope,
+)
 from app.shared.os_history_filters import get_os_history_filters
 from app.shared.query_filters import get_multi_values, multi_value_to_query, query_args_without_page, paginate_available_page
 from app.shared.redirects import redirect_back
@@ -144,6 +146,7 @@ def _create_historico_os_pdf_job(user, args):
     job = {
         "id": job_id,
         "user_id": int(user.id),
+        "cioest_prefeituras": cioest_export_scope(user),
         "args": args_payload,
         "status": "queued",
         "progress": 0,
@@ -186,8 +189,8 @@ def _run_historico_os_pdf_job(app, job_id):
                 error=None,
             )
             user = Usuario.query.get(job["user_id"])
-            if not user:
-                raise RuntimeError("Usuario da exportacao nao foi encontrado.")
+            if not can_access_municipal_export(user, job):
+                raise RuntimeError("O acesso municipal da exportação mudou. Gere um novo arquivo.")
 
             args = MultiDict(job.get("args") or {})
             filtro_tipo_os = "piloto"
@@ -669,7 +672,7 @@ def register_routes(bp):
             return jsonify({"success": False, "error": "Acesso restrito."}), 403
 
         job = _get_historico_os_pdf_job(job_id)
-        if not job or int(job.get("user_id") or 0) != int(current_user.id):
+        if not can_access_municipal_export(current_user, job):
             return jsonify({"success": False, "error": "Exportacao nao encontrada."}), 404
 
         return jsonify(_historico_os_pdf_job_json(job))
@@ -686,7 +689,7 @@ def register_routes(bp):
             return redirect(url_for("main.dashboard"))
 
         job = _get_historico_os_pdf_job(job_id)
-        if not job or int(job.get("user_id") or 0) != int(current_user.id):
+        if not can_access_municipal_export(current_user, job):
             flash("Exportacao nao encontrada.", "warning")
             return redirect(url_for("main.admin_historico_os"))
 

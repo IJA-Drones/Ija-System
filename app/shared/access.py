@@ -7,6 +7,7 @@ from app.models import Solicitacao, Usuario
 REGIONAL_USER_TYPE = "regional"
 COVISA_LEGACY_USER_TYPE = "visualizar"
 COVISA_USER_TYPE = "covisa"
+CIOEST_USER_TYPE = "cioest"
 COVISA_REGIAO = "COVISA"
 PREFEITURA_ADMIN_USER_TYPE = "prefeitura_admin"
 FINANCEIRO_ADMIN_USER_TYPE = "financeiro_admin"
@@ -22,6 +23,7 @@ ADMIN_PANEL_VIEW_TYPES = {
     "visualizar",
     "visualizador",
     COVISA_USER_TYPE,
+    CIOEST_USER_TYPE,
     REGIONAL_USER_TYPE,
     PREFEITURA_ADMIN_USER_TYPE,
     *VEICULOS_SUPERVISOR_USER_TYPES,
@@ -61,7 +63,7 @@ def is_regional_user(user) -> bool:
 
 def is_covisa_user(user) -> bool:
     user_type = normalize_role(getattr(user, "tipo_usuario", None))
-    if user_type == COVISA_USER_TYPE:
+    if user_type in {COVISA_USER_TYPE, CIOEST_USER_TYPE}:
         return True
     return user_type == COVISA_LEGACY_USER_TYPE and get_user_regiao(user) == COVISA_REGIAO
 
@@ -114,6 +116,8 @@ def get_user_regiao(user) -> str:
 
 
 def get_user_prefeitura_id(user):
+    if normalize_role(getattr(user, "tipo_usuario", None)) == CIOEST_USER_TYPE:
+        return None
     value = getattr(user, "prefeitura_id", None)
     if value is not None:
         return value
@@ -126,12 +130,32 @@ def get_user_prefeitura_id(user):
     return None
 
 
+def get_user_prefeitura_ids(user):
+    if normalize_role(getattr(user, "tipo_usuario", None)) == CIOEST_USER_TYPE:
+        return tuple(p.id for p in getattr(user, "prefeituras_cioest", ()) if p.ativa)
+    prefeitura_id = get_user_prefeitura_id(user)
+    return (prefeitura_id,) if prefeitura_id is not None else ()
+
+
 def can_access_prefeitura(user, prefeitura_id):
     """A capability grants an action, never access to another municipality."""
     if is_admin_global_user(user):
         return True
-    tenant = get_user_prefeitura_id(user)
-    return tenant is not None and prefeitura_id == tenant
+    return prefeitura_id in get_user_prefeitura_ids(user)
+
+
+def cioest_export_scope(user):
+    if normalize_role(getattr(user, "tipo_usuario", None)) == CIOEST_USER_TYPE:
+        return sorted(get_user_prefeitura_ids(user))
+    return None
+
+
+def can_access_municipal_export(user, job):
+    # A saved file can contain records from before a change to the user's links.
+    return bool(
+        user and job and int(job.get("user_id") or 0) == int(user.id)
+        and job.get("cioest_prefeituras") == cioest_export_scope(user)
+    )
 
 
 def resolve_linked_prefeitura(prefeitura_id, parent):
@@ -158,6 +182,14 @@ def register_prefeitura_write_security(bp):
             return None
         options = route_options(request.endpoint, request.method, request.args) or ()
         if any(code.startswith(("prefeitura.", "sistema.estoque.")) for code in options):
+            # These handlers resolve a municipality from a scoped record or an
+            # explicit selection and check it before writing.
+            if (current_user.tipo_usuario == CIOEST_USER_TYPE and request.endpoint in {
+                "main.novo", "main.configuracoes_documentos", "main.configuracoes_contatos",
+                "main.configuracoes_email", "main.denuncia_encaminhar_coordenadoria",
+                "main.denuncia_arquivar", "main.relatos_saude_detalhe",
+            } and get_user_prefeitura_ids(current_user)):
+                return None
             if get_user_prefeitura_id(current_user) is None:
                 return _render_error(403, "Prefeitura não vinculada",
                     "Sua conta precisa estar vinculada a uma prefeitura para salvar dados. "
@@ -212,6 +244,8 @@ def apply_prefeitura_scope(query, user, column):
     from flask import g, has_request_context
     empresa = getattr(g, "financeiro_empresa", None) if has_request_context() else None
     if empresa and empresa.get("prefeitura_id") is not None:
+        if normalize_role(getattr(user, "tipo_usuario", None)) == CIOEST_USER_TYPE and not can_access_prefeitura(user, empresa["prefeitura_id"]):
+            return query.filter(false())
         return query.filter(column == empresa["prefeitura_id"])
     if empresa and empresa.get("slug") == "ija":
         # IJA includes its legacy municipal records, but other companies own their
@@ -264,8 +298,8 @@ def apply_prefeitura_scope(query, user, column):
             query = query.filter(model.equipe_agro_id == team) if team else query.filter(false())
         elif model is not None and model.__name__ == "EquipeAgro":
             query = query.filter(model.id == team) if team else query.filter(false())
-    prefeitura_id = get_user_prefeitura_id(user)
-    if prefeitura_id is None:
+    prefeitura_ids = get_user_prefeitura_ids(user)
+    if not prefeitura_ids:
         # Corporate finance has a separate scope. Municipal accounts without
         # a tenant must not silently inherit access to every municipality.
         model = getattr(column, "class_", None)
@@ -280,21 +314,25 @@ def apply_prefeitura_scope(query, user, column):
     if model is not None and issubclass(model, Equipamentos):
         # Legacy equipment may inherit a municipality from its registered team.
         # An explicit, conflicting municipality always wins and is denied.
-        inherited_team = model.equipe.has(Equipe.prefeitura_id == prefeitura_id)
+        inherited_team = model.equipe.has(Equipe.prefeitura_id.in_(prefeitura_ids))
         if model is Equipamentos or issubclass(model, (Baterias, ControlesRemotos)):
             # A legacy battery without its own allocation follows its registered
             # drone. Explicit municipality/team assignments never get overridden.
             inherited_drone = _drone_link_scope(model,
-                (Drones.prefeitura_id == prefeitura_id) | (
+                Drones.prefeitura_id.in_(prefeitura_ids) | (
                     Drones.prefeitura_id.is_(None)
-                    & Drones.equipe.has(Equipe.prefeitura_id == prefeitura_id)
+                    & Drones.equipe.has(Equipe.prefeitura_id.in_(prefeitura_ids))
                 )
             )
             inherited_team = inherited_team | (model.equipe_id.is_(None) & inherited_drone)
-        return query.filter((column == prefeitura_id) | (column.is_(None) & inherited_team))
+        return query.filter(column.in_(prefeitura_ids) | (column.is_(None) & inherited_team))
     if empresa and empresa.get("slug") == "ija":
-        return query.filter(column == empresa.get("prefeitura_ija_do_usuario", prefeitura_id))
-    return query.filter(column == prefeitura_id)
+        if role != CIOEST_USER_TYPE:
+            return query.filter(column == empresa.get("prefeitura_ija_do_usuario", prefeitura_ids[0]))
+        prefeitura_ija = empresa.get("prefeitura_ija_do_usuario")
+        if prefeitura_ija is not None:
+            query = query.filter(column == prefeitura_ija)
+    return query.filter(column.in_(prefeitura_ids))
 
 
 def apply_solicitacao_prefeitura_scope(query, user):

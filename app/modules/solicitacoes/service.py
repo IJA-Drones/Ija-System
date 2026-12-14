@@ -11,7 +11,10 @@ from app.clients.google_maps_client import reverse_geocode_lat_lng_google_detail
 
 from app.extensions import db
 from app.models import Solicitacao, Usuario
-from app.shared.access import apply_prefeitura_scope, apply_solicitacao_prefeitura_scope, can_access_prefeitura, is_admin_global_user
+from app.shared.access import (
+    CIOEST_USER_TYPE, apply_prefeitura_scope, apply_solicitacao_prefeitura_scope,
+    can_access_prefeitura, is_admin_global_user,
+)
 from app.shared.geofencing import detectar_area_restrita
 from app.shared.place_id import resolve_google_place_id_for_address
 from app.shared.solicitacao_focos import (
@@ -24,6 +27,8 @@ from app.shared.solicitacao_focos import (
 )
 
 QUADRA_TIPO_OPERACAO = "Tratamento e monitoramento de quadra"
+REQUEST_UVIS_SELECTION_TYPES = {"dev", "diretor", "admin", "visualizar", "prefeitura_admin", CIOEST_USER_TYPE}
+REQUEST_CREATE_TYPES = REQUEST_UVIS_SELECTION_TYPES | {"uvis", "sup_veiculos", "sup_veiculo"}
 
 def is_solicitacao_quadra(pedido):
     return same_normalized(pedido.foco, "QUADRA")
@@ -70,7 +75,7 @@ class SolicitacaoAccessError(Exception):
 def can_use_custom_visit_other(user) -> bool:
     tipo_usuario = (getattr(user, "tipo_usuario", None) or "").strip().lower()
     regiao = (getattr(user, "regiao", None) or "").strip().upper()
-    return tipo_usuario in {"dev", "diretor", "admin"} or (tipo_usuario != "uvis" and regiao == "COVISA")
+    return tipo_usuario in {"dev", "diretor", "admin", CIOEST_USER_TYPE} or (tipo_usuario != "uvis" and regiao == "COVISA")
 
 
 def _clean_empty_marker(value):
@@ -217,16 +222,14 @@ def find_solicitacao_bloqueada_por_place_id(place_id, prefeitura_id=None, endere
 
 
 def resolve_prefeitura_id_para_bloqueio(user, uvis_responsavel_id=None):
-    if getattr(user, "tipo_usuario", None) in ["dev", "diretor", "admin", "visualizar", "prefeitura_admin"]:
+    fallback = None if user.tipo_usuario == CIOEST_USER_TYPE else getattr(user, "prefeitura_id", None)
+    if user.tipo_usuario in REQUEST_UVIS_SELECTION_TYPES:
         if uvis_responsavel_id:
             uvis = Usuario.query.filter_by(id=uvis_responsavel_id, tipo_usuario="uvis").first()
-            if not uvis:
-                return getattr(user, "prefeitura_id", None)
-            if not can_access_prefeitura(user, uvis.prefeitura_id):
-                return getattr(user, "prefeitura_id", None)
-            return uvis.prefeitura_id or getattr(user, "prefeitura_id", None)
+            if uvis and can_access_prefeitura(user, uvis.prefeitura_id):
+                return uvis.prefeitura_id or fallback
 
-    return getattr(user, "prefeitura_id", None)
+    return fallback
 
 
 def contar_solicitacoes_uvis_no_limite_diario(uvis_id, data_referencia=None, excluir_solicitacao_id=None):
@@ -260,7 +263,7 @@ def validar_limite_diario_solicitacoes_uvis(uvis_id, data_referencia=None, exclu
 def build_novo_cadastro_context(user, google_maps_key):
     from app.shared.municipality_visibility import visible_prefeitura_links
     uvis_lista = []
-    if user.tipo_usuario in ["dev", "diretor", "admin", "visualizar", "prefeitura_admin"]:
+    if user.tipo_usuario in REQUEST_UVIS_SELECTION_TYPES:
         query = Usuario.query.filter_by(tipo_usuario="uvis")
         query = visible_prefeitura_links(query, Usuario.prefeitura_id)
         query = apply_prefeitura_scope(query, user, Usuario.prefeitura_id)
@@ -270,6 +273,7 @@ def build_novo_cadastro_context(user, google_maps_key):
         "hoje": date.today().isoformat(),
         "google_maps_key": google_maps_key,
         "uvis_lista": uvis_lista,
+        "seleciona_uvis": user.tipo_usuario in REQUEST_UVIS_SELECTION_TYPES,
         "allow_custom_visit_other": can_use_custom_visit_other(user),
         "solicitacao_tipo_visita_opcoes": get_tipo_visita_opcoes(can_use_custom_visit_other(user)),
         "form_values": {},
@@ -339,7 +343,7 @@ def create_nova_solicitacao(user, form_data, *, commit=True):
     if not distrito_administrativo:
         raise NovoCadastroValidationError("Por favor, informe o DA (Distrito).")
 
-    if user.tipo_usuario in ["dev", "diretor", "admin", "visualizar", "prefeitura_admin"]:
+    if user.tipo_usuario in REQUEST_UVIS_SELECTION_TYPES:
         uvis_id_final = form_data.get("uvis_responsavel_id")
         if not uvis_id_final:
             raise NovoCadastroValidationError("Por favor, selecione a UVIS responsavel.")
@@ -347,7 +351,7 @@ def create_nova_solicitacao(user, form_data, *, commit=True):
         if not uvis:
             raise NovoCadastroValidationError("UVIS selecionada nao encontrada.")
         if not can_access_prefeitura(user, uvis.prefeitura_id):
-            raise NovoCadastroValidationError("Essa UVIS nao pertence a sua prefeitura.", category="danger")
+            raise NovoCadastroValidationError("Essa UVIS não pertence a uma prefeitura vinculada à sua conta.", category="danger")
         prefeitura_id_final = uvis.prefeitura_id or getattr(user, "prefeitura_id", None)
     else:
         uvis_id_final = user.id

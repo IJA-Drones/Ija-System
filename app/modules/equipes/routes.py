@@ -212,7 +212,7 @@ def register_routes(bp):
         )
 
         if export == "xlsx":
-            if not route_access(current_user, tipo in ['dev', 'diretor', 'admin', 'visualizar', 'prefeitura_admin']):
+            if not route_access(current_user, tipo in ['dev', 'diretor', 'admin', 'visualizar', 'cioest', 'prefeitura_admin']):
                 abort(403)
 
             output, filename = build_equipes_export(query.all())

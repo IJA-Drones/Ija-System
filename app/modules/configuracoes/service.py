@@ -13,9 +13,9 @@ from werkzeug.datastructures import FileStorage
 from werkzeug.utils import secure_filename
 
 from app.extensions import db
-from app.models import Prefeitura, PrefeituraDocumentoConfig, PrefeituraDocumentoHistorico, Usuario
+from app.models import Prefeitura, PrefeituraDocumentoConfig, PrefeituraDocumentoHistorico
 from app.modules.gestao_ti.permissions import has_permission
-from app.shared.access import is_covisa_user, is_dev_user
+from app.shared.access import get_user_prefeitura_ids, is_covisa_user, is_dev_user
 from app.shared.skybox import SkyboxError, delete_skybox_file, is_skybox_path, skybox_enabled, upload_file_to_skybox
 
 
@@ -51,7 +51,7 @@ def prefeituras_permitidas(user):
     query = Prefeitura.query
     if not can_view_all_settings(user):
         # Use the persisted account association, never a posted municipality.
-        query = query.join(Usuario, Usuario.prefeitura_id == Prefeitura.id).filter(Usuario.id == user.id)
+        query = query.filter(Prefeitura.id.in_(get_user_prefeitura_ids(user)))
     return query.order_by(Prefeitura.nome, Prefeitura.id)
 
 

@@ -32,6 +32,13 @@ class LoginEvento(db.Model):
     motivo = db.Column(db.String(500))
 
 
+cioest_prefeituras = db.Table(
+    "cioest_prefeituras",
+    db.Column("usuario_id", db.Integer, db.ForeignKey("usuarios.id", ondelete="CASCADE"), primary_key=True),
+    db.Column("prefeitura_id", db.Integer, db.ForeignKey("prefeituras.id"), primary_key=True, index=True),
+)
+
+
 class Prefeitura(db.Model):
     __tablename__ = "prefeituras"
 
@@ -220,6 +227,10 @@ class Usuario(UserMixin, db.Model):
         lazy="joined"
     )
     prefeitura = db.relationship("Prefeitura", back_populates="usuarios", lazy="joined")
+    prefeituras_cioest = db.relationship(
+        "Prefeitura", secondary=cioest_prefeituras, order_by="Prefeitura.nome",
+        backref=db.backref("usuarios_cioest", passive_deletes="all"),
+    )
 
     __table_args__ = (
         # evita duas contas de login para a mesma equipe da mesma uvis

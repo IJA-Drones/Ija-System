@@ -10,6 +10,7 @@ from flask_login import current_user, login_required
 from app.shared.redirects import get_safe_return_url
 
 from app.modules.solicitacoes.service import (
+    REQUEST_CREATE_TYPES,
     NovoCadastroValidationError,
     build_novo_cadastro_context,
     build_novo_cadastro_context_with_form,
@@ -64,7 +65,7 @@ def register_routes(bp):
     @bp.route("/novo_cadastro", methods=["GET", "POST"], endpoint="novo")
     @login_required
     def novo():
-        if not route_access(current_user, getattr(current_user, 'tipo_usuario', None) in {'uvis', 'dev', 'diretor', 'admin', 'visualizar', 'prefeitura_admin', 'sup_veiculos', 'sup_veiculo'}):
+        if not route_access(current_user, current_user.tipo_usuario in REQUEST_CREATE_TYPES):
             flash("Seu perfil nao possui permissao para criar solicitacoes.", "warning")
             return redirect(url_for("main.dashboard"))
 
