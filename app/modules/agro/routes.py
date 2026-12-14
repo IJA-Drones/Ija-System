@@ -4037,6 +4037,7 @@ def register_routes(bp):
         return render_template("admin_agro.html", **context)
 
     @bp.route("/agro/financeiro", endpoint="agro_financeiro_dashboard")
+    @bp.route("/financeiro/painel", endpoint="agro_financeiro_dashboard")
     @login_required
     def agro_financeiro_dashboard():
         _require_agro_access()
@@ -4044,6 +4045,7 @@ def register_routes(bp):
         return render_template("agro_financeiro_dashboard.html", **context)
 
     @bp.route("/agro/financeiro/categorias", methods=["GET"], endpoint="agro_financeiro_categorias_listar")
+    @bp.route("/financeiro/categorias", methods=["GET"], endpoint="agro_financeiro_categorias_listar")
     @login_required
     def agro_financeiro_categorias_listar():
         _require_agro_access()
@@ -4098,6 +4100,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/financeiro/categorias/cadastrar", methods=["GET", "POST"], endpoint="agro_financeiro_categoria_nova")
+    @bp.route("/financeiro/categorias/cadastrar", methods=["GET", "POST"], endpoint="agro_financeiro_categoria_nova")
     @login_required
     def agro_financeiro_categoria_nova():
         _require_agro_access()
@@ -4136,6 +4139,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/financeiro/categorias/<int:subcategoria_id>/editar", methods=["GET", "POST"], endpoint="agro_financeiro_categoria_editar")
+    @bp.route("/financeiro/categorias/<int:subcategoria_id>/editar", methods=["GET", "POST"], endpoint="agro_financeiro_categoria_editar")
     @login_required
     def agro_financeiro_categoria_editar(subcategoria_id):
         _require_agro_access()
@@ -4202,6 +4206,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/financeiro/categorias/<int:subcategoria_id>/alternar", methods=["POST"], endpoint="agro_financeiro_categoria_alternar")
+    @bp.route("/financeiro/categorias/<int:subcategoria_id>/alternar", methods=["POST"], endpoint="agro_financeiro_categoria_alternar")
     @login_required
     def agro_financeiro_categoria_alternar(subcategoria_id):
         _require_agro_access()
@@ -4222,6 +4227,7 @@ def register_routes(bp):
         return _redirect_back_to_agro("main.agro_financeiro_categorias_listar")
 
     @bp.route("/agro/bancos", methods=["GET"], endpoint="agro_bancos_listar")
+    @bp.route("/financeiro/bancos", methods=["GET"], endpoint="agro_bancos_listar")
     @login_required
     def agro_bancos_listar():
         _require_agro_access()
@@ -4240,6 +4246,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/bancos/conciliacao", methods=["GET"], endpoint="agro_bancos_conciliacao")
+    @bp.route("/financeiro/bancos/conciliacao", methods=["GET"], endpoint="agro_bancos_conciliacao")
     @login_required
     def agro_bancos_conciliacao():
         _require_agro_access()
@@ -4345,6 +4352,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/bancos/cadastrar", methods=["GET", "POST"], endpoint="agro_banco_novo")
+    @bp.route("/financeiro/bancos/cadastrar", methods=["GET", "POST"], endpoint="agro_banco_novo")
     @login_required
     def agro_banco_novo():
         _require_agro_finance_edit()
@@ -4392,6 +4400,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/bancos/<int:banco_id>/editar", methods=["GET", "POST"], endpoint="agro_banco_editar")
+    @bp.route("/financeiro/bancos/<int:banco_id>/editar", methods=["GET", "POST"], endpoint="agro_banco_editar")
     @login_required
     def agro_banco_editar(banco_id):
         _require_agro_finance_edit()
@@ -4433,6 +4442,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/bancos/<int:banco_id>/deletar", methods=["POST"], endpoint="agro_banco_deletar")
+    @bp.route("/financeiro/bancos/<int:banco_id>/deletar", methods=["POST"], endpoint="agro_banco_deletar")
     @login_required
     def agro_banco_deletar(banco_id):
         _require_agro_finance_edit()
@@ -4448,6 +4458,7 @@ def register_routes(bp):
         return _redirect_back_to_agro("main.agro_bancos_listar")
 
     @bp.route("/agro/relatorios/fluxo-caixa/excel", methods=["GET"], endpoint="agro_fluxo_caixa_exportar_excel")
+    @bp.route("/financeiro/relatorios/fluxo-caixa/excel", methods=["GET"], endpoint="agro_fluxo_caixa_exportar_excel")
     @login_required
     def agro_fluxo_caixa_exportar_excel():
         _require_agro_access()
@@ -4615,7 +4626,8 @@ def register_routes(bp):
         flash("Cliente removido com sucesso.", "success")
         return _redirect_clientes_agro()
 
-    @bp.route("/agro/fornecedores", methods=["GET"], endpoint="agro_fornecedores_listar")
+    @bp.route("/financeiro/fornecedores", methods=["GET"], defaults={"_financeiro": True}, endpoint="agro_fornecedores_listar")
+    @bp.route("/agro/fornecedores", methods=["GET"], defaults={"_financeiro": False}, endpoint="agro_fornecedores_listar")
     @login_required
     def agro_fornecedores_listar():
         _require_agro_access()
@@ -4640,7 +4652,8 @@ def register_routes(bp):
             is_editable=can_edit_agro_fornecedores(current_user),
         )
 
-    @bp.route("/agro/fornecedores/cadastrar", methods=["GET", "POST"], endpoint="agro_fornecedor_novo")
+    @bp.route("/financeiro/fornecedores/cadastrar", methods=["GET", "POST"], defaults={"_financeiro": True}, endpoint="agro_fornecedor_novo")
+    @bp.route("/agro/fornecedores/cadastrar", methods=["GET", "POST"], defaults={"_financeiro": False}, endpoint="agro_fornecedor_novo")
     @login_required
     def agro_fornecedor_novo():
         _require_agro_fornecedor_edit()
@@ -4675,7 +4688,8 @@ def register_routes(bp):
 
         return render_template("agro_fornecedor_form.html", form=form, errors=errors, modo="novo")
 
-    @bp.route("/agro/fornecedores/<int:fornecedor_id>/editar", methods=["GET", "POST"], endpoint="agro_fornecedor_editar")
+    @bp.route("/financeiro/fornecedores/<int:fornecedor_id>/editar", methods=["GET", "POST"], defaults={"_financeiro": True}, endpoint="agro_fornecedor_editar")
+    @bp.route("/agro/fornecedores/<int:fornecedor_id>/editar", methods=["GET", "POST"], defaults={"_financeiro": False}, endpoint="agro_fornecedor_editar")
     @login_required
     def agro_fornecedor_editar(fornecedor_id):
         _require_agro_fornecedor_edit()
@@ -4726,7 +4740,8 @@ def register_routes(bp):
         }
         return render_template("agro_fornecedor_form.html", form=form, errors=errors, modo="editar", fornecedor=fornecedor)
 
-    @bp.route("/agro/fornecedores/<int:fornecedor_id>/deletar", methods=["POST"], endpoint="agro_fornecedor_deletar")
+    @bp.route("/financeiro/fornecedores/<int:fornecedor_id>/deletar", methods=["POST"], defaults={"_financeiro": True}, endpoint="agro_fornecedor_deletar")
+    @bp.route("/agro/fornecedores/<int:fornecedor_id>/deletar", methods=["POST"], defaults={"_financeiro": False}, endpoint="agro_fornecedor_deletar")
     @login_required
     def agro_fornecedor_deletar(fornecedor_id):
         _require_agro_fornecedor_edit()
@@ -5442,6 +5457,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/contratos/comprovantes", methods=["GET"], endpoint="agro_contratos_comprovantes")
+    @bp.route("/financeiro/contratos/comprovantes", methods=["GET"], endpoint="agro_contratos_comprovantes")
     @login_required
     def agro_contratos_comprovantes():
         _require_agro_access()
@@ -5473,6 +5489,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/financeiro/contas", methods=["GET"], endpoint="agro_financeiro_contas")
+    @bp.route("/financeiro/contas", methods=["GET"], endpoint="agro_financeiro_contas")
     @login_required
     def agro_financeiro_contas():
         _require_agro_access()
@@ -5491,6 +5508,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/financeiro/relatorio-geral", methods=["GET"], endpoint="agro_relatorio_contas_geral")
+    @bp.route("/financeiro/relatorio-geral", methods=["GET"], endpoint="agro_relatorio_contas_geral")
     @login_required
     def agro_relatorio_contas_geral():
         _require_agro_access()
@@ -5515,6 +5533,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/financeiro/relatorio-geral/excel", methods=["GET"], endpoint="agro_relatorio_contas_geral_excel")
+    @bp.route("/financeiro/relatorio-geral/excel", methods=["GET"], endpoint="agro_relatorio_contas_geral_excel")
     @login_required
     def agro_relatorio_contas_geral_excel():
         _require_agro_access()
@@ -5534,6 +5553,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/financeiro/relatorio-geral/pdf", methods=["GET"], endpoint="agro_relatorio_contas_geral_pdf")
+    @bp.route("/financeiro/relatorio-geral/pdf", methods=["GET"], endpoint="agro_relatorio_contas_geral_pdf")
     @login_required
     def agro_relatorio_contas_geral_pdf():
         _require_agro_access()
@@ -5553,6 +5573,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/financeiro/contas-receber", methods=["GET"], endpoint="agro_contas_receber_listar")
+    @bp.route("/financeiro/contas-receber", methods=["GET"], endpoint="agro_contas_receber_listar")
     @login_required
     def agro_contas_receber_listar():
         _require_agro_access()
@@ -5599,6 +5620,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/financeiro/contas-pagar", methods=["GET"], endpoint="agro_contas_pagar_listar")
+    @bp.route("/financeiro/contas-pagar", methods=["GET"], endpoint="agro_contas_pagar_listar")
     @login_required
     def agro_contas_pagar_listar():
         _require_agro_access()
@@ -5642,7 +5664,7 @@ def register_routes(bp):
             can_manage_competencias=can_manage_agro_finance_settings(current_user),
         )
 
-    @bp.route("/agro/financeiro", methods=["GET"], endpoint="agro_financeiro_listar")
+    @bp.route("/financeiro/lancamentos", methods=["GET"], endpoint="agro_financeiro_listar")
     @login_required
     def agro_financeiro_listar():
         _require_agro_access()
@@ -5686,6 +5708,7 @@ def register_routes(bp):
         )
 
     @bp.get("/agro/financeiro/competencias/consultar", endpoint="agro_financeiro_competencias_consultar")
+    @bp.get("/financeiro/competencias/consultar", endpoint="agro_financeiro_competencias_consultar")
     @login_required
     def agro_financeiro_competencias_consultar():
         _require_agro_finance_edit()
@@ -5704,6 +5727,7 @@ def register_routes(bp):
         return jsonify(hoje=date.today().isoformat(), competencias=liberadas)
 
     @bp.route("/agro/financeiro/configuracoes", methods=["GET"], endpoint="agro_financeiro_configuracoes")
+    @bp.route("/financeiro/configuracoes", methods=["GET"], endpoint="agro_financeiro_configuracoes")
     @login_required
     def agro_financeiro_configuracoes():
         _require_agro_access()
@@ -5722,6 +5746,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/financeiro/configuracoes", methods=["POST"], endpoint="agro_financeiro_configuracoes_salvar")
+    @bp.route("/financeiro/configuracoes", methods=["POST"], endpoint="agro_financeiro_configuracoes_salvar")
     @login_required
     def agro_financeiro_configuracoes_salvar():
         _require_agro_access()
@@ -5756,6 +5781,7 @@ def register_routes(bp):
         return redirect(url_for("main.agro_financeiro_configuracoes", secao="competencias"))
 
     @bp.route("/agro/financeiro/cadastrar", methods=["GET", "POST"], endpoint="agro_financeiro_novo")
+    @bp.route("/financeiro/cadastrar", methods=["GET", "POST"], endpoint="agro_financeiro_novo")
     @login_required
     def agro_financeiro_novo():
         _require_agro_finance_edit()
@@ -5878,6 +5904,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/financeiro/<int:lancamento_id>/editar", methods=["GET", "POST"], endpoint="agro_financeiro_editar")
+    @bp.route("/financeiro/<int:lancamento_id>/editar", methods=["GET", "POST"], endpoint="agro_financeiro_editar")
     @login_required
     def agro_financeiro_editar(lancamento_id):
         _require_agro_finance_edit()
@@ -6008,6 +6035,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/financeiro/<int:lancamento_id>/receber", methods=["GET", "POST"], endpoint="agro_financeiro_receber_os_concluida")
+    @bp.route("/financeiro/<int:lancamento_id>/receber", methods=["GET", "POST"], endpoint="agro_financeiro_receber_os_concluida")
     @login_required
     def agro_financeiro_receber_os_concluida(lancamento_id):
         if request.method == "POST":
@@ -6084,6 +6112,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/financeiro/<int:lancamento_id>/deletar", methods=["POST"], endpoint="agro_financeiro_deletar")
+    @bp.route("/financeiro/<int:lancamento_id>/deletar", methods=["POST"], endpoint="agro_financeiro_deletar")
     @login_required
     def agro_financeiro_deletar(lancamento_id):
         _require_agro_finance_edit()
@@ -6110,7 +6139,11 @@ def register_routes(bp):
 
     @bp.route("/agro/financeiro/entradas/<int:lancamento_id>/receber", methods=["GET", "POST"],
               endpoint="agro_financeiro_entrada_receber")
+    @bp.route("/financeiro/entradas/<int:lancamento_id>/receber", methods=["GET", "POST"],
+              endpoint="agro_financeiro_entrada_receber")
     @bp.route("/agro/financeiro/saidas/<int:lancamento_id>/pagar", methods=["GET", "POST"],
+              endpoint="agro_financeiro_saida_pagar")
+    @bp.route("/financeiro/saidas/<int:lancamento_id>/pagar", methods=["GET", "POST"],
               endpoint="agro_financeiro_saida_pagar")
     @login_required
     def agro_financeiro_baixar_manual(lancamento_id):
@@ -6183,6 +6216,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/financeiro/entradas", methods=["GET"], endpoint="agro_financeiro_entrada_listar")
+    @bp.route("/financeiro/entradas", methods=["GET"], endpoint="agro_financeiro_entrada_listar")
     @login_required
     def agro_financeiro_entrada_listar():
         _require_agro_access()
@@ -6210,6 +6244,7 @@ def register_routes(bp):
         return redirect(url_for("main.agro_contas_receber_listar", **redirect_args))
 
     @bp.route("/agro/financeiro/entradas/cadastrar", methods=["GET", "POST"], endpoint="agro_financeiro_entrada_novo")
+    @bp.route("/financeiro/entradas/cadastrar", methods=["GET", "POST"], endpoint="agro_financeiro_entrada_novo")
     @login_required
     def agro_financeiro_entrada_novo():
         _require_agro_finance_edit()
@@ -6335,6 +6370,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/financeiro/entradas/<int:lancamento_id>/editar", methods=["GET", "POST"], endpoint="agro_financeiro_entrada_editar")
+    @bp.route("/financeiro/entradas/<int:lancamento_id>/editar", methods=["GET", "POST"], endpoint="agro_financeiro_entrada_editar")
     @login_required
     def agro_financeiro_entrada_editar(lancamento_id):
         _require_agro_finance_edit()
@@ -6442,6 +6478,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/financeiro/entradas/<int:lancamento_id>/deletar", methods=["POST"], endpoint="agro_financeiro_entrada_deletar")
+    @bp.route("/financeiro/entradas/<int:lancamento_id>/deletar", methods=["POST"], endpoint="agro_financeiro_entrada_deletar")
     @login_required
     def agro_financeiro_entrada_deletar(lancamento_id):
         _require_agro_finance_edit()
@@ -6470,6 +6507,7 @@ def register_routes(bp):
         return _redirect_back_to_agro("main.agro_contas_receber_listar")
 
     @bp.route("/agro/financeiro/saidas", methods=["GET"], endpoint="agro_financeiro_saida_listar")
+    @bp.route("/financeiro/saidas", methods=["GET"], endpoint="agro_financeiro_saida_listar")
     @login_required
     def agro_financeiro_saida_listar():
         _require_agro_access()
@@ -6500,6 +6538,7 @@ def register_routes(bp):
         return redirect(url_for("main.agro_contas_pagar_listar", **redirect_args))
 
     @bp.route("/agro/financeiro/saidas/cadastrar", methods=["GET", "POST"], endpoint="agro_financeiro_saida_novo")
+    @bp.route("/financeiro/saidas/cadastrar", methods=["GET", "POST"], endpoint="agro_financeiro_saida_novo")
     @login_required
     def agro_financeiro_saida_novo():
         _require_agro_finance_edit()
@@ -6636,6 +6675,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/financeiro/saidas/<int:lancamento_id>/editar", methods=["GET", "POST"], endpoint="agro_financeiro_saida_editar")
+    @bp.route("/financeiro/saidas/<int:lancamento_id>/editar", methods=["GET", "POST"], endpoint="agro_financeiro_saida_editar")
     @login_required
     def agro_financeiro_saida_editar(lancamento_id):
         _require_agro_finance_edit()
@@ -6755,6 +6795,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/financeiro/saidas/<int:lancamento_id>/deletar", methods=["POST"], endpoint="agro_financeiro_saida_deletar")
+    @bp.route("/financeiro/saidas/<int:lancamento_id>/deletar", methods=["POST"], endpoint="agro_financeiro_saida_deletar")
     @login_required
     def agro_financeiro_saida_deletar(lancamento_id):
         _require_agro_finance_edit()
@@ -6783,6 +6824,7 @@ def register_routes(bp):
         return _redirect_back_to_agro("main.agro_contas_pagar_listar")
 
     @bp.route("/agro/caixa", methods=["GET"], endpoint="agro_caixa_diario")
+    @bp.route("/financeiro/caixa", methods=["GET"], endpoint="agro_caixa_diario")
     @login_required
     def agro_caixa_diario():
         _require_agro_access()
@@ -6801,6 +6843,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/caixa/abrir", methods=["POST"], endpoint="agro_caixa_abrir")
+    @bp.route("/financeiro/caixa/abrir", methods=["POST"], endpoint="agro_caixa_abrir")
     @login_required
     def agro_caixa_abrir():
         _require_agro_finance_edit()
@@ -6852,6 +6895,7 @@ def register_routes(bp):
         return redirect(url_for("main.agro_caixa_diario", data_caixa=data_caixa.isoformat()))
 
     @bp.route("/agro/caixa/<int:caixa_id>/ajustar-saldo", methods=["POST"], endpoint="agro_caixa_ajustar_saldo")
+    @bp.route("/financeiro/caixa/<int:caixa_id>/ajustar-saldo", methods=["POST"], endpoint="agro_caixa_ajustar_saldo")
     @login_required
     def agro_caixa_ajustar_saldo(caixa_id):
         # Exige tanto administração financeira quanto operação do caixa.
@@ -6897,6 +6941,7 @@ def register_routes(bp):
         return redirect(destino)
 
     @bp.route("/agro/caixa/fechar", methods=["POST"], endpoint="agro_caixa_fechar")
+    @bp.route("/financeiro/caixa/fechar", methods=["POST"], endpoint="agro_caixa_fechar")
     @login_required
     def agro_caixa_fechar():
         _require_agro_finance_edit()
@@ -6982,28 +7027,32 @@ def register_routes(bp):
         flash("Contrato agro removido com sucesso.", "success")
         return _redirect_back_to_agro("main.agro_contratos_template")
 
-    @bp.route("/agro/contratos/<int:contrato_id>/comprovante-pagamento", methods=["POST"], endpoint="agro_contrato_comprovante_pagamento_upload")
+    @bp.route("/financeiro/contratos/<int:contrato_id>/comprovante-pagamento", methods=["POST"], defaults={"_financeiro": True}, endpoint="agro_contrato_comprovante_pagamento_upload")
+    @bp.route("/agro/contratos/<int:contrato_id>/comprovante-pagamento", methods=["POST"], defaults={"_financeiro": False}, endpoint="agro_contrato_comprovante_pagamento_upload")
     @login_required
     def agro_contrato_comprovante_pagamento_upload(contrato_id):
         _require_agro_payment_receipt_edit()
         contrato = _get_contrato_agro_or_404(contrato_id)
         uploaded_file = request.files.get("comprovante_pagamento")
+        destino = ("main.agro_contratos_comprovantes" if g.get("financeiro_empresa")
+                   else "main.agro_contratos_template")
 
         try:
             saved_name = save_contrato_payment_receipt(contrato, uploaded_file)
         except ValueError as exc:
             flash(str(exc), "warning")
-            return _redirect_back_to_agro("main.agro_contratos_template")
+            return _redirect_back_to_agro(destino)
 
         if not saved_name:
             flash("Selecione um comprovante de pagamento em PDF, JPG, JPEG ou JFIF.", "warning")
-            return _redirect_back_to_agro("main.agro_contratos_template")
+            return _redirect_back_to_agro(destino)
 
         db.session.commit()
         flash("Comprovante de pagamento enviado com sucesso.", "success")
-        return _redirect_back_to_agro("main.agro_contratos_template")
+        return _redirect_back_to_agro(destino)
 
-    @bp.route("/agro/contratos/<int:contrato_id>/comprovante-pagamento", methods=["GET"], endpoint="agro_contrato_comprovante_pagamento")
+    @bp.route("/financeiro/contratos/<int:contrato_id>/comprovante-pagamento", methods=["GET"], defaults={"_financeiro": True}, endpoint="agro_contrato_comprovante_pagamento")
+    @bp.route("/agro/contratos/<int:contrato_id>/comprovante-pagamento", methods=["GET"], defaults={"_financeiro": False}, endpoint="agro_contrato_comprovante_pagamento")
     @login_required
     def agro_contrato_comprovante_pagamento(contrato_id):
         _require_agro_access()
@@ -7020,20 +7069,24 @@ def register_routes(bp):
                 abort(404)
         return send_from_directory(upload_folder, rel, as_attachment=False, download_name=download_name)
 
-    @bp.route("/agro/contratos/<int:contrato_id>/comprovante-pagamento/remover", methods=["POST"], endpoint="agro_contrato_comprovante_pagamento_remover")
+    @bp.route("/financeiro/contratos/<int:contrato_id>/comprovante-pagamento/remover", methods=["POST"], defaults={"_financeiro": True}, endpoint="agro_contrato_comprovante_pagamento_remover")
+    @bp.route("/agro/contratos/<int:contrato_id>/comprovante-pagamento/remover", methods=["POST"], defaults={"_financeiro": False}, endpoint="agro_contrato_comprovante_pagamento_remover")
     @login_required
     def agro_contrato_comprovante_pagamento_remover(contrato_id):
         _require_agro_payment_receipt_edit()
         contrato = _get_contrato_agro_or_404(contrato_id)
+        destino = ("main.agro_contratos_comprovantes" if g.get("financeiro_empresa")
+                   else "main.agro_contratos_template")
         if not contrato.comprovante_pagamento_path:
             flash("Este contrato ainda nao possui comprovante de pagamento.", "info")
-            return _redirect_back_to_agro("main.agro_contratos_template")
+            return _redirect_back_to_agro(destino)
 
         remove_contrato_payment_receipt(contrato, commit=True)
         flash("Comprovante de pagamento removido com sucesso.", "success")
-        return _redirect_back_to_agro("main.agro_contratos_template")
+        return _redirect_back_to_agro(destino)
 
-    @bp.route("/agro/orcamentos/<int:orcamento_id>/anexo", endpoint="agro_orcamento_anexo")
+    @bp.route("/financeiro/orcamentos/<int:orcamento_id>/anexo", defaults={"_financeiro": True}, endpoint="agro_orcamento_anexo")
+    @bp.route("/agro/orcamentos/<int:orcamento_id>/anexo", defaults={"_financeiro": False}, endpoint="agro_orcamento_anexo")
     @login_required
     def agro_orcamento_anexo(orcamento_id):
         _require_agro_access()
@@ -7044,7 +7097,8 @@ def register_routes(bp):
             abort(404)
         return send_from_directory(upload_folder, rel, as_attachment=False, download_name=download_name)
 
-    @bp.route("/agro/orcamentos/<int:orcamento_id>/pdf", endpoint="agro_orcamento_pdf")
+    @bp.route("/financeiro/orcamentos/<int:orcamento_id>/pdf", defaults={"_financeiro": True}, endpoint="agro_orcamento_pdf")
+    @bp.route("/agro/orcamentos/<int:orcamento_id>/pdf", defaults={"_financeiro": False}, endpoint="agro_orcamento_pdf")
     @login_required
     def agro_orcamento_pdf(orcamento_id):
         _require_agro_access()
@@ -7060,7 +7114,8 @@ def register_routes(bp):
         filename = f"orcamento_agro_{orcamento.id}.pdf"
         return send_file(pdf, mimetype="application/pdf", as_attachment=False, download_name=filename)
 
-    @bp.route("/agro/orcamentos/<int:orcamento_id>/contrato/pdf", endpoint="agro_contrato_pdf")
+    @bp.route("/financeiro/orcamentos/<int:orcamento_id>/contrato/pdf", defaults={"_financeiro": True}, endpoint="agro_contrato_pdf")
+    @bp.route("/agro/orcamentos/<int:orcamento_id>/contrato/pdf", defaults={"_financeiro": False}, endpoint="agro_contrato_pdf")
     @login_required
     def agro_contrato_pdf(orcamento_id):
         _require_agro_access()

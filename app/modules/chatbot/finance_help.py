@@ -6,6 +6,7 @@ Update these instructions when financial routes or business rules change.
 import re
 
 from app.modules.chatbot.service import normalize_chatbot_text
+from app.shared.financeiro_navigation import canonical_financeiro_page
 
 REVISION = '2026-11-18'
 STYLE = '''ORIENTAÇÃO FINANCEIRA:
@@ -133,8 +134,8 @@ def available(context):
 
 
 def current_topic(context, page):
-    # The legacy settings URL serves the same company settings page.
-    if page == '/agro/financeiro/configuracoes':
+    page = canonical_financeiro_page(page)
+    if page in {'/financeiro/configuracoes', '/agro/financeiro/configuracoes'}:
         page = '/financeiro/empresas/ija/configuracoes'
     link = next((link for link in context['atalhos'] if link['url'] == page), None)
     if not link or not link['modulo'].startswith('financeiro.'):

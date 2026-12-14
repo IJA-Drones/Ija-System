@@ -23,7 +23,7 @@ def test_title_keeps_unretained_tax_and_settles_net(env, kind, model, date_field
     payload.update(imposto_INSS="500,00", reter_INSS="1", imposto_IR="23,50")
     payload[date_field] = payload["data_vencimento"]
     client = env[0].client
-    assert client.post(f"/agro/financeiro/{kind}/cadastrar", data=payload).status_code == 302
+    assert client.post(f"/financeiro/{kind}/cadastrar", data=payload).status_code == 302
 
     row = model.query.options(lazyload("*")).one()
     assert row.valor == Decimal("5000.00") and row.status == settled
@@ -32,7 +32,7 @@ def test_title_keeps_unretained_tax_and_settles_net(env, kind, model, date_field
 
     # An older form submission can edit the description without clearing the taxes.
     del payload["imposto_INSS"], payload["reter_INSS"], payload["imposto_IR"]
-    url = f"/agro/financeiro/{kind}/{row.id}/editar"
+    url = f"/financeiro/{kind}/{row.id}/editar"
     payload["descricao"] = "Descrição corrigida"
     assert client.post(url, data=payload).status_code == 302
     assert row.valor_baixa == Decimal("4500.00")
@@ -60,7 +60,7 @@ def test_title_keeps_unretained_tax_and_settles_net(env, kind, model, date_field
 def test_installments_keep_tax_cents_without_exceeding_their_gross(env, mode, totals):
     payload = data(mode, count="3", amount="0,02")
     payload.update(imposto_PIS="0,01", reter_PIS="1", imposto_ISS="0,01", reter_ISS="1")
-    assert env[0].client.post("/agro/financeiro/saidas/cadastrar", data=payload).status_code == 302
+    assert env[0].client.post("/financeiro/saidas/cadastrar", data=payload).status_code == 302
     rows = FinanceiroAgroSaida.query.options(lazyload("*")).order_by(FinanceiroAgroSaida.parcela_numero).all()
     assert [int(row.valor_retido * 100) for row in rows] == totals
     assert all(row.valor_liquido == 0 for row in rows)
@@ -76,7 +76,7 @@ def test_installments_keep_tax_cents_without_exceeding_their_gross(env, mode, to
 def test_invalid_taxes_redisplay_values_without_saving(env, kind, model, tax_value, error):
     payload = data(count="1", amount="5000,00")
     payload.update(imposto_INSS=tax_value, reter_INSS="1")
-    assert env[0].client.post(f"/agro/financeiro/{kind}/cadastrar", data=payload).status_code == 200
+    assert env[0].client.post(f"/financeiro/{kind}/cadastrar", data=payload).status_code == 200
     assert db.session.query(model.id).count() == 0
     context = env[1].call_args.kwargs
     assert error in context["errors"]
@@ -120,7 +120,7 @@ def test_cadastro_persiste_as_64_combinacoes_de_retencao(env, subtests, kind, mo
                     payload[f"reter_{tax}"] = "1"
                 expected_taxes[tax] = {"valor": f"0.{value:02}", "reter": retained[tax]}
 
-            response = client.post(f"/agro/financeiro/{kind}/cadastrar", data=payload)
+            response = client.post(f"/financeiro/{kind}/cadastrar", data=payload)
             assert response.status_code == 302
             row = model.query.options(lazyload("*")).order_by(model.id.desc()).first()
             total = sum(value for tax, value in cents.items() if retained[tax])
@@ -140,11 +140,11 @@ def test_alterar_e_limpar_retencoes_de_uma_parcela_preserva_as_demais(env, kind,
     client = env[0].client
     payload = data(mode, count="3", amount="100,01")
     payload.update(imposto_INSS="10,01", reter_INSS="1", imposto_ISS="1,01")
-    assert client.post(f"/agro/financeiro/{kind}/cadastrar", data=payload).status_code == 302
+    assert client.post(f"/financeiro/{kind}/cadastrar", data=payload).status_code == 302
     query = model.query.options(lazyload("*")).order_by(model.parcela_numero)
     first, middle, last = query.all()
     siblings = [(row.valor, row.impostos, row.valor_liquido) for row in (first, last)]
-    edit_url = f"/agro/financeiro/{kind}/{middle.id}/editar"
+    edit_url = f"/financeiro/{kind}/{middle.id}/editar"
     assert client.get(edit_url).status_code == 200
     form = env[1].call_args.kwargs["form"]
     original_taxes = dict(middle.impostos)

@@ -45,21 +45,21 @@ def test_exemplos_dos_dois_videos_conferem_no_banco_caixa_e_fluxo(ambiente):
                  imposto_INSS="500", reter_INSS="1", imposto_IR="200", reter_IR="1", imposto_ISS="50")
     entrada = dict(form, valor="6.000,00", cliente_nome="Cliente teste", imposto_INSS="680", reter_INSS="1")
     for tipo, dados in (("saidas", saida), ("entradas", entrada)):
-        response = case.client.post(f"/agro/financeiro/{tipo}/cadastrar", data=dados)
+        response = case.client.post(f"/financeiro/{tipo}/cadastrar", data=dados)
         assert response.status_code == 302
     assert banco.saldo_atual == 100
     caixa = build_agro_caixa_diario_report(case.user)
     assert (caixa["total_entradas"], caixa["total_saidas"]) == (0, 0)
     assert banco.saldo_previsto == 100 + 5320 - 4300
     for url, dados in (("saidas/1/pagar", {"juros": "130"}), ("entradas/1/receber", {"desconto": "500"})):
-        response = case.client.post(f"/agro/financeiro/{url}", data=dict(dados, data_baixa=hoje))
+        response = case.client.post(f"/financeiro/{url}", data=dict(dados, data_baixa=hoje))
         assert response.status_code == 302
     assert FinanceiroAgroEntrada.query.one().valor_baixa == 4820
     assert FinanceiroAgroSaida.query.one().valor_baixa == 4430
     assert banco.saldo_atual == banco.saldo_previsto == 100 + 4820 - 4430
 
     for lista, esperado in (("contas-pagar", "4.430,00"), ("contas-receber", "4.820,00")):
-        html = case.client.get(f"/agro/financeiro/{lista}")
+        html = case.client.get(f"/financeiro/{lista}")
         assert html.status_code == 200 and esperado in html.get_data(as_text=True)
     caixa = build_agro_caixa_diario_report(case.user)
     assert (caixa["total_entradas"], caixa["total_saidas"]) == (4820, 4430)
@@ -70,7 +70,7 @@ def test_exemplos_dos_dois_videos_conferem_no_banco_caixa_e_fluxo(ambiente):
     assert (saida["saida_prevista"], saida["saida_realizada"]) == (4300, 4430)
 
 
-    exportacao = case.client.get("/agro/financeiro/relatorio-geral/excel")
+    exportacao = case.client.get("/financeiro/relatorio-geral/excel")
     assert exportacao.status_code == 200
     planilha = load_workbook(BytesIO(exportacao.data), read_only=True, data_only=True)
     try:
@@ -82,7 +82,7 @@ def test_exemplos_dos_dois_videos_conferem_no_banco_caixa_e_fluxo(ambiente):
         assert movimentos["ENTRADA"]["Entrada pendente"] == movimentos["SAIDA"]["Saida pendente"] == 0
     finally:
         planilha.close()
-    pdf = case.client.get("/agro/financeiro/relatorio-geral/pdf")
+    pdf = case.client.get("/financeiro/relatorio-geral/pdf")
     assert pdf.status_code == 200
     texto = " ".join(pagina.extract_text() for pagina in PdfReader(BytesIO(pdf.data)).pages)
     assert "4.820,00" in texto and "4.430,00" in texto
@@ -112,10 +112,10 @@ def test_contrato_parcial_quitado_com_ajustes(ambiente, desconto, juros, multa, 
     form = dict(contrato_agro_id=str(contrato.id), banco_agro_id=str(banco.id), cliente_nome="Cliente",
                 status="PENDENTE", data_vencimento=hoje, valor_total_contrato="6000", valor_recebido="1000",
                 data_recebimento=hoje, imposto_INSS="680", reter_INSS="1", imposto_PIS="10")
-    assert case.client.post("/agro/financeiro/cadastrar", data=form).status_code == 302
+    assert case.client.post("/financeiro/cadastrar", data=form).status_code == 302
     titulo = FinanceiroAgro.query.options(lazyload("*")).one()
     assert titulo.status == "PARCIAL" and titulo.saldo_receber == 4320
-    url = f"/agro/financeiro/{titulo.id}/receber"
+    url = f"/financeiro/{titulo.id}/receber"
     assert "4.320,00" in case.client.get(url).get_data(as_text=True)
     assert case.client.post(url, data=dict(data_baixa=hoje, desconto=desconto, juros=juros, multa=multa)).status_code == 302
     assert titulo.status == "RECEBIDO" and titulo.saldo_receber == 0
@@ -125,7 +125,7 @@ def test_contrato_parcial_quitado_com_ajustes(ambiente, desconto, juros, multa, 
     assert banco.saldo_atual == 100 + recebido_final
     atualizacao = dict(form, imposto_INSS="680", reter_INSS="1", valor_recebido=str(recebido_final),
                        status="RECEBIDO", desconto=desconto, juros=juros, multa=multa)
-    assert case.client.post(f"/agro/financeiro/{titulo.id}/editar", data=atualizacao).status_code == 302
+    assert case.client.post(f"/financeiro/{titulo.id}/editar", data=atualizacao).status_code == 302
     consulta = case.client.get(url)
     assert consulta.status_code == 200
     assert format_currency_br(recebido_final) in consulta.get_data(as_text=True)
@@ -149,10 +149,10 @@ def test_quitacao_nao_move_recebimento_parcial_para_outro_dia(ambiente):
     edit = dict(contrato_agro_id=str(contrato.id), banco_agro_id=str(banco.id), cliente_nome="Cliente",
                 status="PARCIAL", data_vencimento=hoje.isoformat(), valor_total_contrato="1000",
                 valor_recebido="400", data_recebimento=(anterior - timedelta(days=1)).isoformat())
-    resposta = case.client.post(f"/agro/financeiro/{titulo.id}/editar", data=edit)
+    resposta = case.client.post(f"/financeiro/{titulo.id}/editar", data=edit)
     assert resposta.status_code == 200 and "Um novo recebimento" in resposta.get_data(as_text=True)
     assert titulo.valor_recebido == 300 and titulo.data_recebimento == anterior
-    url = f"/agro/financeiro/{titulo.id}/receber"
+    url = f"/financeiro/{titulo.id}/receber"
     resposta = case.client.post(url, data=dict(data_baixa=hoje.isoformat(), desconto="100"))
     assert resposta.status_code == 302
     assert titulo.valor_recebido == 900 and titulo.saldo_receber == 0
@@ -173,7 +173,7 @@ def test_revisar_banco_do_contrato_antes_de_receber(ambiente):
                             valor_total_contrato=400, status="PENDENTE", data_vencimento=date.today())
     db.session.add_all([titulo, novo])
     db.session.commit()
-    url = f"/agro/financeiro/{titulo.id}/receber"
+    url = f"/financeiro/{titulo.id}/receber"
     versao = titulo.atualizado_em.isoformat()
     assert f'name="versao_lancamento" value="{versao}"' in case.client.get(url).get_data(as_text=True)
     titulo.banco_agro = novo
@@ -207,7 +207,7 @@ def test_recebimentos_no_periodo_da_conciliacao_contas_e_relatorio(ambiente):
         assert response.status_code == 200
         return captured
 
-    paths = ["/agro/bancos/conciliacao", "/agro/financeiro/contas-receber", "/agro/financeiro/relatorio-geral"]
+    paths = ["/financeiro/bancos/conciliacao", "/financeiro/contas-receber", "/financeiro/relatorio-geral"]
     for path in paths:
         for params, recebido, previsto, data in (
             ({"ano": 2026, "mes": 10}, 100, 0, date(2026, 10, 21)),
@@ -260,7 +260,7 @@ def test_ija_nao_liquida_titulo_de_outra_empresa(ambiente, origem):
     db.session.add(titulo)
     db.session.commit()
     acao = "receber" if entrada else "pagar"
-    url = f"/agro/financeiro/{origem}/{titulo.id}/{acao}"
+    url = f"/financeiro/{origem}/{titulo.id}/{acao}"
     assert case.client.get(url).status_code == 404
     assert case.client.post(url, data={"data_baixa": date.today().isoformat()}).status_code == 404
     assert case.client.get(url + "?empresa=empreendimento").status_code == 200
@@ -308,7 +308,7 @@ def test_tres_ajustes_conferem_no_titulo_banco_caixa_e_dre(
                 status="PENDENTE", banco_agro_id=banco.id, data_vencimento=hoje.isoformat(),
                 categoria="Serviços", subcategoria="Teste", descricao="Baixa com centavos")
     form.update({"cliente_nome": "Cliente"} if entrada else {"fornecedor_agro_id": 1, "tipo_saida": "DESPESA"})
-    base = f"/agro/financeiro/{origem}"
+    base = f"/financeiro/{origem}"
     assert case.client.post(f"{base}/cadastrar", data=form).status_code == 302
     titulo = modelo.query.one()
     liquido = Decimal(bruto) - Decimal(retido)
@@ -361,7 +361,7 @@ def test_reabrir_mudar_de_banco_e_baixar_novamente(ambiente, entrada):
                 banco_agro_id=banco.id, status="PENDENTE", categoria="Serviços",
                 subcategoria="Teste", descricao="Conferir reabertura")
     form.update({"cliente_nome": "Cliente"} if entrada else {"fornecedor_agro_id": 1, "tipo_saida": "DESPESA"})
-    base = f"/agro/financeiro/{origem}"
+    base = f"/financeiro/{origem}"
     assert case.client.post(f"{base}/cadastrar", data=form).status_code == 302
     titulo = modelo.query.one()
     url = f"{base}/{titulo.id}/{acao}"

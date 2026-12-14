@@ -7,10 +7,10 @@ from app.shared.financeiro_navigation import is_financeiro_endpoint
 
 
 def is_agro(user, page=None, channel=''):
-    # Financial screens retain legacy /agro/ URLs. Resolve their endpoint before
-    # selecting a persona, including the page sent to the shared chat API.
+    # Recognize finance paths and the older Agro links sent to the chat API.
     if has_request_context():
         endpoint = request.endpoint if page is None else None
+        path = request.path if page is None else urlsplit(page).path
         if page is not None:
             parsed = urlsplit(page)
             if not parsed.scheme and not parsed.netloc:
@@ -18,7 +18,7 @@ def is_agro(user, page=None, channel=''):
                     endpoint, _ = current_app.url_map.bind_to_environ(request.environ).match(parsed.path, method='GET')
                 except HTTPException:
                     pass
-        if is_financeiro_endpoint(endpoint):
+        if path == '/financeiro' or path.startswith('/financeiro/') or is_financeiro_endpoint(endpoint):
             return False
     if getattr(user, 'tipo_usuario', '') == 'piloto_agro':
         return True
