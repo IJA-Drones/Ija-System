@@ -1126,7 +1126,7 @@ class VeiculosOperationalScopeTests(unittest.TestCase):
         self.assertEqual(abastecimento.litros, 40.5)
         self.assertEqual(abastecimento.valor_total, 1402.40)
 
-    def test_first_fuel_record_rejects_more_than_500_km_from_shift_initial(self):
+    def test_fuel_record_rejects_vehicle_km_below_shift_initial(self):
         veiculo = self._novo_veiculo()
         user = SimpleNamespace(
             tipo_usuario="equipe_oceano",
@@ -1144,8 +1144,10 @@ class VeiculosOperationalScopeTests(unittest.TestCase):
         db.session.commit()
 
         with patch.object(veiculos_service, "_salvar_upload_veiculo") as upload:
-            with self.assertRaisesRegex(veiculos_service.VeiculoTurnoError, "primeiro abastecimento"):
-                self._registrar_abastecimento(user, veiculo, "1500,01")
+            with self.assertRaisesRegex(veiculos_service.VeiculoTurnoError, "menor que o KM inicial"):
+                self._registrar_abastecimento(user, veiculo, "999,99")
+            with self.assertRaisesRegex(veiculos_service.VeiculoTurnoError, "quilometragem válida"):
+                self._registrar_abastecimento(user, veiculo, "9" * 320)
             upload.assert_not_called()
 
         self.assertEqual(Abastecimento.query.count(), 0)
@@ -1168,12 +1170,12 @@ class VeiculosOperationalScopeTests(unittest.TestCase):
             self.app.root_path,
         )
 
-    def test_fuel_limit_uses_last_vehicle_fuel_across_shifts(self):
-        veiculo = self._novo_veiculo(km_atual=1700)
+    def test_vehicle_fuel_above_warning_is_saved_with_a_bad_historical_reference(self):
+        veiculo = self._novo_veiculo(km_atual=34649)
         user = SimpleNamespace(tipo_usuario="equipe_oceano", codigo_setor=str(self.equipe.id), prefeitura_id=1)
-        turno_anterior = LogVeiculo(veiculo_id=veiculo.id, km_inicial=1000, km_final=1700,
+        turno_anterior = LogVeiculo(veiculo_id=veiculo.id, km_inicial=34310, km_final=34649,
                                    data_registro=datetime(2026, 7, 1, 8))
-        turno_atual = LogVeiculo(veiculo_id=veiculo.id, equipe_id=self.equipe.id, km_inicial=1700,
+        turno_atual = LogVeiculo(veiculo_id=veiculo.id, equipe_id=self.equipe.id, km_inicial=34649,
                                 km_final=None, data_registro=datetime(2026, 7, 2, 8))
         outro_veiculo = self._novo_veiculo(placa="DEF2G34", renomacao="DEF2G34")
         outro_turno = LogVeiculo(veiculo_id=outro_veiculo.id, km_inicial=9000, km_final=9500)
@@ -1182,9 +1184,9 @@ class VeiculosOperationalScopeTests(unittest.TestCase):
 
         # O registro mais recente é definido por data, e não pelo maior KM ou ID.
         for turno, km, tipo, data in (
-            (turno_anterior, 1300, "Veiculo", datetime(2026, 7, 1, 12)),
-            (turno_anterior, 1400, "Veículo", datetime(2026, 7, 1, 10)),
-            (turno_atual, 1700, "Gerador", datetime(2026, 7, 2, 9)),
+            (turno_anterior, 343.21, "Veiculo", datetime(2026, 7, 1, 12)),
+            (turno_anterior, 34320, "Veículo", datetime(2026, 7, 1, 10)),
+            (turno_atual, 34649, "Gerador", datetime(2026, 7, 2, 9)),
             (outro_turno, 9400, "Veículo", datetime(2026, 7, 2, 10)),
         ):
             db.session.add(Abastecimento(log_veiculo_id=turno.id, km_registro=km, tipo_abastecimento=tipo,
@@ -1193,22 +1195,18 @@ class VeiculosOperationalScopeTests(unittest.TestCase):
 
         context = build_piloto_veiculos_context(user)
         self.assertEqual(context["km_abastecimento_referencias"][veiculo.id],
-                         {"km": 1300, "limite": 1800, "origem": "ultimo_abastecimento"})
-        with patch.object(veiculos_service, "_salvar_upload_veiculo", return_value="foto.png") as upload:
-            for km in ("1.800,01", "1900"):
-                with self.subTest(km=km):
-                    with self.assertRaisesRegex(veiculos_service.VeiculoTurnoError, "Limite permitido: 1800.00"):
-                        self._registrar_abastecimento(user, veiculo, km)
-            upload.assert_not_called()
-            self.assertEqual(Abastecimento.query.count(), 4)
-
-            message = self._registrar_abastecimento(user, veiculo, "1.800,00")
+                         {"km": 343.21, "limite": 843.21, "origem": "ultimo_abastecimento"})
+        with patch.object(veiculos_service, "_salvar_upload_veiculo", return_value="foto.png"):
+            message = self._registrar_abastecimento(user, veiculo, "34651")
             self.assertEqual(message, "Abastecimento registrado com sucesso!")
-            self.assertEqual(Abastecimento.query.filter_by(log_veiculo_id=turno_atual.id, tipo_abastecimento="Veículo").one().km_registro, 1800)
+            abastecimento = Abastecimento.query.filter_by(
+                log_veiculo_id=turno_atual.id, tipo_abastecimento="Veículo"
+            ).one()
+            self.assertEqual(abastecimento.km_registro, 34651)
 
-            # O novo abastecimento redefine o limite, mesmo no mesmo turno.
-            self.assertEqual(build_piloto_veiculos_context(user)["km_abastecimento_referencias"][veiculo.id]["limite"], 2300)
-            self._registrar_abastecimento(user, veiculo, "2299,99")
+            contexto_atualizado = build_piloto_veiculos_context(user)
+            self.assertEqual(contexto_atualizado["km_abastecimento_referencias"][veiculo.id]["limite"], 35151)
+            self._registrar_abastecimento(user, veiculo, "35.152,25")
 
     def test_fuel_limit_keeps_zero_reference_and_breaks_date_ties_by_id(self):
         veiculo = self._novo_veiculo()
@@ -1224,7 +1222,7 @@ class VeiculosOperationalScopeTests(unittest.TestCase):
         self.assertEqual(veiculos_service._build_km_abastecimento_referencias({veiculo.id: log})[veiculo.id],
                          {"km": 0, "limite": 500, "origem": "ultimo_abastecimento"})
 
-    def test_generator_fuel_does_not_apply_or_reset_vehicle_limit(self):
+    def test_generator_fuel_ignores_shift_km_and_does_not_change_vehicle_warning(self):
         veiculo = self._novo_veiculo()
         user = SimpleNamespace(tipo_usuario="equipe_oceano", codigo_setor=str(self.equipe.id), prefeitura_id=1)
         log = LogVeiculo(veiculo_id=veiculo.id, equipe_id=self.equipe.id, km_inicial=1000, km_final=None)
@@ -1232,9 +1230,9 @@ class VeiculosOperationalScopeTests(unittest.TestCase):
         db.session.commit()
 
         with patch.object(veiculos_service, "_salvar_upload_veiculo", return_value="foto.png"):
-            self._registrar_abastecimento(user, veiculo, "2000", tipo="Gerador")
+            self._registrar_abastecimento(user, veiculo, "10", tipo="Gerador")
 
-        self.assertEqual(Abastecimento.query.one().km_registro, 2000)
+        self.assertEqual(Abastecimento.query.one().km_registro, 10)
         self.assertEqual(build_piloto_veiculos_context(user)["km_abastecimento_referencias"][veiculo.id],
                          {"km": 1000, "limite": 1500, "origem": "km_inicial"})
 

@@ -233,8 +233,8 @@ class SupervisorVeiculosTests(unittest.TestCase):
         response = self.client.get("/piloto/veiculos")
         self.assertEqual(response.status_code, 200)
         html = response.get_data(as_text=True)
-        self.assertIn('data-km-max="1500.0"', html)
-        self.assertIn("KM inicial do turno (primeiro abastecimento)", html)
+        self.assertIn('data-km-inicial="1000.0" data-km-aviso="1500.0"', html)
+        self.assertIn("Mais de 500 km acima do KM inicial do turno. Confira o hodômetro.", html)
 
     @patch("app.modules.veiculos.service._salvar_upload_veiculo", return_value="painel.jpg")
     def test_supervisor_opens_assigned_vehicle_shift_through_route(self, _upload):
