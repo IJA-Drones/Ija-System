@@ -1109,7 +1109,11 @@ class FinanceiroCentralTests(unittest.TestCase):
     def test_views_do_not_accept_mutations(self):
         self.login()
         for path in ("/financeiro", "/financeiro/empresas/ija"):
-            self.assertEqual(self.client.post(path).status_code, 405)
+            with self.subTest(path=path):
+                response = self.client.post(path, headers={"Accept": "text/html"})
+                self.assertEqual(response.status_code, 405)
+                self.assertIn(b"Metodo nao permitido", response.data)
+                self.assertEqual(set(response.headers["Allow"].split(", ")), {"GET", "HEAD", "OPTIONS"})
 
 
 if __name__ == "__main__":

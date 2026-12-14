@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from flask import current_app, g, request, url_for
+from flask import current_app, g, has_request_context, request, url_for
 from flask_login import current_user
 from werkzeug.routing import BuildError
 
@@ -38,7 +38,11 @@ def register_template_helpers(bp, *, shared_layout_blueprints=()):
                 raise
 
         focus_catalog = build_focus_catalog()
-        if current_user.is_authenticated and not (is_financeiro_endpoint(request.endpoint) or getattr(g, "financeiro_empresa", None) is not None or is_agro_finance_user(current_user)):
+        if request.endpoint and current_user.is_authenticated and not (
+            is_financeiro_endpoint(request.endpoint)
+            or getattr(g, "financeiro_empresa", None) is not None
+            or is_agro_finance_user(current_user)
+        ):
             try:
                 query = db.session.query(
                     db.func.count(Notificacao.id) + missing_unread_count_expression(current_user)
@@ -112,6 +116,13 @@ def register_template_helpers(bp, *, shared_layout_blueprints=()):
 
     for layout_blueprint in shared_layout_blueprints:
         layout_blueprint.context_processor(inject_globals)
+
+    @bp.app_context_processor
+    def inject_routing_error_layout():
+        # Erros de roteamento renderizam o layout sem um blueprint associado.
+        if has_request_context() and request.routing_exception is not None:
+            return inject_globals()
+        return {}
 
     @bp.app_template_filter("datetimeformat")
     def datetimeformat(value, format="%d-%m-%y"):
