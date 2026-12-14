@@ -86,6 +86,9 @@
               {% endif %}
               <option value="admin" {% if tipo == 'admin' %}selected{% endif %}>Admin</option>
               <option value="covisa" {% if tipo == 'covisa' %}selected{% endif %}>COVISA</option>
+              {% if is_global_admin %}
+                <option value="cioest" {% if tipo == 'cioest' %}selected{% endif %}>Cioest</option>
+              {% endif %}
               <option value="regional" {% if tipo == 'regional' %}selected{% endif %}>Regional</option>
               <option value="manutencao" {% if tipo == 'manutencao' %}selected{% endif %}>Manutenção e Estoque</option>
               <option value="operario" {% if tipo == 'operario' %}selected{% endif %}>Operario</option>
@@ -102,7 +105,7 @@
             {% endif %}
           </div>
 
-          <div class="col-md-4">
+          <div class="col-md-4" data-prefeitura-unica {% if tipo == 'cioest' %}hidden{% endif %}>
             <label class="form-label fw-bold small text-muted">
               <i class="bi bi-buildings me-1 text-primary"></i> Prefeitura
             </label>
@@ -118,6 +121,8 @@
             {% endif %}
             <div class="form-text small">Obrigatória para perfis vinculados a uma prefeitura, incluindo Ortomosaicos e curvas de nível.</div>
           </div>
+
+          {% include "_admin_usuario_prefeituras_cioest.html" %}
 
           <div class="col-md-4">
             <label class="form-label fw-bold small text-muted">
@@ -281,6 +286,7 @@
 {% endblock %}
 
 {% block scripts %}
+<script src="{{ url_for('static', filename='js/admin-usuario-prefeituras.js') }}"></script>
 <script>
   document.addEventListener("DOMContentLoaded", () => {
     const tipoSelect = document.querySelector('select[name="tipo_usuario"]');
@@ -295,6 +301,7 @@
 
     syncCovisaRegiao();
     tipoSelect?.addEventListener("change", syncCovisaRegiao);
+    syncPrefeiturasCioest(tipoSelect);
   });
 </script>
 {% endblock %}

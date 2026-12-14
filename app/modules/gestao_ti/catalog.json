@@ -490,6 +490,14 @@
       "glyph": "bi-diagram-3"
     },
     {
+      "id": "cioest",
+      "name": "Cioest",
+      "description": "Coordenação das prefeituras vinculadas",
+      "area": "prefeitura",
+      "group": "administrativo",
+      "glyph": "bi-diagram-3"
+    },
+    {
       "id": "admin",
       "name": "Admin",
       "description": "Administração geral",

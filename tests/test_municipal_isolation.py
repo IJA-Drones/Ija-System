@@ -1,5 +1,6 @@
 """Cross-municipality regressions. All records live in disposable SQLite."""
 from datetime import date, time
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -7,9 +8,11 @@ from unittest.mock import patch
 import pytest
 from flask import Flask, g
 from flask_login import LoginManager
+from openpyxl import load_workbook
 from werkzeug.datastructures import MultiDict
 from werkzeug.exceptions import NotFound
 
+from app import _to_brazil_datetime
 from app.extensions import db
 from app.models import (Prefeitura, Usuario, Solicitacao, Denuncia, DenunciaAnexo, Equipe,
                         EstoquePeca, Notificacao, FeedbackTopico, CentralTiPerfilConfiguracao,
@@ -30,6 +33,7 @@ def municipal(request, tmp_path):
         SQLALCHEMY_DATABASE_URI='sqlite:///:memory:', CENTRAL_TI_ENABLED=request.param,
         CENTRAL_TI_ENFORCE_PERMISSIONS=request.param, CSRF_PROTECTION_ENABLED=False,
         SKYBOX_ENABLED=False, UPLOAD_FOLDER=str(tmp_path))
+    app.jinja_env.globals["brazil_datetime"] = _to_brazil_datetime
     db.init_app(app)
     manager = LoginManager(app)
     manager.user_loader(lambda uid: db.session.get(Usuario, int(uid)))
@@ -523,3 +527,135 @@ def test_selected_kml_route_must_be_in_authorized_options():
     assert _get_selected_dji_route(order, [allowed]) is None
     order.dji_kml_route_id = 1
     assert _get_selected_dji_route(order, [allowed]) is allowed
+
+
+def test_cioest_coordinates_six_municipal_uvis_accounts(municipal):
+    from app.modules.gestao_ti.current_rules import current_rules
+    from app.shared.access import can_access_prefeitura, cioest_export_scope
+
+    m = municipal
+    m.login('dev')
+    names = (
+        'Pirapora do Bom Jesus', 'Cotia', 'Osasco', 'Itapevi', 'Ibiúna', 'Vargem Grande Paulista',
+    )
+    cities = []
+    for name in names:
+        response = m.client.post('/admin/prefeituras/nova', data={'nome': f'Prefeitura de {name}'})
+        assert response.status_code == 302
+        cities.append(Prefeitura.query.filter_by(nome=f'Prefeitura de {name}').one())
+
+    account = {
+        'nome': 'Cioest', 'login': 'cioest', 'tipo_usuario': 'cioest',
+        'senha': 'Strong-Test-Password123!', 'senha2': 'Strong-Test-Password123!',
+    }
+    selected = [str(city.id) for city in cities]
+    url = '/admin/usuarios/novo'
+    assert 'value="cioest"' in m.client.get(url).get_data(as_text=True)
+    for invalid_selection in ([], selected + ['999999'], selected + ['inválida']):
+        response = m.client.post(url, data=MultiDict({**account, 'prefeituras_cioest': invalid_selection}))
+        assert 'Selecione pelo menos uma prefeitura ativa' in response.get_data(as_text=True)
+        assert Usuario.query.filter_by(login='cioest').first() is None
+
+    response = m.client.post(url, data=MultiDict({
+        **account, 'prefeituras_cioest': selected, 'prefeitura_id': '1',
+    }))
+    assert response.status_code == 302
+    cioest = Usuario.query.filter_by(login='cioest').one()
+    assert cioest.tipo_usuario == 'cioest' and cioest.prefeitura_id is None
+    assert {city.id for city in cioest.prefeituras_cioest} == {city.id for city in cities}
+    edit = f'/admin/usuarios/{cioest.id}/editar'
+    assert m.client.get(edit).get_data(as_text=True).count('name="prefeituras_cioest"') == 8
+    response = m.client.get('/admin/usuarios?tipo=cioest')
+    assert all(city.nome in response.get_data(as_text=True) for city in cities)
+
+    units = []
+    for city in cities:
+        response = m.client.post('/admin/uvis/novo', data={
+            'nome_uvis': city.nome, 'login': city.slug, 'prefeitura_id': city.id,
+            'senha': account['senha'], 'confirmar': account['senha'],
+        })
+        assert response.status_code == 302
+        units.append(Usuario.query.filter_by(login=city.slug, tipo_usuario='uvis', prefeitura_id=city.id).one())
+
+    if m.app.config['CENTRAL_TI_ENABLED']:
+        rules = current_rules('cioest')
+        db.session.add(CentralTiPerfilConfiguracao(perfil_codigo='cioest', versao=2))
+        for code in [*rules['permissions'], *(f'area:{area}' for area in rules['areas'])]:
+            db.session.add(CentralTiSelecao(perfil_codigo='cioest', codigo=code))
+        db.session.commit()
+
+    def login_as(user):
+        with m.client.session_transaction() as session:
+            session['_user_id'] = str(user.id)
+            session['_fresh'] = True
+
+    flight = {
+        'data': date.today().isoformat(), 'hora': '09:30', 'logradouro': 'Rua Cioest',
+        'numero': '100', 'bairro': 'Centro', 'cidade': 'Teste', 'uf': 'SP', 'cep': '01101-000',
+        'tipo_visita': 'Culex', 'foco': 'Corrego', 'distrito_administrativo': 'Centro',
+    }
+    with patch('app.modules.solicitacoes.service.resolve_google_place_id_for_address', return_value=None):
+        for unit in units:
+            login_as(unit)
+            assert m.client.post('/novo_cadastro', data={
+                **flight, 'prefeitura_id': '1', 'uvis_responsavel_id': m.users['uvis', 1].id,
+            }).status_code == 302
+            assert Solicitacao.query.filter_by(usuario_id=unit.id).one().prefeitura_id == unit.prefeitura_id
+            assert apply_solicitacao_prefeitura_scope(Solicitacao.query, unit).count() == 1
+
+        login_as(cioest)
+        listing = m.client.get('/admin').get_data(as_text=True)
+        assert 'Nova Solicitação' in listing
+        assert all(unit.nome_uvis in listing for unit in units)
+        assert m.users['uvis', 1].nome_uvis not in listing
+        export = m.client.get('/admin/exportar_excel')
+        assert export.status_code == 200
+        with BytesIO(export.data) as stream:
+            workbook = load_workbook(stream, read_only=True)
+            assert {row[1] for row in workbook.active.iter_rows(min_row=2, values_only=True)} == {
+                unit.nome_uvis for unit in units
+            }
+            workbook.close()
+        own_request = Solicitacao.query.filter_by(usuario_id=units[0].id).one()
+        outside_request = m.requests[1]
+        assert m.client.get(f'/solicitacao/editar/{outside_request.id}').status_code in {403, 404}
+        with patch('app.modules.anexos.routes.resolve_attachment_file', return_value=('/tmp', 'fixture.txt', 'fixture.txt')), \
+             patch('app.modules.anexos.routes.send_from_directory', return_value='own attachment') as send:
+            assert m.client.get(f'/admin/solicitacao/{own_request.id}/anexo').data == b'own attachment'
+            assert m.client.get(f'/admin/solicitacao/{outside_request.id}/anexo').status_code == 403
+            send.assert_called_once()
+        form = m.client.get('/novo_cadastro').get_data(as_text=True)
+        assert all(unit.nome_uvis in form for unit in units)
+        assert m.users['uvis', 1].nome_uvis not in form
+        foreign_id = m.users['uvis', 1].id
+        assert m.client.get(f'/api/solicitacao/checar-bloqueio?uvis_responsavel_id={foreign_id}').status_code == 403
+        response = m.client.post('/novo_cadastro', data={**flight, 'uvis_responsavel_id': foreign_id})
+        assert 'prefeitura vinculada' in response.get_data(as_text=True)
+        response = m.client.post('/novo_cadastro', data={**flight, 'uvis_responsavel_id': units[0].id})
+        assert response.status_code == 302
+        assert Solicitacao.query.filter_by(prefeitura_id=cities[0].id, usuario_id=units[0].id).count() == 2
+
+    saved_export = {
+        'id': 'fixture', 'user_id': cioest.id, 'status': 'success',
+        'cioest_prefeituras': cioest_export_scope(cioest),
+        'path': __file__,
+    }
+    m.login('dev')
+    removed, deactivated = cities[-2:]
+    response = m.client.post(edit, data=MultiDict({
+        'nome_uvis': 'Cioest', 'login': 'cioest', 'tipo_usuario': 'cioest',
+        'prefeituras_cioest': [key for key in selected if key != str(removed.id)],
+    }))
+    assert response.status_code == 302
+    deactivated.ativa = False
+    db.session.commit()
+    assert not can_access_prefeitura(cioest, removed.id)
+    assert not can_access_prefeitura(cioest, deactivated.id)
+    assert apply_solicitacao_prefeitura_scope(Solicitacao.query, cioest).count() == 5
+    login_as(cioest)
+    job_url = '/admin/historico-os/exportar-pdf-individuais/jobs/fixture'
+    with patch('app.modules.admin_dashboard.routes._get_historico_os_pdf_job', return_value=saved_export), \
+         patch('app.modules.admin_dashboard.routes.send_file') as send:
+        assert m.client.get(job_url).status_code == 404
+        assert m.client.get(job_url + '/download').status_code == 302
+        send.assert_not_called()

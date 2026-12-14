@@ -1,0 +1,33 @@
+{% if is_global_admin %}
+  {% set cioest_selected = form.get('tipo_usuario') == 'cioest' %}
+  {% set selected_ids = form.get('prefeituras_cioest', []) %}
+  {% set available = prefeituras|visible_municipalities %}
+  <fieldset class="col-md-4" data-prefeituras-cioest {% if not cioest_selected %}hidden disabled{% endif %}>
+    <legend class="form-label fw-bold small text-muted">
+      <i class="bi bi-buildings me-1 text-primary"></i> Prefeituras vinculadas *
+    </legend>
+    <div class="border rounded-3 p-3 overflow-auto" style="max-height: 14rem;">
+      {% for prefeitura in available %}
+        <label class="form-check">
+          <input class="form-check-input" type="checkbox" name="prefeituras_cioest" value="{{ prefeitura.id }}"
+                 {% if prefeitura.id|string in selected_ids %}checked{% endif %}>
+          <span class="form-check-label">{{ prefeitura.nome }}</span>
+        </label>
+      {% else %}
+        <div class="small text-muted">Cadastre uma prefeitura ativa para disponibilizá-la aqui.</div>
+      {% endfor %}
+      {% if usuario is defined and usuario.tipo_usuario == 'cioest' %}
+        {% for prefeitura in usuario.prefeituras_cioest if prefeitura not in available and prefeitura.id|string in selected_ids %}
+          <label class="form-check">
+            <input class="form-check-input" type="checkbox" name="prefeituras_cioest" value="{{ prefeitura.id }}" checked>
+            <span class="form-check-label">{{ prefeitura|municipality_label }} (indisponível)</span>
+          </label>
+        {% endfor %}
+      {% endif %}
+    </div>
+    {% if errors.get('prefeituras_cioest') %}
+      <div class="invalid-feedback d-block" role="alert">{{ errors.get('prefeituras_cioest') }}</div>
+    {% endif %}
+    <div class="form-text">Selecione as prefeituras que esta conta Cioest poderá acompanhar.</div>
+  </fieldset>
+{% endif %}

@@ -10,7 +10,10 @@ from flask import abort, current_app
 from app.extensions import db
 from app.models import RelatoSaude, RelatoSaudeEvento, Prefeitura, Usuario, Notificacao
 from app.modules.gestao_ti.permissions import has_permission
-from app.shared.access import is_admin_global_user, is_covisa_user, is_prefeitura_admin_user
+from app.shared.access import (
+    CIOEST_USER_TYPE, apply_prefeitura_scope, can_access_prefeitura, is_admin_global_user,
+    is_covisa_user, is_prefeitura_admin_user,
+)
 from app.modules.portal_cidadao.service import _digits, _format_phone
 
 STATUS = {'RECEBIDO': 'Recebido pela COVISA', 'EM_ANALISE': 'Em análise pela COVISA',
@@ -31,11 +34,7 @@ def scope(user):
     query = RelatoSaude.query.options(selectinload(RelatoSaude.prefeitura), selectinload(RelatoSaude.uvis))
     if not allowed(user):
         return query.filter(db.false())
-    if not is_admin_global_user(user):
-        tenant = getattr(user, 'prefeitura_id', None)
-        if tenant is None:
-            return query.filter(db.false())
-        query = query.filter(RelatoSaude.prefeitura_id == tenant)
+    query = apply_prefeitura_scope(query, user, RelatoSaude.prefeitura_id)
     if not manager(user):
         query = query.filter(RelatoSaude.uvis_usuario_id == user.id)
     return query
@@ -55,7 +54,11 @@ def _notify(row, recipients):
             link=f'/relatos-saude/{row.id}'))
 
 def _notify_management(row):
-    people = Usuario.query.filter(Usuario.prefeitura_id == row.prefeitura_id).all()
+    people = Usuario.query.filter(
+        (Usuario.prefeitura_id == row.prefeitura_id)
+        | ((Usuario.tipo_usuario == CIOEST_USER_TYPE) & Usuario.prefeituras_cioest.any(
+            (Prefeitura.id == row.prefeitura_id) & Prefeitura.ativa.is_(True)))
+    ).all()
     ids = [u.id for u in people if is_covisa_user(u) or is_prefeitura_admin_user(u)]
     # A report must not disappear if municipal accounts have not been configured yet.
     if not ids:
@@ -116,7 +119,7 @@ def create_report(form, submission_id, origin_key):
     return row
 
 def transition(row, user, form):
-    if not allowed(user, 'atender'):
+    if not allowed(user, 'atender') or not can_access_prefeitura(user, row.prefeitura_id):
         abort(403)
     if row.status == 'CONCLUIDO':
         raise ValueError('Este relato já foi concluído. O histórico permanece disponível.')

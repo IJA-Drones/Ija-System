@@ -75,6 +75,7 @@
                 <option value="diretor" {% if tipo == 'diretor' %}selected{% endif %}>Diretor</option>
                 <option value="admin" {% if tipo == 'admin' %}selected{% endif %}>Admin</option>
                 <option value="covisa" {% if tipo == 'covisa' %}selected{% endif %}>COVISA</option>
+                <option value="cioest" {% if tipo == 'cioest' %}selected{% endif %}>Cioest</option>
                 <option value="operario" {% if tipo == 'operario' %}selected{% endif %}>Operário</option>
                 <option value="regional" {% if tipo == 'regional' %}selected{% endif %}>Regional</option>
                 <option value="financeiro_admin" {% if tipo == 'financeiro_admin' %}selected{% endif %}>Financeiro Admin</option>
@@ -144,6 +145,8 @@
                 <td>
                   {% if u.tipo_usuario == 'visualizar' and (u.regiao or '')|upper == 'COVISA' %}
                     <span class="badge bg-info">COVISA</span>
+                  {% elif u.tipo_usuario == 'cioest' %}
+                    <span class="badge bg-info text-dark">Cioest</span>
                   {% elif u.tipo_usuario == 'dev' %}
                     <span class="badge bg-danger">DEV</span>
                   {% elif u.tipo_usuario == 'gestor_ti' %}
@@ -175,7 +178,11 @@
 
                 <td>
                   {{ u.regiao or '-' }}
-                  {% if u.prefeitura %}
+                  {% if u.tipo_usuario == 'cioest' %}
+                    {% for prefeitura in u.prefeituras_cioest %}
+                      <div class="small text-muted">{{ prefeitura|municipality_label }}{% if not prefeitura.ativa %} (inativa){% endif %}</div>
+                    {% endfor %}
+                  {% elif u.prefeitura %}
                     <div class="small text-muted">{{ (u.prefeitura|municipality_label) }}</div>
                   {% endif %}
                 </td>

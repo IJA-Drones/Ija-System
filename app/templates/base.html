@@ -6,7 +6,7 @@
 {% set empresa_financeiro = empresa if empresa is defined else financeiro_empresa_atual|default(none) %}
 {% set is_global_admin = current_user.is_authenticated and is_admin_global_user(current_user) %}
 {% set is_financeiro_agro_user = current_user.is_authenticated and current_user.tipo_usuario in ['financeiro_admin', 'financeiro'] %}
-{% set is_admin_panel_user = current_user.is_authenticated and (is_global_admin or current_user.tipo_usuario in ['operario', 'visualizar', 'covisa', 'regional', 'prefeitura_admin', 'sup_veiculos']) %}
+{% set is_admin_panel_user = current_user.is_authenticated and (is_global_admin or current_user.tipo_usuario in ['operario', 'visualizar', 'cioest', 'covisa', 'regional', 'prefeitura_admin', 'sup_veiculos']) %}
 {% set can_access_agro_context = current_user.is_authenticated and can_access_agro_panel(current_user) %}
 {% set can_access_financeiro_context = current_user.is_authenticated and can_access_financeiro_panel is defined and can_access_financeiro_panel(current_user) %}
 {% set ti_area_homes = central_ti_area_homes|default({}, true) %}
@@ -911,7 +911,7 @@
 
           {% endif %}
 
-          {% if is_global_admin or current_user.tipo_usuario in ['visualizar', 'operario', 'regional', 'prefeitura_admin', 'sup_veiculos'] or central_ti_profile_active|default(false) %}
+          {% if is_global_admin or current_user.tipo_usuario in ['visualizar', 'cioest', 'operario', 'regional', 'prefeitura_admin', 'sup_veiculos'] or central_ti_profile_active|default(false) %}
           <li class="nav-item">
             <a
               class="nav-link {% if request.endpoint in ['main.relatorios', 'main.relatorios_solicitacoes', 'main.relatorios_os', 'main.relatorios_coleta_imagens'] %}active{% endif %}"
@@ -1029,7 +1029,7 @@
           </li>
           {% endif %}
           {# ===================== PILOTOS ===================== #} 
-          {% if (central_ti_ui_guard(['main.listar_pilotos', 'main.cadastrar_pilotos'], is_global_admin or current_user.tipo_usuario in ['visualizar', 'regional', 'operario', 'operador', 'prefeitura_admin', 'sup_veiculos']) if central_ti_ui_guard is defined else (is_global_admin or current_user.tipo_usuario in ['visualizar', 'regional', 'operario', 'operador', 'prefeitura_admin', 'sup_veiculos'])) %}
+          {% if (central_ti_ui_guard(['main.listar_pilotos', 'main.cadastrar_pilotos'], is_global_admin or current_user.tipo_usuario in ['visualizar', 'cioest', 'regional', 'operario', 'operador', 'prefeitura_admin', 'sup_veiculos']) if central_ti_ui_guard is defined else (is_global_admin or current_user.tipo_usuario in ['visualizar', 'cioest', 'regional', 'operario', 'operador', 'prefeitura_admin', 'sup_veiculos'])) %}
           <li class="nav-item">
             <button
               type="button"

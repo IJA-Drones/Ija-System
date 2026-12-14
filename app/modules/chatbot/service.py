@@ -2,13 +2,14 @@ import re
 import unicodedata
 
 
-ADMIN_CHATBOT_TYPES = {"dev", "diretor", "admin", "operario", "visualizar", "regional"}
+ADMIN_CHATBOT_TYPES = {"dev", "diretor", "admin", "operario", "visualizar", "cioest", "regional"}
 AGRO_ADMIN_CHATBOT_TYPES = {
     "dev",
     "diretor",
     "admin",
     "operario",
     "visualizar",
+    "cioest",
     "regional",
     "prefeitura_admin",
     "financeiro_admin",
