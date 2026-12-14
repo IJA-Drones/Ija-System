@@ -2,156 +2,148 @@
 
 {% block extra_styles %}
   <link rel="stylesheet" href="{{ url_for('static', filename='css/components/buttons.css') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/components/tables.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/components/forms.css') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/components/listing.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/agro.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/agro_equipes.css', v='20261214') }}">
 {% endblock %}
 
 {% block content %}
-<div class="container-fluid py-4 listing-page">
-  <div class="listing-header mb-4">
+{% macro permissao(url, method='GET') -%}
+  data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url, method) if central_ti_url_allowed is defined else true) else 'false' }}"
+{%- endmacro %}
+<div class="container-fluid py-4 agro-teams-page">
+  <header class="agro-teams-header">
     <div>
-      <h2 class="text-dark m-0">
-        <i class="bi bi-diagram-3-fill me-2 text-primary"></i> Equipes Operacionais
-      </h2>
-      <p class="text-muted small mb-0">
-        Equipes usadas no fluxo operacional do Agro. Total de registros: <strong>{{ filters.total }}</strong>
-        {% if filters.q %}
-          <span class="badge bg-filter-custom ms-2">Filtrado</span>
-        {% endif %}
-      </p>
+      <a class="agro-teams-back" href="{{ url_for('main.admin_agro') }}" {{ permissao(url_for('main.admin_agro')) }}><i class="bi bi-arrow-left" aria-hidden="true"></i> Painel Agro</a>
+      <h1>Equipes operacionais</h1>
+      <p>Pilotos e equipamentos de cada frente de trabalho.</p>
     </div>
-
-    <div class="listing-actions">
-      <a href="{{ url_for('main.admin_agro') }}" class="btn btn-outline-secondary d-flex align-items-center gap-2" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.admin_agro')) if central_ti_url_allowed is defined else true) else 'false' }}">
-        <i class="bi bi-arrow-left"></i> Voltar
-      </a>
-
+    <div class="agro-teams-actions">
+      <a class="btn btn-outline-secondary" href="{{ url_for('main.agro_equipamentos_listar') }}" {{ permissao(url_for('main.agro_equipamentos_listar')) }}><i class="bi bi-grid" aria-hidden="true"></i> Inventário de equipamentos</a>
       {% if is_editable %}
-        <a href="{{ url_for('main.agro_equipe_nova') }}" class="btn btn-success d-flex align-items-center gap-2" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_equipe_nova')) if central_ti_url_allowed is defined else true) else 'false' }}">
-          <i class="bi bi-plus-lg"></i> Nova Equipe
-        </a>
+        <a class="btn btn-success" href="{{ url_for('main.agro_equipe_nova') }}" {{ permissao(url_for('main.agro_equipe_nova')) }}><i class="bi bi-plus-lg" aria-hidden="true"></i> Nova equipe</a>
       {% endif %}
     </div>
-  </div>
+  </header>
 
-  <div class="card shadow-sm rounded-4 mb-4 border-0">
-    <div class="card-header border-0 p-3 d-flex justify-content-between align-items-center listing-filter-header"
-         data-bs-toggle="collapse"
-         data-bs-target="#collapseFiltrosEquipesAgro"
-         aria-expanded="{{ 'true' if filters.q else 'false' }}">
-      <div class="d-flex align-items-center gap-2">
-        <i class="bi bi-funnel-fill text-primary"></i>
-        <span class="text-dark">Filtros de busca</span>
-        {% if filters.q %}
-          <span class="badge bg-danger rounded-circle p-1 listing-filter-dot"></span>
-        {% endif %}
+  <form class="agro-teams-filters" method="GET" action="{{ url_for('main.agro_equipes_listar') }}" role="search" aria-label="Filtrar equipes" {{ permissao(url_for('main.agro_equipes_listar')) }}>
+    <div class="agro-teams-search">
+      <label for="equipe-busca">Buscar equipe</label>
+      <div class="agro-teams-search-input">
+        <i class="bi bi-search" aria-hidden="true"></i>
+        <input id="equipe-busca" type="search" class="form-control" name="q" value="{{ filters.q }}" placeholder="Equipe, piloto, equipamento ou série">
       </div>
-      <i class="bi bi-chevron-down text-muted"></i>
     </div>
+    <div>
+      <label for="equipe-status">Status da equipe</label>
+      <select id="equipe-status" class="form-select" name="status">
+        <option value="">Todas as equipes</option>
+        <option value="ativa" {% if filters.status == 'ativa' %}selected{% endif %}>Ativas</option>
+        <option value="inativa" {% if filters.status == 'inativa' %}selected{% endif %}>Inativas</option>
+      </select>
+    </div>
+    <button type="submit" class="btn btn-success"><i class="bi bi-funnel" aria-hidden="true"></i> Filtrar</button>
+    {% if filters.q or filters.status %}
+      <a class="agro-teams-clear" href="{{ url_for('main.agro_equipes_listar') }}" {{ permissao(url_for('main.agro_equipes_listar')) }}>Limpar filtros</a>
+    {% endif %}
+  </form>
+  <p class="agro-teams-results" role="status"><strong>{{ filters.total }}</strong> {{ 'equipe encontrada' if filters.total == 1 else 'equipes encontradas' }}</p>
 
-    <div class="collapse {% if filters.q %}show{% endif %}" id="collapseFiltrosEquipesAgro">
-      <div class="card-body pt-0 listing-filter-body">
-        <form method="GET" action="{{ url_for('main.agro_equipes_listar') }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_equipes_listar'), 'GET') if central_ti_url_allowed is defined else true) else 'false' }}">
-          <div class="row g-2 align-items-end">
-            <div class="col-md-8">
-              <label class="small text-muted mb-1">Busca geral:</label>
-              <input
-                type="text"
-                class="form-control form-control-sm"
-                name="q"
-                value="{{ filters.q }}"
-                placeholder="Nome da equipe ou descrição..."
-              >
-            </div>
-
-            <div class="col-md-4 listing-filter-actions">
-              <button type="submit" class="btn btn-success btn-sm">
-                <i class="bi bi-funnel"></i> Filtrar
-              </button>
-
-              {% if filters.q %}
-                <a href="{{ url_for('main.agro_equipes_listar') }}" class="btn btn-outline-secondary btn-sm" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_equipes_listar')) if central_ti_url_allowed is defined else true) else 'false' }}">
-                  <i class="bi bi-x-lg"></i> Limpar
-                </a>
-              {% endif %}
+  {% for equipe in equipes %}
+    {% set composicao = composicao_equipes[equipe.id] %}
+    <article class="agro-team" aria-labelledby="equipe-{{ equipe.id }}">
+      <header class="agro-team-header">
+        <div class="agro-team-title">
+          <span class="agro-team-icon"><i class="bi bi-people" aria-hidden="true"></i></span>
+          <div>
+            <div class="agro-team-name"><h2 id="equipe-{{ equipe.id }}">{{ equipe.nome }}</h2><span class="agro-team-state {% if not equipe.ativa %}is-inactive{% endif %}">{{ 'Ativa' if equipe.ativa else 'Inativa' }}</span></div>
+            {% if equipe.descricao %}<p>{{ equipe.descricao }}</p>{% endif %}
+            <div class="agro-team-counts">
+              <span><i class="bi bi-person" aria-hidden="true"></i> {{ composicao.pilotos|length }} {{ 'piloto' if composicao.pilotos|length == 1 else 'pilotos' }}</span>
+              <span><i class="bi bi-grid" aria-hidden="true"></i> {{ composicao.total_equipamentos }} {{ 'equipamento' if composicao.total_equipamentos == 1 else 'equipamentos' }}</span>
             </div>
           </div>
-        </form>
-      </div>
-    </div>
-  </div>
+        </div>
+        {% if is_editable %}
+          <a class="agro-team-edit" href="{{ url_for('main.agro_equipe_editar', equipe_id=equipe.id) }}" aria-label="Editar equipe {{ equipe.nome }}" {{ permissao(url_for('main.agro_equipe_editar', equipe_id=equipe.id)) }}><i class="bi bi-pencil-square" aria-hidden="true"></i> Editar equipe</a>
+        {% endif %}
+      </header>
 
-  <div class="card shadow-sm rounded-4 border-0 overflow-hidden listing-table-wrap">
-    <div class="card-body p-0">
-      <div class="table-responsive">
-        <table class="table table-hover align-middle mb-0 listing-table">
-          <thead class="table-light">
-            <tr>
-              <th class="col-id">ID</th>
-              <th>Equipe</th>
-              <th>Status</th>
-              <th>Pilotos</th>
-              <th>Equipamentos</th>
-              <th>Criada em</th>
-              {% if is_editable %}<th class="col-actions">Ações</th>{% endif %}
-            </tr>
-          </thead>
-          <tbody>
-            {% for equipe in equipes %}
-              <tr>
-                <td data-label="ID" class="text-muted">#{{ equipe.id }}</td>
-                <td data-label="Equipe">
-                  <div class="fw-bold">{{ equipe.nome }}</div>
-                  <div class="text-muted small">{{ equipe.descricao or "Sem descrição cadastrada." }}</div>
-                </td>
-                <td data-label="Status">
-                  {% if equipe.ativa %}
-                    <span class="badge bg-success-subtle text-success border border-success-subtle">Ativa</span>
-                  {% else %}
-                    <span class="badge bg-danger-subtle text-danger border border-danger-subtle">Inativa</span>
-                  {% endif %}
-                </td>
-                <td data-label="Pilotos">
-                  <span class="fw-semibold">{{ equipe.pilotos|length }}</span>
-                </td>
-                <td data-label="Equipamentos">
-                  <span class="fw-semibold">{{ equipe.equipamentos|length }}</span>
-                </td>
-                <td data-label="Criada em">
-                  <span class="text-muted">{{ equipe.criado_em.strftime('%d/%m/%Y') }}</span>
-                </td>
-
+      <div class="agro-team-body">
+        <section class="agro-team-pilots" aria-labelledby="pilotos-equipe-{{ equipe.id }}">
+          <h3 id="pilotos-equipe-{{ equipe.id }}">Pilotos <span>{{ composicao.pilotos|length }}</span></h3>
+          <ul class="agro-team-pilot-list">
+            {% for piloto in composicao.pilotos %}
+              <li>
+                <span class="agro-team-avatar" aria-hidden="true">{{ piloto.nome[:1]|upper }}</span>
+                <div class="agro-team-pilot-info">
+                  <strong>{{ piloto.nome }}</strong>
+                  <span class="agro-team-pilot-status {% if piloto.ativo %}is-active{% endif %}">{{ 'Ativo' if piloto.ativo else 'Inativo' }}</span>
+                  {% if piloto.telefone %}<span class="agro-team-phone"><i class="bi bi-telephone" aria-hidden="true"></i> {{ piloto.telefone|phonebr }}</span>{% endif %}
+                </div>
                 {% if is_editable %}
-                  <td data-label="Ações" class="listing-cell-actions">
-                    <div class="listing-actions-group">
-                      <a href="{{ url_for('main.agro_equipe_editar', equipe_id=equipe.id) }}"
-                         class="btn btn-sm btn-success text-white shadow-sm"
-                         title="Editar" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_equipe_editar', equipe_id=equipe.id)) if central_ti_url_allowed is defined else true) else 'false' }}">
-                        <i class="bi bi-pencil-square"></i> Editar
-                      </a>
-
-                      <form class="form-deletar m-0" method="POST" action="{{ url_for('main.agro_equipe_deletar', equipe_id=equipe.id) }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_equipe_deletar', equipe_id=equipe.id), 'POST') if central_ti_url_allowed is defined else true) else 'false' }}">
-                        <button type="submit" class="btn btn-sm btn-danger shadow-sm" title="Excluir">
-                          <i class="bi bi-trash"></i> Excluir
-                        </button>
-                      </form>
-                    </div>
-                  </td>
+                  <a class="agro-team-item-edit" href="{{ url_for('main.agro_piloto_editar', piloto_id=piloto.id) }}" aria-label="Editar piloto {{ piloto.nome }}" title="Editar piloto" {{ permissao(url_for('main.agro_piloto_editar', piloto_id=piloto.id)) }}><i class="bi bi-pencil-square" aria-hidden="true"></i></a>
                 {% endif %}
-              </tr>
+              </li>
             {% else %}
-              <tr>
-                <td colspan="{{ 7 if is_editable else 6 }}" class="text-center py-5">
-                  <p class="text-muted mb-0">Nenhuma equipe operacional foi encontrada com os filtros aplicados.</p>
-                </td>
-              </tr>
+              <li class="agro-team-empty">Nenhum piloto vinculado a esta equipe.</li>
             {% endfor %}
-          </tbody>
-        </table>
+          </ul>
+        </section>
+
+        <section class="agro-team-equipment" aria-labelledby="equipamentos-equipe-{{ equipe.id }}">
+          <div class="agro-team-equipment-heading">
+            <h3 id="equipamentos-equipe-{{ equipe.id }}">Equipamentos <span>{{ composicao.total_equipamentos }}</span></h3>
+            {% set inventario = url_for('main.agro_equipamentos_listar', equipe_id=equipe.id) %}
+            <a href="{{ inventario }}" {{ permissao(inventario) }}>Ver no inventário <i class="bi bi-arrow-up-right" aria-hidden="true"></i></a>
+          </div>
+          {% for grupo in composicao.grupos %}
+            <section class="agro-team-equipment-group" aria-labelledby="categoria-{{ equipe.id }}-{{ grupo.key }}">
+              <h4 id="categoria-{{ equipe.id }}-{{ grupo.key }}">
+                {% set categoria_url = url_for('main.agro_equipamentos_listar', equipe_id=equipe.id, categoria=grupo.key) %}
+                <a href="{{ categoria_url }}" aria-label="Ver {{ grupo.nome }} da equipe {{ equipe.nome }} no inventário" {{ permissao(categoria_url) }}><i class="bi {{ grupo.icone }}" aria-hidden="true"></i> {{ grupo.nome }} <span>{{ grupo.total }}</span><i class="bi bi-arrow-up-right" aria-hidden="true"></i></a>
+              </h4>
+              <ul class="agro-team-equipment-list">
+                {% for equipamento in grupo.equipamentos %}
+                  {% set status = (equipamento.status or 'Ativo')|lower|trim %}
+                  <li>
+                    <div class="agro-team-equipment-info">
+                      <strong>{{ equipamento.identificacao }}</strong>
+                      {% if equipamento.modelo != equipamento.identificacao %}<span>{{ equipamento.modelo }}</span>{% endif %}
+                      <small>Série {{ equipamento.numero_serie or 'não informada' }}</small>
+                    </div>
+                    <div class="agro-team-equipment-end">
+                      <span class="agro-team-equipment-status {% if status in ['ativo', 'operacional'] %}is-active{% elif status in ['manutencao', 'manutenção', 'revisao', 'revisão'] %}is-maintenance{% endif %}">{{ equipamento.status or 'Ativo' }}</span>
+                      {% if is_editable %}
+                        <a class="agro-team-item-edit" href="{{ url_for('main.agro_equipamento_editar', equipamento_id=equipamento.id) }}" aria-label="Editar equipamento {{ equipamento.identificacao }}" title="Editar equipamento" {{ permissao(url_for('main.agro_equipamento_editar', equipamento_id=equipamento.id)) }}><i class="bi bi-pencil-square" aria-hidden="true"></i></a>
+                      {% endif %}
+                    </div>
+                  </li>
+                {% endfor %}
+              </ul>
+            </section>
+          {% else %}
+            <p class="agro-team-empty">Nenhum equipamento vinculado a esta equipe.</p>
+          {% endfor %}
+        </section>
       </div>
+
+      <footer class="agro-team-footer">
+        <span>Equipe #{{ equipe.id }}{% if equipe.criado_em %} · Criada em {{ equipe.criado_em.strftime('%d/%m/%Y') }}{% endif %}</span>
+        {% if is_editable %}
+          <form class="form-deletar m-0" method="POST" action="{{ url_for('main.agro_equipe_deletar', equipe_id=equipe.id) }}" {{ permissao(url_for('main.agro_equipe_deletar', equipe_id=equipe.id), 'POST') }}>
+            <button type="submit" class="agro-team-delete" aria-label="Excluir equipe {{ equipe.nome }}"><i class="bi bi-trash" aria-hidden="true"></i> Excluir equipe</button>
+          </form>
+        {% endif %}
+      </footer>
+    </article>
+  {% else %}
+    <div class="agro-teams-empty">
+      <i class="bi bi-people" aria-hidden="true"></i>
+      <h2>Nenhuma equipe encontrada</h2>
+      <p>{{ 'Altere a busca ou o status para encontrar sua equipe.' if filters.q or filters.status else 'Cadastre uma equipe para organizar os pilotos e os equipamentos.' }}</p>
+      {% if filters.q or filters.status %}<a href="{{ url_for('main.agro_equipes_listar') }}" class="btn btn-outline-success" {{ permissao(url_for('main.agro_equipes_listar')) }}>Ver todas as equipes</a>{% endif %}
     </div>
-  </div>
+  {% endfor %}
 </div>
 {% endblock %}

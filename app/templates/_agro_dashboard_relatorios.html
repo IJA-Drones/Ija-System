@@ -1,0 +1,69 @@
+{% set orcamentos_url = url_for('main.agro_orcamentos_listar') %}
+{% set ordens_url = url_for('main.agro_os_listar') %}
+<div class="agro-dashboard-reports mb-4">
+  {% if central_ti_url_allowed is not defined or (central_ti_url_allowed(orcamentos_url, 'GET') and central_ti_url_allowed(url_for('main.agro_contratos_listar'), 'GET')) %}
+    {% include 'agro/_conversao_clientes.html' %}
+  {% endif %}
+  {% if central_ti_url_allowed is not defined or central_ti_url_allowed(orcamentos_url, 'GET') %}
+    <section class="agro-report" aria-labelledby="agro-report-clientes">
+      <header class="agro-report-heading">
+        <i class="bi bi-bar-chart-line agro-report-icon" aria-hidden="true"></i>
+        <div>
+          <h2 id="agro-report-clientes">Clientes com mais orçamentos</h2>
+          <p>Orçamentos criados de {{ agro_relatorios.inicio_clientes.strftime('%d/%m/%Y') }} a {{ agro_relatorios.hoje.strftime('%d/%m/%Y') }}</p>
+        </div>
+      </header>
+      {% if agro_relatorios.clientes %}
+        <ul class="agro-report-list">
+          {% for cliente in agro_relatorios.clientes %}
+            <li>
+              <a href="{{ url_for('main.agro_orcamentos_listar', cliente_id=cliente.id, criacao_inicio=agro_relatorios.inicio_clientes.isoformat(), criacao_fim=agro_relatorios.hoje.isoformat()) }}"
+                 aria-label="{{ cliente.nome }}. Ver {{ cliente.total }} {{ 'orçamento' if cliente.total == 1 else 'orçamentos' }} no período">
+                <span class="agro-report-name">
+                  {{ cliente.nome }}
+                  <progress class="agro-report-bar" value="{{ cliente.total }}" max="{{ agro_relatorios.clientes[0].total }}" aria-hidden="true"></progress>
+                </span>
+                <span class="agro-report-amount">{{ cliente.total }} {{ 'orçamento' if cliente.total == 1 else 'orçamentos' }}</span>
+                <i class="bi bi-chevron-right" aria-hidden="true"></i>
+              </a>
+            </li>
+          {% endfor %}
+        </ul>
+      {% elif not agro_relatorios.sem_cliente %}
+        <p class="agro-report-empty">Nenhum orçamento vinculado a cliente neste período.</p>
+      {% endif %}
+      {% if agro_relatorios.sem_cliente %}
+        <p class="agro-report-note">{{ agro_relatorios.sem_cliente }} {{ 'orçamento sem vínculo' if agro_relatorios.sem_cliente == 1 else 'orçamentos sem vínculo' }} com cadastro de cliente neste período.</p>
+      {% endif %}
+    </section>
+  {% endif %}
+
+  {% if central_ti_url_allowed is not defined or central_ti_url_allowed(ordens_url, 'GET') %}
+    <section class="agro-report" aria-labelledby="agro-report-agenda">
+      <header class="agro-report-heading">
+        <i class="bi bi-calendar3 agro-report-icon" aria-hidden="true"></i>
+        <div>
+          <h2 id="agro-report-agenda">Agenda de campo</h2>
+          <p>Próximas OS de {{ agro_relatorios.hoje.strftime('%d/%m/%Y') }} a {{ agro_relatorios.fim_agenda.strftime('%d/%m/%Y') }}</p>
+        </div>
+      </header>
+      {% if agro_relatorios.agenda %}
+        <ul class="agro-report-list">
+          {% for os in agro_relatorios.agenda %}
+            <li>
+              <a href="{{ url_for('main.agro_os_listar', q=os.identificador_os) }}">
+                <time class="agro-report-date" datetime="{{ os.data_aplicacao.isoformat() }}">{{ os.data_aplicacao.strftime('%d/%m') }}</time>
+                <span class="agro-report-name">{{ os.propriedade_nome }}
+                  <small>{{ os.identificador_os }} · {{ os.equipe_nome or 'Equipe não informada' }} · {{ 'Em execução' if os.status == 'EM EXECUCAO' else 'Planejada' }}</small>
+                </span>
+                <i class="bi bi-chevron-right" aria-hidden="true"></i>
+              </a>
+            </li>
+          {% endfor %}
+        </ul>
+      {% else %}
+        <p class="agro-report-empty">Nenhuma OS planejada ou em execução com aplicação neste período.</p>
+      {% endif %}
+    </section>
+  {% endif %}
+</div>

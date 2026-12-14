@@ -1,0 +1,28 @@
+<section class="agro-weather mb-4" aria-labelledby="agro-weather-title" data-agro-weather>
+  <header class="agro-weather-header">
+    <div class="agro-weather-heading">
+      <i class="bi bi-cloud-sun" aria-hidden="true"></i>
+      <div>
+        <h2 id="agro-weather-title">Previsão do tempo</h2>
+        <span class="agro-weather-subtitle">Próximos 5 dias</span>
+      </div>
+    </div>
+    <label class="agro-weather-location">
+      <i class="bi bi-geo-alt" aria-hidden="true"></i>
+      <span class="visually-hidden">Município da previsão</span>
+      <select data-weather-location>
+        {% for cidade, uf in cidades_previsao %}
+          <option value="{{ url_for('main.admin_agro', painel='previsao', cidade=cidade, uf=uf) }}">{{ cidade }} · {{ uf }}</option>
+        {% endfor %}
+      </select>
+    </label>
+  </header>
+  <div class="agro-weather-body" data-weather-body aria-live="polite" aria-atomic="true">
+    <noscript>Ative o JavaScript para carregar a previsão.</noscript>
+  </div>
+  <button type="button" class="agro-weather-retry" data-weather-retry hidden>Tentar novamente</button>
+  <footer class="agro-weather-source">
+    <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Fonte: Open-Meteo</a>
+  </footer>
+</section>
+<script src="{{ url_for('static', filename='js/agro-previsao.js') }}" defer></script>

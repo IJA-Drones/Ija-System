@@ -1,0 +1,288 @@
+.agro-dashboard-reports {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 1rem;
+}
+
+.agro-report {
+  min-width: 0;
+  padding: 1.125rem;
+  border: 1px solid var(--agro-panel-border);
+  border-radius: 1.125rem;
+  background: var(--agro-panel);
+  color: var(--agro-panel-ink);
+}
+
+.agro-report-heading,
+.agro-report-list a {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.agro-report-heading h2 {
+  margin: 0;
+  color: var(--agro-panel-ink);
+  font-size: 1.05rem;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+}
+
+.agro-report-heading p,
+.agro-report-name small,
+.agro-report-empty,
+.agro-report-note {
+  margin: 0.25rem 0 0;
+  color: var(--agro-panel-muted);
+  font-size: 0.78rem;
+}
+
+.agro-report-icon,
+.agro-report-date {
+  flex-shrink: 0;
+  padding: 0.55rem;
+  border-radius: 0.6rem;
+  background: var(--agro-panel-icon);
+  color: var(--agro-panel-accent);
+  line-height: 1;
+}
+
+.agro-report-list {
+  margin: 1rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agro-report-list li + li {
+  border-top: 1px solid var(--agro-panel-border);
+}
+
+.agro-report-list a {
+  min-height: 3rem;
+  padding: 0.5rem 0.375rem;
+  border-radius: 0.4rem;
+  color: var(--agro-panel-ink);
+  font-size: 0.85rem;
+  text-decoration: none;
+}
+
+.agro-report-list a:hover,
+.agro-report-list a:focus-visible {
+  background: var(--agro-panel-hover);
+  color: var(--agro-panel-accent);
+}
+
+.agro-report-name {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.agro-report-name small {
+  display: block;
+  font-weight: 400;
+}
+
+.agro-report-bar {
+  display: block;
+  width: 100%;
+  height: 0.3rem;
+  margin-top: 0.4rem;
+  overflow: hidden;
+  appearance: none;
+  border: 0;
+  border-radius: 1rem;
+  background: var(--agro-panel-icon);
+  color: var(--agro-panel-accent);
+}
+
+.agro-report-bar::-webkit-progress-bar {
+  background: var(--agro-panel-icon);
+}
+
+.agro-report-bar::-webkit-progress-value {
+  background: var(--agro-panel-accent);
+  border-radius: inherit;
+}
+
+.agro-report-bar::-moz-progress-bar {
+  background: var(--agro-panel-accent);
+  border-radius: inherit;
+}
+
+.agro-report-amount,
+.agro-report-date {
+  color: var(--agro-panel-accent);
+  font-size: 0.78rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.agro-report-list .bi-chevron-right {
+  color: var(--agro-panel-accent);
+  font-size: 0.7rem;
+}
+
+.agro-report-empty,
+.agro-report-note {
+  margin-top: 1rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--agro-panel-border);
+}
+
+.agro-conversion {
+  grid-column: 1 / -1;
+}
+
+.agro-conversion-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+.agro-conversion-total {
+  display: grid;
+  padding-inline-start: 0.8rem;
+  border-inline-start: 3px solid var(--agro-panel-accent);
+  color: var(--agro-panel-muted);
+  font-size: 0.75rem;
+}
+
+.agro-conversion-total strong {
+  color: var(--agro-panel-ink);
+  font-size: 1.25rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.agro-conversion-scroll {
+  max-height: 26rem;
+  margin-top: 1rem;
+  overflow: auto;
+}
+
+.agro-conversion-scroll:focus-visible,
+.agro-conversion-table a:focus-visible {
+  outline: 2px solid var(--agro-panel-accent);
+  outline-offset: 2px;
+}
+
+.agro-conversion-table {
+  width: 100%;
+  border-spacing: 0;
+  border-collapse: separate;
+  color: var(--agro-panel-ink);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.agro-conversion-table :is(th, td) {
+  padding: 0.67rem 0.6rem;
+  text-align: end;
+}
+
+.agro-conversion-table thead th {
+  position: sticky;
+  top: 0;
+  background: var(--agro-panel-hover);
+  color: var(--agro-panel-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.agro-conversion-table th:first-child {
+  text-align: start;
+}
+
+.agro-conversion-table tbody tr + tr > * {
+  border-top: 1px solid var(--agro-panel-border);
+}
+
+.agro-conversion-table a {
+  color: var(--agro-panel-ink);
+  font-weight: 600;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.agro-conversion-table a:hover {
+  color: var(--agro-panel-accent);
+  text-decoration: underline;
+}
+
+.agro-conversion-table a i,
+.agro-conversion-value {
+  color: var(--agro-panel-accent);
+}
+
+.agro-conversion-table a i {
+  font-size: 0.72rem;
+}
+
+.agro-conversion-table small {
+  display: block;
+  color: var(--agro-panel-muted);
+  font-weight: 400;
+}
+
+.agro-conversion-rate {
+  display: inline-block;
+  min-width: 3.75rem;
+}
+
+.agro-conversion-value {
+  font-weight: 700;
+}
+
+@media (max-width: 767.98px) {
+  .agro-dashboard-reports {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .agro-conversion-scroll {
+    max-height: min(32rem, 75vh);
+  }
+
+  .agro-conversion-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .agro-conversion-table tbody tr {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 0.65rem 0.45rem;
+    padding: 0.85rem 0.4rem;
+    border-top: 1px solid var(--agro-panel-border);
+  }
+
+  .agro-conversion-table tbody tr > :is(th, td) {
+    grid-column: span 2;
+    padding: 0;
+    border: 0;
+    text-align: start;
+    overflow-wrap: anywhere;
+  }
+
+  .agro-conversion-table tbody th:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .agro-conversion-table tbody td:nth-last-child(-n+2) {
+    grid-column: span 3;
+  }
+
+  .agro-conversion-table td::before {
+    display: block;
+    content: attr(data-label);
+    color: var(--agro-panel-muted);
+    font-size: 0.7rem;
+    font-weight: 500;
+  }
+}
