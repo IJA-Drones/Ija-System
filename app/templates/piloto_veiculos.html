@@ -276,9 +276,14 @@
                     <div class="hint-line mt-1">Informe o tipo descrito na nota fiscal.</div>
                   </div>
                   <div class="col-md-3">
-                    <label class="form-label small fw-bold">KM no Abastecimento</label>
-                    <input type="text" inputmode="numeric" name="km_abastecimento" class="form-control js-decimal-centavos" value="{{ '%.2f'|format(turno_aberto.ultimo_km_registrado or v.km_atual or 0)|replace('.', ',') }}" data-km-max="{{ referencia_abastecimento.limite }}" aria-describedby="limite-abastecimento-{{ v.id }}" placeholder="0,00" autocomplete="off" required>
-                    <div class="hint-line mt-1" id="limite-abastecimento-{{ v.id }}">Para veículo, limite de {{ '%.2f'|format(referencia_abastecimento.limite)|replace('.', ',') }} km: até 500 km acima do {{ 'último abastecimento do veículo' if referencia_abastecimento.origem == 'ultimo_abastecimento' else 'KM inicial do turno (primeiro abastecimento)' }}.</div>
+                    <label class="form-label small fw-bold" for="km-abastecimento-{{ v.id }}">KM no Abastecimento</label>
+                    <input type="text" inputmode="decimal" name="km_abastecimento" id="km-abastecimento-{{ v.id }}"
+                      class="form-control" value="{{ '%.2f'|format(turno_aberto.ultimo_km_registrado or v.km_atual or 0)|replace('.', ',') }}"
+                      data-km-inicial="{{ turno_aberto.km_inicial }}" data-km-aviso="{{ referencia_abastecimento.limite }}"
+                      aria-describedby="aviso-abastecimento-{{ v.id }}" autocomplete="off" required>
+                    <div class="hint-line mt-1" id="aviso-abastecimento-{{ v.id }}" role="status" hidden>
+                      Mais de 500 km acima do {{ 'último abastecimento do veículo' if referencia_abastecimento.origem == 'ultimo_abastecimento' else 'KM inicial do turno' }}. Confira o hodômetro.
+                    </div>
                   </div>
                   <div class="col-md-3">
                     <label class="form-label small fw-bold">Litros</label>
@@ -550,15 +555,34 @@ document.querySelectorAll('.js-money-centavos, .js-decimal-centavos').forEach(in
     input.form?.addEventListener('submit', applyMask);
 });
 
-document.querySelectorAll('input[name="km_abastecimento"][data-km-max]').forEach(input => {
+const lerKmAbastecimento = valor => {
+    const km = valor.trim().replace(/ /g, '');
+    if (/^\d{1,3}(?:\.\d{3})+(?:,\d+)?$/.test(km)) {
+        return Number(km.replace(/\./g, '').replace(',', '.'));
+    }
+    if (/^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(km)) {
+        return Number(km.replace(/,/g, ''));
+    }
+    return /^\d+(?:[,.]\d+)?$/.test(km) ? Number(km.replace(',', '.')) : NaN;
+};
+
+document.querySelectorAll('input[name="km_abastecimento"][data-km-aviso]').forEach(input => {
     const tipo = input.form.querySelector('[name="tipo_abastecimento"]');
-    const limite = Number(input.dataset.kmMax);
+    const aviso = document.getElementById(input.getAttribute('aria-describedby'));
+    const kmInicial = Number(input.dataset.kmInicial);
+    const kmAviso = Number(input.dataset.kmAviso);
     const validarKm = () => {
-        const km = Number(input.value.replace(/\./g, '').replace(',', '.'));
-        const ehVeiculo = !tipo.value.toLowerCase().includes('gerador');
-        input.setCustomValidity(ehVeiculo && km > limite
-            ? `KM do abastecimento acima do limite de ${limite.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} km. A diferença máxima permitida é de 500 km.`
-            : '');
+        const km = lerKmAbastecimento(input.value);
+        const ehVeiculo = tipo.value === 'Veículo';
+        const abaixoDoInicial = ehVeiculo && km < kmInicial;
+        let erro = '';
+        if (input.value && !Number.isFinite(km)) {
+            erro = 'Informe uma quilometragem válida.';
+        } else if (abaixoDoInicial) {
+            erro = 'O KM do abastecimento não pode ser menor que o KM inicial do turno.';
+        }
+        input.setCustomValidity(erro);
+        aviso.hidden = erro !== '' || !ehVeiculo || !(km > kmAviso);
     };
 
     input.addEventListener('input', validarKm);

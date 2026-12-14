@@ -5,6 +5,7 @@ import re
 from collections import defaultdict
 from datetime import datetime, timedelta
 from io import BytesIO
+from math import isfinite
 from zoneinfo import ZoneInfo
 
 from flask import current_app, make_response, send_file
@@ -1059,20 +1060,14 @@ def registrar_abastecimento_turno_piloto(user, veiculo_id, form_data, files_data
             "warning",
         )
 
-    if _abastecimento_tipo_key(tipo_abastecimento) == "veiculo":
-        referencia = _build_km_abastecimento_referencias({veiculo.id: log})[veiculo.id]
-        if km_registro > referencia["limite"]:
-            origem = (
-                "ultimo abastecimento do veiculo"
-                if referencia["origem"] == "ultimo_abastecimento"
-                else "KM inicial do turno (primeiro abastecimento do veiculo)"
-            )
-            raise VeiculoTurnoError(
-                f"KM do abastecimento nao pode ultrapassar {LIMITE_KM_ENTRE_ABASTECIMENTOS} km "
-                f"acima do {origem} ({referencia['km']:.2f} km). "
-                f"Limite permitido: {referencia['limite']:.2f} km.",
-                "danger",
-            )
+    if not isfinite(km_registro):
+        raise VeiculoTurnoError("Informe uma quilometragem válida.", "warning")
+
+    if _abastecimento_tipo_key(tipo_abastecimento) == "veiculo" and km_registro < log.km_inicial:
+        raise VeiculoTurnoError(
+            "O KM do abastecimento não pode ser menor que o KM inicial do turno.",
+            "danger",
+        )
 
     novo_abastecimento = Abastecimento(
         log_veiculo_id=log.id,
