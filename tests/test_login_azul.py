@@ -59,6 +59,27 @@ def test_chat_uses_its_own_loading_indicator(client):
     assert 'data-chat-status' in page
 
 
+def test_main_login_keeps_the_public_interface_and_skips_unused_assets(client):
+    page = client.get('/login').get_data(as_text=True)
+    for part in ('data-aura', 'data-intro', 'login-aura.js', 'Central operacional',
+                 'Conheça o sistema', 'Portal do Cidadão', 'Piloto do Agro',
+                 'Acesso operacional UVIS', 'Baixar o aplicativo', 'Política de privacidade',
+                 'toggleDarkMode', 'bootstrap-icons', 'data-toggle-password'):
+        assert part in page
+    for asset in ('maps.googleapis.com', 'font-awesome', 'sweetalert2@', 'bootstrap.bundle.min.js',
+                  'login-blocked.css', 'data-login-arrival'):
+        assert asset not in page
+    assert page.count('rel="preload" as="image"') == 1
+
+
+def test_failed_login_preserves_alerts_without_replaying_the_intro(client):
+    with patch('app.modules.auth.routes.authenticate_user', return_value=None):
+        page = client.post('/login', data={}).get_data(as_text=True)
+    assert 'sweetalert2@' in page and 'Login ou senha incorretos' in page
+    assert 'data-login-arrival' not in page and 'data-intro' not in page
+    assert 'data-chat-form' in page
+
+
 @pytest.fixture
 def provider():
     with patch.object(login_azul, 'OpenAI') as sdk:

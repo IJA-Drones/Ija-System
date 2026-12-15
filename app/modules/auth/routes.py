@@ -99,7 +99,7 @@ def login():
             start_security_session()
             rotate_csrf_token()
             record_user_presence(user, mark_login=True)
-            flash(f"Bem-vindo, {user.nome_uvis}! Login realizado com sucesso.", "success")
+            flash(f"Bem-vindo, {user.nome_uvis}! Login realizado com sucesso.", "login_success")
             return redirect(url_for(get_authenticated_redirect_endpoint(user)))
 
         piloto_agro = (

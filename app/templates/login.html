@@ -3,9 +3,12 @@
 {% block auth_container_class %}login-page-container{% endblock %}
 
 {% block extra_styles %}
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/login.css', v='20261215-azul-publica-3') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/login.css', v='20261215-aura-1') }}">
+  {% if login_retry_after %}
   <link rel="stylesheet" href="{{ url_for('static', filename='css/components/login-blocked.css') }}">
-  <script src="{{ url_for('static', filename='js/login-reformulada.js', v='20261215-azul-publica-3') }}" defer></script>
+  {% endif %}
+  <script src="{{ url_for('static', filename='js/login-reformulada.js', v='20261215-aura-1') }}" defer></script>
+  <script src="{{ url_for('static', filename='js/login-aura.js', v='20261215-aura-1') }}" defer></script>
 {% endblock %}
 
 {% block navbar_account %}
@@ -19,7 +22,7 @@
 {% endblock %}
 
 {% block auth_content %}
-<div id="oceano-azul-login">
+<div id="oceano-azul-login"{% if request.method == 'GET' and not login_retry_after %} data-intro{% endif %}>
   <main class="oa-layout">
     <section class="oa-side" aria-labelledby="oa-login-title">
       <div class="oa-login-card">

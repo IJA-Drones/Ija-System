@@ -1,4 +1,25 @@
 .login-page-container { width: 100%; }
+body.dark-mode .navbar-brand .logo-dark { filter: brightness(2.1) saturate(.75); }
+@media (max-width: 370px) {
+  .navbar #toggleDarkMode {
+    flex: none;
+    white-space: nowrap;
+    padding-inline: 10px;
+    font-size: 12px;
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  #oceano-azul-login[data-intro] :is(.oa-intro, .oa-login-card, .oa-aura-card) {
+    animation: oa-appear .48s cubic-bezier(.2, .7, .2, 1) backwards;
+  }
+  #oceano-azul-login[data-intro] .oa-aura-card { animation-delay: 55ms; }
+  @keyframes oa-appear {
+    from { opacity: .4; transform: translateY(9px); }
+    to { opacity: 1; transform: none; }
+  }
+}
 
 #oceano-azul-login {
   --oa-sheet: #ffffff;
@@ -75,6 +96,7 @@ body.dark-mode #oceano-azul-login :is(h1, h2, h3) { color: inherit !important; }
   position: relative;
   isolation: isolate;
   overflow: hidden;
+  overflow: clip;
   display: grid;
   grid-template-columns: minmax(0, .83fr) minmax(0, 1.17fr);
   grid-template-areas: "mensagem aura";
@@ -186,6 +208,7 @@ body.dark-mode #oceano-azul-login :is(h1, h2, h3) { color: inherit !important; }
   border-radius: clamp(15px, 2.3vw, 25px);
   padding: clamp(13px, 2vw, 21px);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: 12px;
   background: radial-gradient(ellipse at 100% 0%, #125c70a6, transparent 56%),
@@ -220,6 +243,8 @@ body.dark-mode #oceano-azul-login :is(h1, h2, h3) { color: inherit !important; }
 #oceano-azul-login .oa-aura-window {
   position: relative;
   isolation: isolate;
+  width: 100%;
+  justify-self: center;
   aspect-ratio: 1.73;
   min-height: 150px;
   border-radius: 8px;
@@ -247,10 +272,15 @@ body.dark-mode #oceano-azul-login :is(h1, h2, h3) { color: inherit !important; }
   width: min(100%, 355px);
   min-width: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 #oceano-azul-login .oa-chat-answer {
   display: block;
+  max-height: 9em;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #73cbe1aa transparent;
   padding: 0 8px;
   color: #d7edf8;
   font-size: 14px;
@@ -598,6 +628,19 @@ body.dark-mode #oceano-azul-login :is(h1, h2, h3) { color: inherit !important; }
 }
 @media (max-width: 929px) {
   #oceano-azul-login .oa-operational { padding: 24px; gap: 15px; }
+}
+/* A resposta ganha espaço no próprio cartão, sem esconder a animação ou os acessos. */
+@media (min-width: 746px) and (max-height: 860px) {
+  #oceano-azul-login .oa-operational:has([data-chat-clear]:not([hidden])) {
+    padding-block: 16px;
+  }
+  #oceano-azul-login .oa-aura-card:has([data-chat-clear]:not([hidden])) {
+    gap: 8px;
+  }
+  #oceano-azul-login .oa-aura-card:has([data-chat-clear]:not([hidden])) .oa-aura-window {
+    width: min(100%, max(230px, (100dvh - var(--navbar-offset, 70px) - 430px) * 1.73));
+    min-height: 0;
+  }
 }
 @media (max-width: 745px) {
   #oceano-azul-login .oa-layout { display: flex; flex-direction: column; min-height: 0; }

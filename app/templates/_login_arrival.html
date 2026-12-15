@@ -1,0 +1,46 @@
+{# Só na primeira página depois do login. O painel permanece interativo durante a transição. #}
+<style>
+  [data-login-arrival] { display: none; }
+  @media (prefers-reduced-motion: no-preference) {
+    [data-login-arrival] {
+      position: fixed;
+      inset: 0;
+      z-index: 1080;
+      display: grid;
+      place-items: center;
+      pointer-events: none;
+      background:
+        radial-gradient(ellipse at 50% 48%, #0d5264, transparent 54%),
+        linear-gradient(131deg, #061428, #0a2338 54%, #073442);
+      /* Não cobrir o painel se o JavaScript estiver indisponível. */
+      animation: oa-enter-panel 1.15s ease-in-out forwards;
+    }
+    [data-login-arrival] canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+    [data-login-arrival] span {
+      margin-top: min(54vw, 300px, 53vh);
+      font: 700 clamp(24px, 4vw, 40px)/1 Poppins, sans-serif;
+      letter-spacing: -.045em;
+      color: #f5fbff;
+      animation: oa-enter-brand .83s ease-out forwards;
+    }
+    @keyframes oa-enter-brand {
+      0% { opacity: .1; transform: translateY(8px); }
+      35%, 60% { opacity: 1; transform: none; }
+      100% { opacity: 0; transform: translateY(-8px); }
+    }
+    @keyframes oa-enter-panel {
+      0%, 50% { opacity: 1; }
+      100% { opacity: 0; visibility: hidden; }
+    }
+  }
+</style>
+<div data-login-arrival aria-hidden="true">
+  <canvas data-aura></canvas>
+  <span>AZUL</span>
+</div>
+<script async src="{{ url_for('static', filename='js/login-aura.js', v='20261215-aura-1') }}"></script>

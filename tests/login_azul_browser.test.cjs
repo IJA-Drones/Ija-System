@@ -77,3 +77,20 @@ test('clearing a pending reply prevents its text or topics from reappearing', as
   assert.equal(ui.element('[data-chat-clear]').hidden, true);
   assert.equal(ui.element('[data-chat-send]').disabled, false);
 });
+
+test('network errors preserve the pending question for a retry and reset the answer scroll', async () => {
+  let attempts = 0;
+  const ui = login(() => {
+    if (++attempts === 1) throw new Error('network');
+    return { answer: 'Resposta pública', topics: ['empresa'], mode: 'ia' };
+  });
+  const answer = ui.element('[data-chat-answer]');
+  answer.scrollTop = 120;
+  await ui.ask('O que faz a empresa?');
+  assert.equal(answer.scrollTop, 0);
+  assert.equal(ui.element('[data-chat-send]').disabled, false);
+  assert.equal(ui.element('[data-chat-input]').value, 'O que faz a empresa?');
+  await ui.ask(ui.element('[data-chat-input]').value);
+  assert.equal(answer.textContent, 'Resposta pública');
+  assert.equal(ui.element('[data-chat-input]').value, '');
+});
