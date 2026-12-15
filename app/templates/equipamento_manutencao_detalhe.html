@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_manutencao_status.html" import status_badge, status_history with context %}
 
 {% block extra_styles %}
   <link rel="stylesheet" href="{{ url_for('static', filename='css/components/tables.css') }}">
@@ -26,7 +27,7 @@
   <div class="row g-3 mb-4 manutencao-resumo-grid">
     <div class="col-md-3">
       <div class="card border-0 shadow-sm rounded-4 p-3 h-100 manutencao-resumo-card">
-        <span class="text-muted small fw-bold">Status</span>
+        <span class="text-muted small fw-bold">Situação da OS</span>
         <span class="fs-5 fw-bold {{ 'text-danger' if manutencao.status == 'aberta' else 'text-success' }}">{{ 'Aberta' if manutencao.status == 'aberta' else 'Encerrada' }}</span>
       </div>
     </div>
@@ -53,6 +54,8 @@
   <div class="card shadow-sm border-0 rounded-4 mb-4"><div class="card-body">
     <h5>Relato técnico</h5>
     <dl class="row mb-0">
+      <dt class="col-sm-4">Status do equipamento</dt><dd class="col-sm-8">{{ status_badge(manutencao.status_equipamento) }}</dd>
+      {% if tempo_total is not none %}<dt class="col-sm-4">Tempo total da entrada à conclusão</dt><dd class="col-sm-8">{{ tempo_total }}</dd>{% endif %}
       <dt class="col-sm-4">Recebimento</dt><dd class="col-sm-8">{{ manutencao.recebido_em|maintenance_datetime }}</dd>
       {% if manutencao.veiculo_id %}
       <dt class="col-sm-4">Quilometragem no recebimento</dt><dd class="col-sm-8">{{ (manutencao.km_recebimento ~ ' km') if manutencao.km_recebimento is not none else 'Não informada' }}</dd>
@@ -82,6 +85,7 @@
         </div>
       </dd>
     </dl></div></div>
+  <div class="card shadow-sm border-0 rounded-4 mb-4"><div class="card-body">{{ status_history(manutencao) }}</div></div>
   {% if manutencao.pecas_avariadas %}<section class="card shadow-sm border-0 rounded-4 mb-4"><div class="card-body"><h5>Peças avariadas / com defeito</h5><p class="text-muted small">Diagnóstico de avarias, sem movimentação de estoque.</p><div class="table-responsive"><table class="table"><thead><tr><th>Peça avariada</th><th>Código DJI</th><th>Descrição da avaria</th></tr></thead><tbody>{% for row in manutencao.pecas_avariadas %}<tr><td>{{ row.nome }}</td><td>{{ row.codigo_dji or '-' }}</td><td class="os-history-text">{{ row.descricao }}</td></tr>{% endfor %}</tbody></table></div></div></section>{% endif %}
   {% if manutencao.status == 'aberta' %}<section class="card shadow-sm border-0 rounded-4 mb-4"><div class="card-body"><h5>Rascunho do reparo</h5><p class="text-muted small">Os itens abaixo ainda não foram descontados do estoque.</p>{% if manutencao.pecas_reparo %}<ul>{% for row in manutencao.pecas_reparo %}<li>{{ row.nome }} · {{ row.quantidade }} un. {% if row.codigo_dji %}· DJI {{ row.codigo_dji }}{% endif %} {{ row.observacoes }}</li>{% endfor %}</ul>{% else %}<p class="text-muted">Nenhuma peça selecionada no rascunho.</p>{% endif %}
     {% set atendimento_url = url_for('main.equipamento_manutencao_pecas', drone_id=manutencao.equipamento.id) %}

@@ -278,6 +278,8 @@ class UnifiedMaintenanceTests(unittest.TestCase):
         remove.assert_called_once_with(marker)
         self.assertIn('Não foi possível salvar a OS', response.text)
         self.assertEqual((order.versao, order.status, self.peca.quantidade), (0, 'aberta', 3))
+        self.assertEqual([e.status_equipamento for e in order.historico_status], ['aguardando_avaliacao'])
+        self.assertEqual(order.status_equipamento_em, order.aberta_em)
         self.assertEqual(ManutencaoPecaUso.query.count(), 0)
 
     def test_model_aliases_deduplicated_and_placeholder_hidden_without_renaming_equipment(self):

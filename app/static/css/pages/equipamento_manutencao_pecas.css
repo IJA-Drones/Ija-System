@@ -25,6 +25,13 @@
 .os-opening { max-width: 1020px; }
 .os-opening .os-sheet { padding-block: 1.1rem; }
 
+#os-status_equipamento:has(option[value="concluida"]:checked),
+#os-status_equipamento option[value="concluida"] { color: var(--bs-success-text-emphasis, #146c43); font-weight: 600; }
+#os-status_equipamento option:not([value="concluida"]) { color: var(--color-text-main); font-weight: normal; }
+#os-status_equipamento:not(:has(option[value="concluida"]:checked)) + .os-status-conclusao { display: none; }
+body.dark-mode #os-status_equipamento:has(option[value="concluida"]:checked),
+body.dark-mode #os-status_equipamento option[value="concluida"] { color: #8dd9ab; }
+
 .os-page-heading {
   display: flex;
   flex-wrap: wrap;
@@ -325,10 +332,8 @@ body.dark-mode .equipamento-manutencao-pecas-page {
 @container maintenance-sheet (min-width: 52rem) {
   .os-equipment { grid-template-columns: minmax(7rem, 18%) minmax(0, 1fr); padding-inline: 1rem; }
   .os-equipment-data { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .os-entry-grid { grid-template-columns: minmax(10rem, 1fr) minmax(0, 1fr) minmax(0, 2.3fr); }
-  .os-entry-grid > :last-child { grid-column: auto; }
-  .os-entry-grid--vehicle { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .os-entry-grid--vehicle > :last-child { grid-column: 1 / -1; }
+  .os-entry-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .os-entry-grid--vehicle > :last-child { grid-column: span 2; }
   .os-repair-row {
     grid-template-columns: minmax(0, 1.6fr) minmax(0, 1.15fr) minmax(6.2rem, .65fr) minmax(5.6rem, .7fr) minmax(0, 1.65fr) 2.65rem;
     grid-template-areas: 'piece code quantity stock notes action';

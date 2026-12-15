@@ -7,6 +7,8 @@ from sqlalchemy import case, select, update
 
 from app.extensions import db
 from app.models import EstoquePeca, ManutencaoEquipamento, ManutencaoPecaUso
+from app.models import STATUS_EQUIPAMENTO, STATUS_FINAL_MANUTENCAO, STATUS_INICIAL_MANUTENCAO
+from app.modules.equipamentos.status_manutencao import registrar_status_equipamento
 from app.shared.equipment_models import part_matches_equipment
 from app.shared.maintenance_time import SAO_PAULO, to_sao_paulo
 from app.shared.skybox import delete_skybox_file
@@ -39,8 +41,10 @@ def _values(data, key):
 
 
 def build_manutencao_form(order, data=None):
+    etapa = order.status_equipamento if order else STATUS_INICIAL_MANUTENCAO
     if data is not None:
         form = {key: str(data.get(key) or "").strip() for key in TEXT_FIELDS}
+        form["status_equipamento"] = data.get("status_equipamento", etapa)
         for key in ("manutencao_id", "versao", "recebido_em", "km_recebimento", "assinatura_responsavel_tecnico", "assinatura_responsavel_avaria",
                     "limpar_assinatura_tecnico", "limpar_assinatura_avaria"):
             form[key] = str(data.get(key) or "").strip()
@@ -52,6 +56,7 @@ def build_manutencao_form(order, data=None):
         return form
     form = {key: (getattr(order, key, None) or "") for key in TEXT_FIELDS}
     form.update(
+        status_equipamento=etapa,
         manutencao_id=str(order.id if order else 0), versao=str(order.versao if order else 0),
         recebido_em=to_sao_paulo(order.recebido_em).strftime("%Y-%m-%dT%H:%M") if order and order.recebido_em else "",
         km_recebimento=str(order.km_recebimento) if order and order.km_recebimento is not None else "",
@@ -151,6 +156,10 @@ def salvar_atendimento_manutencao(equipment, data, *, user, files_data=None):
     if action not in {"rascunho", "concluir"}:
         return None, {"geral": "Selecione salvar rascunho ou concluir a OS."}
     complete = action == "concluir"
+    etapa_informada = data.get("status_equipamento")
+    if "status_equipamento" in data and etapa_informada not in STATUS_EQUIPAMENTO and (etapa_informada or not complete):
+        return None, {"status_equipamento": "Selecione um status do equipamento válido."}
+    etapa = STATUS_FINAL_MANUTENCAO if complete else etapa_informada
     try:
         order_id, version = int(form["manutencao_id"]), int(form["versao"])
         if order_id < 0 or version < 0:
@@ -162,7 +171,7 @@ def salvar_atendimento_manutencao(equipment, data, *, user, files_data=None):
     if not order or order.id != order_id:
         # Old equipment may be in maintenance without an associated worksheet.
         if order is None and order_id == 0 and version == 0 and equipment.status in MANUTENCAO_STATUS_ALIASES:
-            order = get_or_create_manutencao_aberta(equipment, user=user)
+            order = get_or_create_manutencao_aberta(equipment, user=user, status_equipamento=etapa or STATUS_INICIAL_MANUTENCAO)
             db.session.flush()
         else:
             db.session.rollback()
@@ -184,14 +193,17 @@ def salvar_atendimento_manutencao(equipment, data, *, user, files_data=None):
         return None, errors
     uploaded = []
     try:
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
         claimed = db.session.execute(update(ManutencaoEquipamento).where(
             ManutencaoEquipamento.id == order.id, ManutencaoEquipamento.status == "aberta",
             ManutencaoEquipamento.versao == version,
-        ).values(versao=version + 1, atualizada_em=datetime.now(timezone.utc).replace(tzinfo=None))
+        ).values(versao=version + 1, atualizada_em=now)
             .returning(ManutencaoEquipamento.id).execution_options(synchronize_session="fetch")).scalar_one_or_none()
         if claimed is None:
             db.session.rollback()
             return None, {"conflito": "Esta OS mudou em outra aba. Recarregue a página antes de salvar suas alterações."}
+        if etapa:
+            registrar_status_equipamento(order, etapa, user, now)
         for key in TEXT_FIELDS:
             setattr(order, key, form[key] or None)
         order.recebido_em = received
@@ -227,7 +239,6 @@ def salvar_atendimento_manutencao(equipment, data, *, user, files_data=None):
                     observacoes=row["observacoes"] or None, nome_peca_snapshot=part.modelo_peca,
                     codigo_dji_snapshot=part.codigo_dji or "", numero_serie_snapshot=part.numero_serie or "",
                     **{maintenance_equipment_key(equipment): equipment.id}))
-            now = datetime.now(timezone.utc).replace(tzinfo=None)
             order.status, order.encerrada_em, order.encerrada_por_id = "encerrada", now, getattr(user, "id", None)
             order.pecas_reparo = []
             previous_status = equipment.status

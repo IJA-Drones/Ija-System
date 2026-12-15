@@ -1,0 +1,47 @@
+{% macro status_badge(status) -%}
+  {% set cores = {'aguardando_avaliacao': 'secondary', 'aguardando_orcamento': 'warning', 'em_manutencao': 'primary', 'concluida': 'success'} %}
+  {% if status in status_equipamento_opcoes %}
+    <span class="badge rounded-pill text-bg-{{ cores[status] }} text-wrap">{{ status_equipamento_opcoes[status] }}</span>
+  {% else %}
+    <span class="small text-muted">Sem status registrado</span>
+  {% endif %}
+{%- endmacro %}
+
+{% macro status_options(selected) -%}
+  {% for value, label in status_equipamento_opcoes.items() %}
+    <option value="{{ value }}"{% if value == selected %} selected{% endif %}>{{ label }}</option>
+  {% endfor %}
+{%- endmacro %}
+
+{% macro status_field(form, errors) -%}
+  <div class="os-field">
+    <label for="os-status_equipamento" class="form-label">Status do equipamento *</label>
+    <select id="os-status_equipamento" name="status_equipamento" required
+            class="form-select{% if errors.get('status_equipamento') %} is-invalid{% endif %}"
+            {% if errors.get('status_equipamento') %}aria-invalid="true" aria-describedby="erro-status-equipamento"{% endif %}>
+      <option value=""{% if form.get('status_equipamento') not in status_equipamento_opcoes %} selected{% endif %}>Selecione o status</option>
+      {{ status_options(form.get('status_equipamento')) }}
+    </select>
+    <small class="os-status-conclusao">A condição final da OS define a liberação para uso.</small>
+    {% if errors.get('status_equipamento') %}<p class="os-error" id="erro-status-equipamento">{{ errors.status_equipamento }}</p>{% endif %}
+  </div>
+{%- endmacro %}
+
+{% macro status_history(ordem) -%}
+  <section aria-label="Histórico de status">
+    <h3 class="h6 fw-bold">Histórico de status</h3>
+    {% if ordem and ordem.historico_status %}
+      <ol class="list-unstyled mb-0 border-start ps-3">
+        {% for evento in ordem.historico_status %}
+          <li class="{{ 'mb-2' if not loop.last }}">
+            {{ status_badge(evento.status_equipamento) }}
+            <div class="small text-muted">{{ evento.alterado_em|maintenance_datetime }} · {{ evento.usuario_nome or 'Responsável não registrado' }}</div>
+          </li>
+        {% endfor %}
+      </ol>
+      <small class="text-muted">Horários de São Paulo</small>
+    {% else %}
+      <p class="small text-muted mb-0">Nenhuma alteração de status registrada para esta OS.</p>
+    {% endif %}
+  </section>
+{%- endmacro %}

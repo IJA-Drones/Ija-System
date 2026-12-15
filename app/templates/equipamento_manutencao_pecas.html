@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_manutencao_status.html" import status_field, status_history with context %}
 
 {% macro required_mark() -%}
 <span class="os-required" title="Obrigatório para concluir"> *</span>
@@ -136,7 +137,7 @@
 {% block extra_styles %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/components/forms.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/components/buttons.css') }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/equipamento_manutencao_pecas.css', v='20261127-veiculos') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/equipamento_manutencao_pecas.css', v='20261215-status') }}">
 {% endblock %}
 
 {% block content %}
@@ -205,6 +206,7 @@
             <div><dt>Modelo</dt><dd>{{ equipamento.modelo }}</dd></div>
             <div><dt>{{ 'Placa' if is_vehicle else 'Nº de série' }}</dt><dd>{{ equipamento.placa if is_vehicle else (equipamento.numero_serie or 'Não informado') }}</dd></div>
             <div><dt>Patrimônio / ID</dt><dd>{{ equipamento.renomacao }} <small>#{{ equipamento.id }}</small></dd></div>
+            {% if is_control %}<div><dt>Drone vinculado</dt><dd>{{ equipamento.drone_vinculado.renomacao }}</dd></div>{% endif %}
             <div>
               <dt>Responsável</dt>
               <dd>
@@ -242,6 +244,7 @@
               {% if errors.get('recebido_em') %}<p class="os-error">{{ errors.recebido_em }}</p>{% endif %}
             </div>
             {{ select_field('condicao_chegada', 'Condição de chegada', condicoes_chegada, 'Selecione a condição') }}
+            {{ status_field(form, errors) }}
             {% if is_vehicle %}
             <div class="os-field">
               <label for="os-km_recebimento">Quilometragem no recebimento{{ required_mark() }}</label>
@@ -255,6 +258,7 @@
             {% endif %}
             {{ field('avarias_identificadas', 'Relato do cliente / operação', 2, true, 'Descreva os sintomas e as condições de chegada.') }}
           </div>
+          {% if manutencao %}<div class="os-panel-body border-top">{{ status_history(manutencao) }}</div>{% endif %}
         </details>
 
         <details id="diagnostico" class="os-panel" data-os-stage open>
