@@ -210,6 +210,7 @@
           {% endif %}
         </a>
 
+        {% block navbar_account %}
         <div class="dropdown navbar-user-menu ms-auto me-2">
           <button
             class="btn btn-outline-primary rounded-pill d-flex align-items-center gap-2"
@@ -300,6 +301,7 @@
             {% endif %}
           </ul>
         </div>
+        {% endblock navbar_account %}
       </div>
     </nav>
 
