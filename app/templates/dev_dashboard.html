@@ -1,78 +1,125 @@
 {% extends "base.html" %}
 
+{% block title %}Painel Dev | Oceano Azul{% endblock %}
+
 {% block extra_styles %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/dev_dashboard.css', v='20261124-briefing') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/dev_presence.css', v='20261215-live') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/dev_dashboard.css', v='20261215-relevo') }}">
 {% endblock %}
 
 {% block content %}
-<div class="container-fluid dev-shell py-4">
-  <div class="dev-hero-stage mb-4">
-  <section class="dev-hero p-4">
-    <div class="dev-hero-content">
+<div class="dev-shell">
+  <header class="dev-masthead">
+    <div class="dev-page-heading">
       <div>
-        <span class="dev-kicker"><i class="bi bi-terminal-fill"></i> Oceano Azul · Console DEV</span>
-        <h1 class="dev-title">Visão geral do sistema</h1>
-        <p class="dev-welcome">{{ dev_profile.greeting }}, {{ dev_profile.name }}. Sua visão do desenvolvimento.</p>
-        <p class="dev-subtitle">
-          Monitore o desenvolvimento, identifique falhas e investigue com a Azul.
-        </p>
-        <div class="dev-hero-actions">
-          {% if is_dev_user(current_user) %}
-          <a class="btn btn-outline-light btn-sm" href="{{ url_for('main.dev_video_uploads') }}"><i class="bi bi-cloud-arrow-up me-1" aria-hidden="true"></i>Envios de vídeos</a>
-          {% endif %}
-          <button class="btn btn-light btn-sm dev-refresh-control" type="button" id="devRefreshNow" aria-label="Atualizar painel" title="Atualizar painel">
-            <i class="bi bi-arrow-clockwise" aria-hidden="true"></i><span>Atualizar</span>
-          </button>
-          <button class="btn btn-outline-light btn-sm" type="button" id="devLiveToggle" aria-pressed="false">
-            <i class="bi bi-broadcast me-1"></i> Ao vivo
-          </button>
-          <button class="btn btn-outline-light btn-sm" type="button" id="devAnalyzeHealth">
-            <i class="bi bi-stars" aria-hidden="true"></i> Analisar saúde com a Azul
-          </button>
-          {% if dev_briefing_enabled|default(false) %}
-          <button class="btn btn-outline-light btn-sm" type="button" id="devBriefingOpen"><i class="bi bi-volume-up" aria-hidden="true"></i> Resumo do dia</button>
-          {% endif %}
-          <button class="btn btn-outline-light btn-sm" type="button" id="devCopySnapshot">
-            <i class="bi bi-copy me-1"></i> Copiar diagnóstico
-          </button>
+        <span class="dev-kicker"><i class="bi bi-terminal" aria-hidden="true"></i> Desenvolvimento</span>
+        <h1 class="dev-title">Painel <span>Dev</span></h1>
+        <p class="dev-welcome">{{ dev_profile.greeting }}, {{ dev_profile.name }}.</p>
+      </div>
+      <div class="dev-hero-tools">
+        <button class="btn btn-primary btn-sm" type="button" id="devAnalyzeHealth"><i class="bi bi-stars" aria-hidden="true"></i> Analisar saúde com a Azul</button>
+        {% if dev_briefing_enabled|default(false) %}
+        <button class="btn btn-outline-secondary btn-sm" type="button" id="devBriefingOpen"><i class="bi bi-volume-up" aria-hidden="true"></i> Resumo do dia</button>
+        {% endif %}
+        <button class="btn btn-outline-secondary btn-sm" type="button" id="devCopySnapshot"><i class="bi bi-clipboard" aria-hidden="true"></i> Copiar diagnóstico</button>
+      </div>
+    </div>
+
+    <div class="dev-console">
+      <div class="dev-console-screen">
+        <div class="dev-console-bar">
+          <h2><i class="bi bi-activity" aria-hidden="true"></i> Monitor de falhas</h2>
+          <span class="dev-updated" id="devRefreshStatus" role="status">Atualizado em {{ generated_at.strftime('%d/%m às %H:%M') }}</span>
+          <div class="dev-refresh-tools">
+            <button class="btn btn-sm" type="button" id="devRefreshNow" aria-label="Atualizar painel" title="Atualizar painel"><i class="bi bi-arrow-clockwise" aria-hidden="true"></i></button>
+            <button class="btn btn-sm" type="button" id="devLiveToggle" aria-pressed="false"><i class="bi bi-broadcast" aria-hidden="true"></i> Ao vivo</button>
+          </div>
+        </div>
+
+        <figure class="dev-signal">
+          <figcaption class="dev-signal-summary">
+            <h3>Falhas em 24h</h3>
+            <strong class="dev-signal-total" id="metricErrors24h">{{ metrics.errors_24h }}</strong>
+            <p><b><span id="metricErrorRate">{{ ('%g'|format(metrics.error_rate))|replace('.', ',') }}</span>%</b> das ações auditadas</p>
+            <span class="dev-rate-gauge" id="devRateGauge" style="--rate: {{ metrics.error_rate }}%" aria-hidden="true"></span>
+          </figcaption>
+          <div class="dev-wave" id="devWave">
+            <div class="dev-wave-caption">
+              <span>Falhas por hora</span>
+              <span class="dev-wave-reading" id="devWaveReading" aria-hidden="true" hidden></span>
+            </div>
+            {% set max_failures = failure_timeline|map(attribute='total')|max|default(0) %}
+            {% set total_failures = failure_timeline|sum(attribute='total') %}
+            <div class="dev-wave-field">
+              <canvas class="dev-wave-surface" aria-hidden="true"></canvas>
+              <div class="dev-wave-scale" aria-hidden="true"><span id="devTimelineMax">{{ max_failures if max_failures else '' }}</span><span>0</span></div>
+              <div class="dev-wave-hours" id="devFailureTimeline" role="group" aria-label="Falhas por hora, no horário de Brasília" aria-keyshortcuts="ArrowLeft ArrowRight Home End">
+                {% for point in failure_timeline %}
+                {% set hour_label = point.hour ~ ' · ' ~ point.total ~ (' falha' if point.total == 1 else ' falhas') %}
+                <span class="dev-wave-hour" role="img" tabindex="0" data-hour="{{ point.hour }}" data-total="{{ point.total }}"
+                      aria-label="{{ hour_label }}" title="{{ hour_label }}"
+                      style="--level: {{ point.total / (max_failures or 1) * 100 }}%"></span>
+                {% endfor %}
+              </div>
+              <span class="dev-wave-empty" id="devTimelineEmpty" {% if total_failures %}hidden{% endif %}>{{ 'Nenhuma falha no período' if failure_timeline else 'Sem dados para o período' }}</span>
+            </div>
+          </div>
+        </figure>
+
+        <div class="dev-console-foot">
+          <dl class="dev-release">
+            <div><dt>Ambiente</dt><dd>{{ 'Debug ativo' if runtime.debug else 'Produção' }}</dd></div>
+            <div><dt>Versão</dt><dd>v{{ config.APP_RELEASE_VERSION }}
+              {% if release_sha %}<code title="{{ release_sha }}">{{ release_sha[:8] }}</code>
+              {% else %}<small>Commit indisponível</small>{% endif %}
+            </dd></div>
+          </dl>
+          <span>HTTP 4xx e 5xx · Horário de Brasília</span>
         </div>
       </div>
-
-      <aside class="dev-command p-3">
-        <div class="dev-command-row">
-          <span class="text-white-50">Status</span>
-          <strong id="devRefreshStatus" aria-live="polite">Atualizado {{ generated_at.strftime('%d/%m/%Y %H:%M') }}</strong>
-        </div>
-        <div class="dev-command-row">
-          <span class="text-white-50">Ambiente</span>
-          <strong>{{ 'Debug ativo' if runtime.debug else 'Produção' }}</strong>
-        </div>
-        <div class="dev-command-row">
-          <span class="text-white-50">Versão</span>
-          <strong>
-            v{{ config.APP_RELEASE_VERSION }} <span class="text-white-50" aria-hidden="true">·</span>
-            {% if release_sha %}
-            <code class="text-white-50" title="{{ release_sha }}">{{ release_sha[:8] }}</code>
-            {% else %}
-            <span class="text-white-50">Commit indisponível</span>
-            {% endif %}
-          </strong>
-        </div>
-        <div class="dev-command-row">
-          <span class="text-white-50">Usuários online</span>
-          <strong id="heroOnlineUsers">{{ metrics.online_users }}</strong>
-        </div>
-        <div class="dev-command-row">
-          <span class="text-white-50">Checks OK</span>
-          <strong id="heroHealthyChecks">{{ metrics.healthy_checks }}/{{ metrics.total_checks }}</strong>
-        </div>
-      </aside>
+      <section class="dev-grid" aria-label="Indicadores do sistema">
+        <article class="dev-metric dev-metric-online">
+          <h3><i class="bi bi-people" aria-hidden="true"></i> Online agora</h3>
+          <strong class="dev-value" id="metricOnlineUsers">{{ metrics.online_users }}</strong>
+          <span>Presenças monitoradas · <b id="presenceTrackedCount">{{ presence.tracked_count }}</b></span>
+        </article>
+        <article class="dev-metric">
+          <h3><i class="bi bi-activity" aria-hidden="true"></i> Ações em 24h</h3>
+          <strong class="dev-value" id="metricAudited24h">{{ metrics.audited_24h }}</strong>
+          <span>Usuários ativos · <b id="metricActiveUsers24h">{{ metrics.active_users_24h }}</b></span>
+        </article>
+        <article class="dev-metric">
+          <h3><i class="bi bi-diagram-3" aria-hidden="true"></i> Rotas registradas</h3>
+          <strong class="dev-value" id="metricRouteCount">{{ metrics.route_count }}</strong>
+          <span>Erros 5xx em 7 dias · <b id="metricServerErrors7d">{{ metrics.server_errors_7d }}</b></span>
+        </article>
+        <article class="dev-metric dev-metric-watchdog">
+          <h3><i class="bi bi-arrow-repeat" aria-hidden="true"></i> Watchdog em 7 dias</h3>
+          <strong class="dev-value" id="metricWatchdogDeploys7d">{{ watchdog.deploys_7d }}</strong>
+          <span><b id="metricWatchdogDeploys24h">{{ watchdog.deploys_24h }}</b> em 24h · <b id="metricWatchdogDeploysTotal">{{ watchdog.deploys_total }}</b> no total</span>
+        </article>
+      </section>
     </div>
-  </section>
-  </div>
+    <nav class="dev-shortcuts" aria-label="Ferramentas administrativas">
+      <span>Acessos rápidos</span>
+      <div class="dev-hero-actions">
+        <a href="{{ url_for('main.admin_logs_usuarios') }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.admin_logs_usuarios')) if central_ti_url_allowed is defined else true) else 'false' }}"><i class="bi bi-clipboard-data" aria-hidden="true"></i> Auditoria</a>
+        <a href="{{ url_for('main.financeiro_central') }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.financeiro_central')) if central_ti_url_allowed is defined else true) else 'false' }}"><i class="bi bi-bank" aria-hidden="true"></i> Central Financeiro</a>
+        {% if is_dev_user(current_user) %}
+        <a href="{{ url_for('main.login_security') }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.login_security')) if central_ti_url_allowed is defined else true) else 'false' }}"><i class="bi bi-shield-lock" aria-hidden="true"></i> Proteção de login</a>
+        {% endif %}
+        {% if can_manage_central_ti is defined and can_manage_central_ti(current_user) %}
+        <a href="{{ url_for('main.central_ti') }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.central_ti')) if central_ti_url_allowed is defined else true) else 'false' }}"><i class="bi bi-shield-check" aria-hidden="true"></i> Central de TI</a>
+        {% endif %}
+        {% if is_dev_user(current_user) %}
+        <a href="{{ url_for('main.dev_video_uploads') }}"><i class="bi bi-cloud-arrow-up" aria-hidden="true"></i> Envios de vídeos</a>
+        {% endif %}
+      </div>
+    </nav>
+  </header>
 
   {% if dev_briefing_enabled|default(false) %}
-  <section class="dev-briefing mb-4" id="devBriefing" aria-label="Resumo de desenvolvimento com a Azul"
+  <section class="dev-briefing" id="devBriefing" aria-label="Resumo de desenvolvimento com a Azul"
       data-url="{{ url_for('main.dev_dashboard_briefing') }}" data-invite="{{ '1' if dev_briefing_invite else '0' }}"
       data-clip="{{ dev_briefing_clip or '' }}" {% if not dev_briefing_invite %}hidden{% endif %}>
     <div class="dev-briefing-icon"><i class="bi bi-soundwave" aria-hidden="true"></i></div>
@@ -92,169 +139,50 @@
   </section>
   {% endif %}
 
-  <nav class="dev-shortcuts" aria-label="Ferramentas administrativas">
-    <span>Acessos rápidos</span>
-          <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('main.admin_logs_usuarios') }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.admin_logs_usuarios')) if central_ti_url_allowed is defined else true) else 'false' }}">
-            <i class="bi bi-clipboard-data me-1"></i> Auditoria
-          </a>
-          <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('main.financeiro_central') }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.financeiro_central')) if central_ti_url_allowed is defined else true) else 'false' }}">
-            <i class="bi bi-bank me-1"></i> Central Financeiro
-          </a>
-          {% if is_dev_user(current_user) %}
-          <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('main.login_security') }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.login_security')) if central_ti_url_allowed is defined else true) else 'false' }}">
-            <i class="bi bi-shield-lock me-1"></i> Proteção de login
-          </a>
-          {% endif %}
-          {% if can_manage_central_ti is defined and can_manage_central_ti(current_user) %}
-          <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('main.central_ti') }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.central_ti')) if central_ti_url_allowed is defined else true) else 'false' }}">
-            <i class="bi bi-shield-check me-1"></i> Central de TI
-          </a>
-          {% endif %}
-  </nav>
-
-  <section class="dev-grid mb-4" aria-label="Indicadores do sistema">
-    <div class="card dev-metric">
-      <div class="card-body">
-        <div class="dev-label"><i class="bi bi-broadcast"></i> Online agora</div>
-        <div class="dev-value text-success" id="metricOnlineUsers">{{ metrics.online_users }}</div>
-        <div class="small text-muted">de <span id="presenceTrackedCount">{{ presence.tracked_count }}</span> presença(s) monitorada(s)</div>
-      </div>
-    </div>
-    <div class="card dev-metric">
-      <div class="card-body">
-        <div class="dev-label"><i class="bi bi-activity"></i> Ações / 24h</div>
-        <div class="dev-value" id="metricAudited24h">{{ metrics.audited_24h }}</div>
-        <div class="small text-muted"><span id="metricActiveUsers24h">{{ metrics.active_users_24h }}</span> usuário(s) ativo(s)</div>
-      </div>
-    </div>
-    <div class="card dev-metric">
-      <div class="card-body">
-        <div class="dev-label"><i class="bi bi-exclamation-octagon"></i> Falhas / 24h</div>
-        <div class="dev-value text-warning" id="metricErrors24h">{{ metrics.errors_24h }}</div>
-        <div class="small text-muted"><span id="metricErrorRate">{{ metrics.error_rate }}</span>% das ações auditadas</div>
-      </div>
-    </div>
-    <div class="card dev-metric">
-      <div class="card-body">
-        <div class="dev-label"><i class="bi bi-diagram-3"></i> Rotas registradas</div>
-        <div class="dev-value" id="metricRouteCount">{{ metrics.route_count }}</div>
-        <div class="small text-muted"><span id="metricServerErrors7d">{{ metrics.server_errors_7d }}</span> erro(s) 5xx em 7 dias</div>
-      </div>
-    </div>
-    <div class="card dev-metric">
-      <div class="card-body">
-        <div class="dev-label"><i class="bi bi-arrow-repeat"></i> Watchdog / 7d</div>
-        <div class="dev-value text-info" id="metricWatchdogDeploys7d">{{ watchdog.deploys_7d }}</div>
-        <div class="small text-muted"><span id="metricWatchdogDeploys24h">{{ watchdog.deploys_24h }}</span> em 24h | <span id="metricWatchdogDeploysTotal">{{ watchdog.deploys_total }}</span> total</div>
-      </div>
-    </div>
-  </section>
-
-  <section class="dev-observability mb-4" aria-label="Resumo de autenticação e infraestrutura">
-    <div class="dev-session-summary">
-      <span class="dev-summary-icon"><i class="bi bi-shield-check"></i></span>
-      <div><div class="dev-label">Autenticação · últimas 24h</div>
-        <strong><span id="metricExpiredSessions24h">{{ metrics.expired_sessions_24h }}</span> ocorrências de sessão expirada</strong>
-        <p class="small text-muted mb-0">Eventos esperados, preservados na auditoria e excluídos dos indicadores de falha.</p>
-      </div>
-    </div>
-    <div class="dev-runtime-summary"><span class="dev-label">Runtime</span><strong>Python {{ runtime.python }}</strong><span>{{ runtime.database }} · <span id="runtimeRouteCount">{{ metrics.route_count }}</span> rotas</span></div>
-  </section>
-
-  {% if alerts %}
-  <section class="card dev-card mb-4" id="devAlertsSection">
-    <div class="card-body p-4">
-      <h2 class="h5 fw-bold mb-3"><i class="bi bi-exclamation-triangle-fill text-warning me-2"></i>Pontos de atenção</h2>
-      <div class="d-grid gap-2" id="devAlertsList">
-        {% for alert in alerts %}
-        <div class="alert alert-{{ alert.severity }} mb-0">
-          <strong>{{ alert.title }}:</strong> {{ alert.detail }}
-        </div>
-        {% endfor %}
-      </div>
-    </div>
-  </section>
-  {% else %}
-  <section class="card dev-card mb-4 d-none" id="devAlertsSection">
-    <div class="card-body p-4">
-      <h2 class="h5 fw-bold mb-3"><i class="bi bi-exclamation-triangle-fill text-warning me-2"></i>Pontos de atenção</h2>
-      <div class="d-grid gap-2" id="devAlertsList"></div>
-    </div>
-  </section>
-  {% endif %}
-
-  <section class="dev-triage mb-4" aria-label="Triagem do sistema">
-    <div class="dev-triage-heading">
-      <span class="dev-label">Próximo passo</span>
-      <h2 class="h5 fw-bold" id="devTriageTitle">Conferindo os indicadores</h2>
-      <p class="small text-muted mb-0" id="devTriageDetail"></p>
-    </div>
-    <button type="button" class="dev-triage-action" data-dev-tab="erros" data-dev-family="5">
-      <i class="bi bi-bug" aria-hidden="true"></i><span><strong id="devTriageServer">{{ metrics.server_errors_7d }}</strong> falhas 5xx <small>Investigar · últimos 7 dias</small></span><i class="bi bi-arrow-up-right" aria-hidden="true"></i>
-    </button>
-    <button type="button" class="dev-triage-action" data-dev-tab="infra">
-      <i class="bi bi-heart-pulse" aria-hidden="true"></i><span><strong id="devTriageChecks">{{ metrics.healthy_checks }}/{{ metrics.total_checks }}</strong> verificações OK <small>Conferir infraestrutura</small></span><i class="bi bi-arrow-up-right" aria-hidden="true"></i>
-    </button>
-  </section>
-
-  <ul class="nav nav-pills dev-tabs mb-4" id="devDashboardTabs" role="tablist">
+  <ul class="nav dev-tabs" id="devDashboardTabs" role="tablist" aria-label="Seções do painel">
     <li class="nav-item" role="presentation">
-      <button class="nav-link active" id="tab-operacao" data-bs-toggle="pill" data-bs-target="#pane-operacao" type="button" role="tab">
-        <i class="bi bi-activity me-1"></i> Operação
+      <button class="nav-link active" id="tab-operacao" data-bs-toggle="pill" data-bs-target="#pane-operacao" type="button" role="tab" aria-controls="pane-operacao" aria-selected="true">
+        <i class="bi bi-activity" aria-hidden="true"></i> Operação
       </button>
     </li>
     <li class="nav-item" role="presentation">
-      <button class="nav-link" id="tab-presenca" data-bs-toggle="pill" data-bs-target="#pane-presenca" type="button" role="tab">
-        <i class="bi bi-person-lines-fill me-1"></i> Presença
+      <button class="nav-link" id="tab-presenca" data-bs-toggle="pill" data-bs-target="#pane-presenca" type="button" role="tab" aria-controls="pane-presenca" aria-selected="false">
+        <i class="bi bi-people" aria-hidden="true"></i> Presença
       </button>
     </li>
     <li class="nav-item" role="presentation">
-      <button class="nav-link" id="tab-erros" data-bs-toggle="pill" data-bs-target="#pane-erros" type="button" role="tab">
-        <i class="bi bi-bug-fill me-1"></i> Erros
+      <button class="nav-link" id="tab-erros" data-bs-toggle="pill" data-bs-target="#pane-erros" type="button" role="tab" aria-controls="pane-erros" aria-selected="false">
+        <i class="bi bi-bug" aria-hidden="true"></i> Erros
       </button>
     </li>
     <li class="nav-item" role="presentation">
-      <button class="nav-link" id="tab-infra" data-bs-toggle="pill" data-bs-target="#pane-infra" type="button" role="tab">
-        <i class="bi bi-cpu-fill me-1"></i> Infra
+      <button class="nav-link" id="tab-infra" data-bs-toggle="pill" data-bs-target="#pane-infra" type="button" role="tab" aria-controls="pane-infra" aria-selected="false">
+        <i class="bi bi-cpu" aria-hidden="true"></i> Infra
       </button>
     </li>
   </ul>
 
-  <div class="tab-content">
+  <div class="tab-content dev-analysis">
     <section class="tab-pane fade show active" id="pane-operacao" role="tabpanel" aria-labelledby="tab-operacao" tabindex="0">
-      <div class="dev-section-grid">
-        <div class="card dev-card">
-          <div class="card-body p-4">
-            <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3">
-              <div>
-                <h2 class="h5 fw-bold mb-1"><i class="bi bi-bar-chart-fill text-danger me-2"></i>Falhas por hora</h2>
-                <div class="small text-muted">Últimas 24 horas · horário de Brasília · 4xx e 5xx, sem sessões expiradas.</div>
-              </div>
-            </div>
-            <div class="dev-timeline" id="devFailureTimeline" aria-label="Falhas por hora nas últimas 24 horas">
-              {% set max_failures = failure_timeline|map(attribute='total')|max or 1 %}
-              {% for point in failure_timeline %}
-                {% set height = (point.total / max_failures * 100) if max_failures else 0 %}
-                <div
-                  class="dev-timeline-bar {{ 'is-empty' if point.total == 0 else '' }}"
-                  style="height: {{ [height, 4]|max }}%;"
-                  data-label="{{ point.hour }} - {{ point.total }} falha(s)"
-                  title="{{ point.hour }} - {{ point.total }} falha(s)"
-                ></div>
-              {% endfor %}
-            </div>
-            <div class="dev-timeline-summary small text-muted mt-3" id="devTimelineSummary"></div>
+      <div class="card dev-card">
+        <div class="card-body p-4">
+          <div class="dev-check-map-heading">
+            <h2 class="dev-heading">Saúde da aplicação</h2>
+            <button class="dev-infra-link" type="button" data-dev-tab="infra">Ver na aba Infra <i class="bi bi-arrow-right" aria-hidden="true"></i></button>
           </div>
+          <ul class="dev-check-map" id="devCheckMap">
+            {% for check in checks %}
+            <li data-severity="{{ check.severity }}">
+              <i class="bi {{ 'bi-check-circle' if check.severity == 'success' else 'bi-exclamation-circle' }}" aria-hidden="true"></i>
+              <span>{{ check.name }}<small>{{ check.status }}</small></span>
+            </li>
+            {% endfor %}
+          </ul>
         </div>
-
-        <aside class="card dev-card dev-assistant-card">
-          <div class="card-body p-4">
-            <span class="dev-label"><i class="bi bi-stars"></i> Assistente de diagnóstico</span>
-            <h2 class="h4 fw-bold mt-2">Da ocorrência à investigação.</h2>
-            <p class="text-muted">Peça uma visão geral à Azul para identificar os erros mais recorrentes, as verificações que precisam de atenção e por onde começar. Abra um registro para aprofundar a investigação.</p>
-            <ol class="dev-investigation-steps"><li>Localize a rota e a resposta HTTP.</li><li>Confira o horário e o usuário afetado.</li><li>Analise o registro com a Azul.</li></ol>
-            <button class="btn btn-primary" type="button" data-dev-tab="erros"><i class="bi bi-arrow-right me-2"></i>Investigar ocorrências</button>
-          </div>
+        <aside class="dev-chart-help">
+          <i class="bi bi-stars dev-summary-icon" aria-hidden="true"></i>
+          <div><strong>Diagnóstico com a Azul</strong><p>Confira rota, resposta HTTP, horário e usuário. No registro, selecione <b>Analisar com a Azul</b>.</p></div>
+          <button class="btn btn-outline-primary btn-sm" type="button" data-dev-tab="erros">Investigar ocorrências <i class="bi bi-arrow-right" aria-hidden="true"></i></button>
         </aside>
       </div>
     </section>
@@ -262,10 +190,14 @@
     <section class="tab-pane fade" id="pane-presenca" role="tabpanel" aria-labelledby="tab-presenca" tabindex="0">
       <div class="card dev-card">
         <div class="card-body p-4">
-          <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3">
+          <div class="dev-presence-toolbar">
             <div>
-              <h2 class="h5 fw-bold mb-1"><i class="bi bi-person-lines-fill text-success me-2"></i>Presença no sistema</h2>
-              <div class="small text-muted">Usuários vistos pelo rastreador global de sessão.</div>
+              <h2 class="dev-heading">Presença no sistema</h2>
+              <div class="dev-presence-counts">
+                <span data-state="online"><b id="presenceOnlineCount">{{ presence.online_count }}</b> online</span>
+                <span data-state="away"><b id="presenceAwayCount">{{ presence.away_count }}</b> <span id="presenceAwayLabel">{{ 'ausente' if presence.away_count == 1 else 'ausentes' }}</span></span>
+                <span data-state="offline"><b id="presenceOfflineCount">{{ presence.offline_count }}</b> offline</span>
+              </div>
               {% if ija_security %}
               <div class="small text-muted mt-2" aria-live="off">
                 <i class="bi bi-clock me-1" aria-hidden="true"></i>Sua sessão: <strong class="text-body" id="devSessionCountdown">--:--</strong>
@@ -281,31 +213,23 @@
                 <option value="offline">Offline</option>
               </select>
             </div>
+            <button type="button" id="devHouseToggle" class="btn btn-primary btn-sm" aria-controls="devHouse" aria-expanded="false" hidden>
+              <i class="bi bi-buildings" aria-hidden="true"></i> <span>Ver escritório</span>
+            </button>
           </div>
 
-          <div class="dev-mini-grid mb-3">
-            <div class="dev-tile">
-              <div class="small text-muted">Online</div>
-              <strong id="presenceOnlineCount">{{ presence.online_count }}</strong>
-            </div>
-            <div class="dev-tile">
-              <div class="small text-muted">Ausentes</div>
-              <strong id="presenceAwayCount">{{ presence.away_count }}</strong>
-            </div>
-            <div class="dev-tile">
-              <div class="small text-muted">Offline</div>
-              <strong id="presenceOfflineCount">{{ presence.offline_count }}</strong>
-            </div>
-          </div>
+          {% include "_dev_presence_house.html" %}
 
           <div class="table-responsive">
             <table class="table align-middle mb-0">
               <thead><tr><th>Status</th><th>Usuário</th><th>Perfil</th><th>Último acesso</th><th>Local</th><th>IP</th></tr></thead>
-              <tbody id="devPresenceBody">
+              <tbody id="devPresenceBody" data-observed-at="{{ presence.observed_at }}">
                 {% for item in presence.users %}
-                <tr data-filter-text="{{ item.name ~ ' ' ~ (item.login or '') ~ ' ' ~ (item.type or '') ~ ' ' ~ (item.endpoint or '') ~ ' ' ~ (item.path or '') ~ ' ' ~ (item.ip or '') }}" data-presence-status="{{ item.status }}">
+                <tr data-filter-text="{{ item.name ~ ' ' ~ (item.login or '') ~ ' ' ~ (item.type or '') ~ ' ' ~ (item.endpoint or '') ~ ' ' ~ (item.path or '') ~ ' ' ~ (item.ip or '') }}" data-presence-status="{{ item.status }}"
+                    data-user-id="{{ item.user_id }}" data-room="{{ item.room }}"
+                    data-avatar="{{ item.avatar }}" data-path="{{ item.path or '' }}">
                   <td><span class="badge text-bg-{{ item.status_severity }}"><span class="dev-status-dot is-{{ item.status }}" aria-hidden="true"></span>{{ item.status_label }}</span></td>
-                  <td><div class="fw-semibold">{{ item.name }}</div><div class="small text-muted">{{ item.login or '-' }}</div></td>
+                  <td><button type="button" class="dev-person-name fw-semibold">{{ item.name }}</button><div class="small text-muted">{{ item.login or '-' }}</div></td>
                   <td>{{ item.type or '-' }}{% if item.region %}<div class="small text-muted">{{ item.region }}</div>{% endif %}</td>
                   <td>{{ item.last_seen_label }}</td>
                   <td class="dev-path"><code>{{ item.endpoint or item.path or '-' }}</code></td>
@@ -467,7 +391,7 @@
               </div>
             </div>
             <button class="btn btn-outline-primary btn-sm" type="button" id="devUseLocation">
-              <i class="bi bi-crosshair me-1"></i> Minha localização
+              <i class="bi bi-geo me-1" aria-hidden="true"></i> Minha localização
             </button>
             <div class="dev-map-shell mt-3">
               <div id="devMap"></div>
@@ -481,7 +405,51 @@
           </div>
         </details>
     </section>
+
+    <section class="dev-triage" aria-label="Triagem do sistema">
+      <div class="dev-triage-heading">
+        <span class="dev-label"><i class="bi bi-signpost-split" aria-hidden="true"></i> Próximo passo</span>
+        <h2 id="devTriageTitle">Conferindo os indicadores</h2>
+        <p id="devTriageDetail"></p>
+      </div>
+      <button type="button" class="dev-triage-action" data-dev-tab="erros" data-dev-family="5">
+        <i class="bi bi-bug" aria-hidden="true"></i><span>Falhas 5xx<small>Investigar · últimos 7 dias</small></span>
+        <strong id="devTriageServer">{{ metrics.server_errors_7d }}</strong><i class="bi bi-chevron-right" aria-hidden="true"></i>
+      </button>
+      <button type="button" class="dev-triage-action" data-dev-tab="infra">
+        <i class="bi bi-heart-pulse" aria-hidden="true"></i><span>Verificações OK<small>Conferir infraestrutura</small></span>
+        <strong id="devTriageChecks">{{ metrics.healthy_checks }}/{{ metrics.total_checks }}</strong><i class="bi bi-chevron-right" aria-hidden="true"></i>
+      </button>
+    </section>
   </div>
+
+  <section class="card dev-card{% if not alerts %} d-none{% endif %}" id="devAlertsSection" aria-labelledby="devAlertsTitle">
+    <div class="card-body p-4">
+      <h2 class="dev-heading" id="devAlertsTitle">Pontos de atenção</h2>
+      <div class="dev-alert-list" id="devAlertsList">
+        {% for alert in alerts %}
+        <div class="dev-alert dev-alert-{{ alert.severity }}">
+          <i class="bi bi-exclamation-circle" aria-hidden="true"></i>
+          <div><strong>{{ alert.title }}</strong><p>{{ alert.detail }}</p></div>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+  </section>
+
+  <section class="dev-observability" aria-label="Resumo de autenticação e infraestrutura">
+    <div class="dev-session-summary">
+      <i class="bi bi-shield-check dev-summary-icon" aria-hidden="true"></i>
+      <div><div class="dev-label">Autenticação · últimas 24h</div>
+        <strong>Sessões expiradas · <span id="metricExpiredSessions24h">{{ metrics.expired_sessions_24h }}</span></strong>
+        <p>Eventos esperados, preservados na auditoria e excluídos dos indicadores de falha.</p>
+      </div>
+    </div>
+    <div class="dev-session-summary">
+      <i class="bi bi-cpu dev-summary-icon" aria-hidden="true"></i>
+      <div><div class="dev-label">Runtime</div><strong>Python {{ runtime.python }}</strong><p>{{ runtime.database }} · <span id="runtimeRouteCount">{{ metrics.route_count }}</span> rotas</p></div>
+    </div>
+  </section>
 </div>
 
 <div class="modal fade" id="devErrorModal" tabindex="-1" aria-labelledby="devErrorModalTitle" aria-hidden="true">
@@ -495,7 +463,7 @@
         <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
       </div>
       <div class="modal-body">
-        <div class="dev-error-guide mb-4"><i class="bi bi-stars" aria-hidden="true"></i><div><strong>Investigue com contexto</strong><p class="small mb-0">Confira os dados abaixo. A Azul pode orientar a investigação; valide a causa nos logs e teste a correção.</p></div></div>
+        <div class="dev-error-guide mb-4"><i class="bi bi-stars" aria-hidden="true"></i><div><strong>Investigue com a Azul</strong><p class="small mb-0">Use os dados do registro para investigar com a Azul. Valide a causa nos logs e teste a correção.</p></div></div>
         <dl class="row mb-0" id="devErrorDetailList"></dl>
       </div>
       <div class="modal-footer">
@@ -503,9 +471,9 @@
           <i class="bi bi-stars me-1" aria-hidden="true"></i> Analisar com a Azul
         </button>
         <button class="btn btn-outline-secondary btn-sm" type="button" id="devCopyErrorDetail" disabled>
-          <i class="bi bi-copy me-1"></i> Copiar detalhe
+          <i class="bi bi-clipboard me-1" aria-hidden="true"></i> Copiar detalhe
         </button>
-        <button type="button" class="btn btn-primary btn-sm" data-bs-dismiss="modal">Fechar</button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Fechar</button>
       </div>
     </div>
   </div>
@@ -514,6 +482,8 @@
 
 {% block scripts %}
 {{ super() }}
+<script type="module" src="{{ url_for('static', filename='js/dev-presence-house.js', v='20261215-live') }}"></script>
+<script src="{{ url_for('static', filename='js/dev-timeline.js', v='20261215') }}" defer></script>
 <script src="{{ url_for('static', filename='js/dev-briefing.js', v='20261209') }}" defer></script>
 <script>
   (function () {
@@ -585,46 +555,44 @@
       if (!section || !list) return;
       section.classList.toggle("d-none", !alerts.length);
       list.innerHTML = alerts.map((alert) => `
-        <div class="alert alert-${escapeHtml(alert.severity)} mb-0">
-          <strong>${escapeHtml(alert.title)}:</strong> ${escapeHtml(alert.detail)}
+        <div class="dev-alert dev-alert-${escapeHtml(alert.severity)}">
+          <i class="bi bi-exclamation-circle" aria-hidden="true"></i>
+          <div><strong>${escapeHtml(alert.title)}</strong><p>${escapeHtml(alert.detail)}</p></div>
         </div>
       `).join("");
     }
 
-    function renderTimeline(points) {
-      const container = document.getElementById("devFailureTimeline");
-      if (!container) return;
-      const max = Math.max(1, ...points.map((point) => Number(point.total) || 0));
-      const total = points.reduce((sum, point) => sum + (Number(point.total) || 0), 0);
-      setText("devTimelineSummary", points.length ? `${points[0].hour} ontem → ${points[points.length - 1].hour} hoje · ${total} falha(s) no período` : "Sem dados para o período.");
-      container.innerHTML = points.map((point) => {
-        const total = Number(point.total) || 0;
-        const height = Math.max(4, Math.round((total / max) * 100));
-        const label = `${point.hour} - ${total} falha(s)`;
-        return `<div class="dev-timeline-bar ${total === 0 ? "is-empty" : ""}" style="height: ${height}%;" tabindex="0" role="img" aria-label="${escapeHtml(label)}" data-label="${escapeHtml(label)}" title="${escapeHtml(label)}"></div>`;
-      }).join("");
-    }
-
+    let lastPresenceRows;
     function renderPresence(presence) {
       const body = document.getElementById("devPresenceBody");
-      if (!body) return;
+      if (!body || body.dataset.expired || Date.parse(presence.observed_at) < Date.parse(body.dataset.observedAt)) return;
+      if (presence.observed_at) body.dataset.observedAt = presence.observed_at;
       const users = presence.users || [];
+      setText("metricOnlineUsers", presence.online_count ?? 0);
       setText("presenceTrackedCount", presence.tracked_count ?? users.length);
       setText("presenceOnlineCount", presence.online_count ?? 0);
       setText("presenceAwayCount", presence.away_count ?? 0);
+      setText("presenceAwayLabel", presence.away_count === 1 ? "ausente" : "ausentes");
       setText("presenceOfflineCount", presence.offline_count ?? 0);
 
+      const signature = JSON.stringify(users);
+      if (signature === lastPresenceRows) return;
+      lastPresenceRows = signature;
+      const focused = body.contains(document.activeElement) && document.activeElement.closest("tr")?.dataset.userId;
       if (!users.length) {
         body.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-4">Nenhuma presença registrada ainda.</td></tr>';
+        applyPresenceFilters();
         return;
       }
       body.innerHTML = users.map((item) => {
         const route = item.endpoint || item.path || "-";
-        const filterText = `${item.name || ""} ${item.login || ""} ${item.type || ""} ${route} ${item.ip || ""}`;
+        const filterText = `${item.name || ""} ${item.login || ""} ${item.type || ""} ${item.endpoint || ""} ${item.path || ""} ${item.ip || ""}`;
         return `
-          <tr data-filter-text="${escapeHtml(filterText)}" data-presence-status="${escapeHtml(item.status || "")}">
+          <tr data-filter-text="${escapeHtml(filterText)}" data-presence-status="${escapeHtml(item.status || "")}"
+              data-user-id="${escapeHtml(item.user_id)}" data-room="${escapeHtml(item.room)}"
+              data-avatar="${escapeHtml(item.avatar || "")}" data-path="${escapeHtml(item.path)}">
             <td><span class="badge text-bg-${escapeHtml(item.status_severity || "secondary")}"><span class="dev-status-dot is-${escapeHtml(item.status || "offline")}" aria-hidden="true"></span>${escapeHtml(item.status_label || "Offline")}</span></td>
-            <td><div class="fw-semibold">${escapeHtml(item.name || "-")}</div><div class="small text-muted">${escapeHtml(item.login || "-")}</div></td>
+            <td><button type="button" class="dev-person-name fw-semibold">${escapeHtml(item.name || "-")}</button><div class="small text-muted">${escapeHtml(item.login || "-")}</div></td>
             <td>${escapeHtml(item.type || "-")}${item.region ? `<div class="small text-muted">${escapeHtml(item.region)}</div>` : ""}</td>
             <td>${escapeHtml(item.last_seen_label || formatDateTime(item.last_seen_at))}</td>
             <td class="dev-path"><code>${escapeHtml(route)}</code></td>
@@ -633,11 +601,22 @@
         `;
       }).join("");
       applyPresenceFilters();
+      if (focused) body.querySelector(`tr[data-user-id="${CSS.escape(focused)}"] .dev-person-name`)?.focus({preventScroll:true});
     }
+
+    document.getElementById("devPresenceBody")?.addEventListener("dev:presenceData", event => {
+      renderPresence(event.detail);
+    });
 
     function renderChecks(checks) {
       const list = document.getElementById("devChecksList");
       if (!list) return;
+      document.getElementById("devCheckMap").innerHTML = checks.map((check) => `
+        <li data-severity="${escapeHtml(check.severity)}">
+          <i class="bi ${check.severity === "success" ? "bi-check-circle" : "bi-exclamation-circle"}" aria-hidden="true"></i>
+          <span>${escapeHtml(check.name)}<small>${escapeHtml(check.status)}</small></span>
+        </li>
+      `).join("");
       list.innerHTML = checks.map((check) => `
         <div class="dev-check">
           <div>
@@ -691,24 +670,23 @@
       updateTriage(metrics);
       diagnosticSnapshot = payload.diagnostic_snapshot || diagnosticSnapshot;
 
-      setText("metricOnlineUsers", metrics.online_users ?? 0);
-      setText("heroOnlineUsers", metrics.online_users ?? 0);
       setText("metricAudited24h", metrics.audited_24h ?? 0);
       setText("metricActiveUsers24h", metrics.active_users_24h ?? 0);
       setText("metricExpiredSessions24h", metrics.expired_sessions_24h ?? 0);
       setText("metricErrors24h", metrics.errors_24h ?? 0);
-      setText("metricErrorRate", metrics.error_rate ?? 0);
+      const errorRate = Number(metrics.error_rate ?? 0);
+      setText("metricErrorRate", errorRate.toLocaleString("pt-BR"));
+      document.getElementById("devRateGauge").style.setProperty("--rate", errorRate + "%");
       setText("metricRouteCount", metrics.route_count ?? 0);
       setText("runtimeRouteCount", metrics.route_count ?? 0);
       setText("metricServerErrors7d", metrics.server_errors_7d ?? 0);
       setText("metricWatchdogDeploys7d", payload.watchdog?.deploys_7d ?? 0);
       setText("metricWatchdogDeploys24h", payload.watchdog?.deploys_24h ?? 0);
       setText("metricWatchdogDeploysTotal", payload.watchdog?.deploys_total ?? 0);
-      setText("heroHealthyChecks", `${metrics.healthy_checks ?? 0}/${metrics.total_checks ?? 0}`);
       setText("devRefreshStatus", `Atualizado ${new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" })} · Brasília`);
 
       renderAlerts(payload.alerts || []);
-      renderTimeline(payload.failure_timeline || []);
+      document.getElementById("devWave").dispatchEvent(new CustomEvent("dev:timeline", {detail: payload.failure_timeline || []}));
       renderPresence(payload.presence || { users: [] });
       renderChecks(payload.checks || []);
       renderRecentErrors(payload.recent_errors || []);
@@ -722,7 +700,7 @@
       setText("devTriageServer", server);
       setText("devTriageChecks", `${healthy}/${total}`);
       setText("devTriageTitle", server ? "Priorize as falhas de servidor" : healthy < total ? "Revise a infraestrutura" : "Verificações de infraestrutura em dia");
-      setText("devTriageDetail", server ? "Há respostas 5xx nos últimos 7 dias. Abra os registros para identificar a causa." : healthy < total ? "Uma ou mais verificações precisam de atenção. Consulte os detalhes na aba Infra." : "Confira as ocorrências e acompanhe a atividade dos usuários nas abas abaixo.");
+      setText("devTriageDetail", server ? "Há respostas 5xx nos últimos 7 dias. Abra os registros para identificar a causa." : healthy < total ? "Uma ou mais verificações precisam de atenção. Consulte os detalhes na aba Infra." : "Consulte as ocorrências na aba Erros e os usuários ativos na aba Presença.");
     }
 
     function sortedErrors(errors) {
@@ -816,6 +794,7 @@
       if (!visible && body.querySelector("tr[data-filter-text]")) {
         body.insertAdjacentHTML("beforeend", '<tr class="dev-filter-empty"><td colspan="6" class="text-center text-muted py-4">Nenhum usuário corresponde aos filtros.</td></tr>');
       }
+      body.dispatchEvent(new Event("dev:presence"));
     }
 
     async function copyText(text, statusElementId, successMessage) {
@@ -1107,8 +1086,6 @@
         const button = event.currentTarget;
         const enabled = !liveRefreshTimer;
         button.setAttribute("aria-pressed", enabled ? "true" : "false");
-        button.classList.toggle("btn-light", enabled);
-        button.classList.toggle("btn-outline-light", !enabled);
         setText("devRefreshStatus", enabled ? "Ao vivo: 30s" : "Atualização manual");
         if (enabled) {
           refreshDashboard().catch(() => setText("devRefreshStatus", "Falha ao atualizar"));
@@ -1175,12 +1152,12 @@
             applyLocation(location, "Minha localização");
             reverseGeocode(location);
             locationButton.disabled = false;
-            locationButton.innerHTML = '<i class="bi bi-crosshair me-1"></i> Minha localização';
+            locationButton.innerHTML = '<i class="bi bi-geo me-1" aria-hidden="true"></i> Minha localização';
           },
           () => {
             setText("devLocationLabel", "Localização não autorizada. Usando referência padrão.");
             locationButton.disabled = false;
-            locationButton.innerHTML = '<i class="bi bi-crosshair me-1"></i> Minha localização';
+            locationButton.innerHTML = '<i class="bi bi-geo me-1" aria-hidden="true"></i> Minha localização';
           },
           { enableHighAccuracy: false, timeout: 8000, maximumAge: 300000 }
         );
@@ -1196,14 +1173,9 @@
       if (/^[1-9][0-9]{0,17}$/.test(errorId || "")) {
         bootstrap.Tab.getOrCreateInstance(document.getElementById("tab-erros")).show();
         openErrorDetail(errorId);
-      } else if (params.get("aba") === "infra") {
-        bootstrap.Tab.getOrCreateInstance(document.getElementById("tab-infra")).show();
+      } else if (["infra", "presenca"].includes(params.get("aba"))) {
+        bootstrap.Tab.getOrCreateInstance(document.getElementById("tab-" + params.get("aba"))).show();
       }
-      document.querySelectorAll('.dev-tabs [role="tab"]').forEach(tab => {
-        tab.setAttribute("aria-controls", tab.dataset.bsTarget.slice(1));
-        tab.setAttribute("aria-selected", tab.classList.contains("active") ? "true" : "false");
-      });
-      renderTimeline({{ failure_timeline|tojson }});
       document.querySelector(".dev-local-context").addEventListener("toggle", function () {
         if (!this.open || this.dataset.loaded) return;
         this.dataset.loaded = "true";
