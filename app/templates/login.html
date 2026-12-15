@@ -3,218 +3,137 @@
 {% block auth_container_class %}login-page-container{% endblock %}
 
 {% block extra_styles %}
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/components/buttons.css') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/components/forms.css') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/login.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/login.css', v='20261215-login') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/components/login-blocked.css') }}">
+  <script src="{{ url_for('static', filename='js/login-reformulada.js') }}" defer></script>
+{% endblock %}
+
+{% block navbar_account %}
+  <button type="button" id="toggleDarkMode" class="btn btn-outline-primary rounded-pill d-inline-flex align-items-center gap-2 ms-auto">
+    {% if tema_escolhido == 'dark' %}
+      <span>Modo Claro</span><i class="bi bi-sun-fill" aria-hidden="true"></i>
+    {% else %}
+      <span>Modo Escuro</span><i class="bi bi-moon-stars" aria-hidden="true"></i>
+    {% endif %}
+  </button>
 {% endblock %}
 
 {% block auth_content %}
-<main class="login-screen{% if login_retry_after %} login-screen-blocked{% endif %}">
-  <section class="login-visual" aria-label="Oceano Azul">
-    <div class="login-visual-content">
-      <div class="login-copy">
-        <span class="login-kicker"><i class="bi bi-shield-check"></i> Plataforma operacional</span>
-        <h1>Gestão de demandas em campo.</h1>
-        <p>Organize solicitações, análise, UVIS, ordens de serviço, rotas e relatórios em um fluxo único de operação.</p>
-        <div class="login-feature-pills" aria-label="Funcionalidades em destaque">
-          <span class="login-feature-pill"><i class="bi bi-clipboard2-plus"></i> Solicitações</span>
-          <span class="login-feature-pill"><i class="bi bi-calendar-event"></i> Agenda</span>
-          <span class="login-feature-pill"><i class="bi bi-images"></i> Imagens</span>
-          <span class="login-feature-pill"><i class="bi bi-map"></i> Rotas</span>
-          <span class="login-feature-pill"><i class="bi bi-filetype-pdf"></i> PDF</span>
-          <span class="login-feature-pill"><i class="bi bi-file-earmark-excel"></i> Excel</span>
-        </div>
-        <button type="button" class="login-info-trigger" data-bs-toggle="modal" data-bs-target="#systemInfoModal">
-          <span class="info-bulb"><i class="bi bi-lightbulb-fill"></i></span>
-          Conheça o sistema
-        </button>
-      </div>
-
-      <div class="login-ops-panel" aria-hidden="true">
-        <div class="ops-panel-head">
-          <strong><i class="bi bi-command"></i> Central operacional</strong>
-          <span class="ops-live">Ao vivo</span>
-        </div>
-
-        <div class="ops-status-line">
-          <span class="ops-status-item">Aprovada para UVIS</span>
-          <span class="ops-status-item">OS em execução</span>
-          <span class="ops-status-item">Relatório pendente</span>
-        </div>
-
-        <div class="ops-flow">
-          <div class="ops-step">
-              <span class="ops-node">01</span>
-              <div>
-              <strong>Solicitação e agenda</strong>
-              <span>Endereço, foco, imagens, anexos, data e horário.</span>
-            </div>
-          </div>
-          <div class="ops-step">
-            <span class="ops-node">02</span>
+<div id="oceano-azul-login">
+  <main class="oa-layout">
+    <section class="oa-side" aria-labelledby="oa-login-title">
+      <div class="oa-login-card">
+        <form class="oa-form" method="POST" autocomplete="on" aria-labelledby="oa-login-title"
+              data-ti-allowed="{{ 'true' if (central_ti_url_allowed(request.full_path, 'POST') if central_ti_url_allowed is defined else true) else 'false' }}">
+          <header class="oa-form-head">
+            <span class="oa-print"><i class="bi bi-fingerprint" aria-hidden="true"></i></span>
             <div>
-              <strong>Análise e liberação</strong>
-              <span>Demandas aprovadas entram na fila operacional.</span>
+              <h2 id="oa-login-title">Entrar no sistema</h2>
+              <p>Acesse sua área com usuário e senha.</p>
             </div>
+          </header>
+          {% include "_login_blocked.html" %}
+          {% if ija_csrf_enabled %}
+            <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+          {% endif %}
+          <div class="oa-input">
+            <i class="bi bi-person" aria-hidden="true"></i>
+            <label for="loginInput" class="oa-sr">Usuário</label>
+            <input id="loginInput" type="text" name="login" value="{{ login_value|default('') }}" required
+                   placeholder="Usuário" autocomplete="username" spellcheck="false" autocapitalize="none">
           </div>
-          <div class="ops-step">
-              <span class="ops-node">03</span>
-              <div>
-              <strong>OS, relatórios e histórico</strong>
-              <span>Execução, retorno, PDF, Excel e conferência.</span>
-            </div>
+          <div class="oa-input">
+            <i class="bi bi-lock" aria-hidden="true"></i>
+            <label for="senhaInput" class="oa-sr">Senha</label>
+            <input id="senhaInput" data-password name="senha" type="password" required
+                   placeholder="Senha" autocomplete="current-password">
+            <button type="button" class="oa-eye" data-toggle-password aria-label="Mostrar senha" aria-controls="senhaInput">
+              <i class="bi bi-eye" aria-hidden="true"></i>
+            </button>
           </div>
-        </div>
+          <button class="oa-enter" type="submit">Entrar</button>
+          <a class="oa-text-button oa-privacy" href="{{ url_for('main.privacidade_uvis_prefeitura') }}">Política de privacidade</a>
+        </form>
 
-        <div class="ops-progress"><span></span></div>
-        <div class="ops-progress-label">
-          <span>Fluxo operacional</span>
-        </div>
+        <nav class="oa-shortcuts" aria-label="Outros acessos">
+          {% for endpoint, label, icon, access in [
+            ('auth.login_uvis_operacional', 'Acesso operacional UVIS', 'bi-display', 'uvis'),
+            ('auth.login_piloto_agro', 'Piloto do Agro', 'bi-tree', 'agro'),
+            ('main.portal_cidadao', 'Portal do Cidadão', 'bi-people', 'cidadao')
+          ] %}
+            {% set href = url_for(endpoint) %}
+            <a class="oa-route" data-access="{{ access }}" href="{{ href }}"
+               data-ti-allowed="{{ 'true' if central_ti_url_allowed is not defined or central_ti_url_allowed(href) else 'false' }}">
+              <span class="oa-route-icon"><i class="bi {{ icon }}" aria-hidden="true"></i></span>
+              <span>{{ label }}</span>
+              <i class="bi bi-arrow-right" aria-hidden="true"></i>
+            </a>
+          {% endfor %}
+          <a class="oa-route" href="{{ url_for('main.app_download') }}" data-ti-allowed="true">
+            <span class="oa-route-icon"><i class="bi bi-phone" aria-hidden="true"></i></span>
+            <span>Baixar o aplicativo</span>
+            <i class="bi bi-arrow-right" aria-hidden="true"></i>
+          </a>
+        </nav>
+        <footer class="oa-copyright">
+          &copy; 2026 <a href="https://www.oceanoazuldrones.com.br/oceano" target="_blank" rel="noopener noreferrer">Oceano Azul</a>.
+          Todos os direitos reservados.
+        </footer>
       </div>
-    </div>
+    </section>
 
-  </section>
-
-  <section class="login-panel" aria-label="Entrar no sistema">
-    <div class="login-form-shell">
-      <div class="login-form-header">
-        <div class="login-form-icon" aria-hidden="true">
-          <i class="bi bi-fingerprint"></i>
+    <section class="oa-operational" aria-labelledby="oa-welcome">
+      <section class="oa-aura-card" aria-label="Azul, agente de IA">
+        <header class="oa-aura-head">
+          <i class="bi bi-command" aria-hidden="true"></i>
+          <h3>Central operacional</h3>
+        </header>
+        <div class="oa-aura-window">
+          <canvas data-aura role="img" aria-label="Partículas azuis percorrem lentamente um infinito fixo. As mais próximas acompanham o ponteiro."></canvas>
         </div>
-        <h2>Entrar no sistema</h2>
-        <p>Acesse sua área com usuário e senha.</p>
-      </div>
-
-      <form method="POST" autocomplete="on" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(request.full_path, 'POST') if central_ti_url_allowed is defined else true) else 'false' }}">
-        {% include "_login_blocked.html" %}
-      {% if ija_csrf_enabled %}<input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">{% endif %}
-        <div class="login-field">
-          <i class="bi bi-person"></i>
-          <input type="text" name="login" value="{{ login_value|default('') }}" class="form-control" id="loginInput" placeholder="Usuário" aria-label="Usuário" autocomplete="username" required>
+        <div class="oa-aura-brand">
+          <h2>AZUL</h2>
+          <p>Agente de IA</p>
         </div>
+        <section class="oa-chat" aria-label="Chat com a Azul">
+          <output class="oa-chat-answer" data-chat-answer aria-label="Resposta da Azul"></output>
+          <form class="oa-chat-form" data-chat-form>
+            <i class="bi bi-chat" aria-hidden="true"></i>
+            <input type="text" data-chat-input aria-label="Mensagem para a Azul" placeholder="Pergunte à Azul"
+                   maxlength="500" autocomplete="off" enterkeyhint="send" required>
+            <button type="submit" class="oa-chat-send" data-chat-send aria-label="Enviar mensagem">
+              <i class="bi bi-arrow-up" aria-hidden="true"></i>
+            </button>
+          </form>
+        </section>
+      </section>
 
-        <div class="login-field">
-          <i class="bi bi-lock"></i>
-          <input type="password" name="senha" class="form-control" id="senhaInput" placeholder="Senha" aria-label="Senha" autocomplete="current-password" required>
-        </div>
-
-        <button type="submit" class="btn btn-success w-100 fw-bold justify-content-center login-submit">
-          <i class="bi bi-box-arrow-in-right me-2"></i> Entrar
+      <div class="oa-intro">
+        <span class="oa-kicker"><i class="bi bi-geo-alt" aria-hidden="true"></i>Plataforma operacional</span>
+        <h1 id="oa-welcome">Gestão de demandas <span>em campo.</span></h1>
+        <p>Planeje visitas, acompanhe as equipes de Saúde e Agro e consulte os resultados de cada operação.</p>
+        <button type="button" class="oa-about" data-info="sobre" aria-haspopup="dialog" aria-controls="systemInfoModal">
+          <i class="bi bi-lightbulb-fill" aria-hidden="true"></i>Conheça o sistema
         </button>
-        <p class="text-center">
-          <a href="{{ url_for('main.privacidade_uvis_prefeitura') }}" class="link-offset-2">Política de privacidade</a>
-        </p>
-      </form>
-
-      <div class="login-alt">
-        <a href="{{ url_for('auth.login_uvis_operacional') }}" class="login-alt-link" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('auth.login_uvis_operacional')) if central_ti_url_allowed is defined else true) else 'false' }}">
-          <span class="login-alt-icon"><i class="bi bi-person-workspace"></i></span>
-          <span class="login-alt-copy">
-            <span class="login-alt-title">Acesso operacional UVIS</span>
-            <span class="login-alt-caption">Fila da UVIS, rota via Google Maps, OS e conclusão.</span>
-          </span>
-          <i class="bi bi-arrow-right-short fs-4"></i>
-        </a>
-
-        <a href="{{ url_for('auth.login_piloto_agro') }}" class="login-alt-link agro" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('auth.login_piloto_agro')) if central_ti_url_allowed is defined else true) else 'false' }}">
-          <span class="login-alt-icon"><i class="bi bi-tree"></i></span>
-          <span class="login-alt-copy">
-            <span class="login-alt-title">Piloto do Agro</span>
-            <span class="login-alt-caption">Área exclusiva para operação Agro.</span>
-          </span>
-          <i class="bi bi-arrow-right-short fs-4"></i>
-        </a>
-
-        <a href="{{ url_for('main.portal_cidadao') }}" class="login-alt-link citizen" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.portal_cidadao')) if central_ti_url_allowed is defined else true) else 'false' }}">
-          <span class="login-alt-icon"><i class="bi bi-people-fill"></i></span>
-          <span class="login-alt-copy">
-            <span class="login-alt-title">Portal do Cidadão</span>
-            <span class="login-alt-caption">Relate focos, criadouros e situações de atenção.</span>
-          </span>
-          <i class="bi bi-arrow-right-short fs-4"></i>
-        </a>
-        <a href="/app" class="login-alt-link citizen" data-ti-allowed="true">
-          <span class="login-alt-icon"><i class="bi bi-phone"></i></span>
-          <span class="login-alt-copy">
-            <span class="login-alt-title">Baixar o aplicativo</span>
-            <span class="login-alt-caption">IJA Vigilância para Android (APK) e iPhone.</span>
-          </span>
-          <i class="bi bi-arrow-right-short fs-4"></i>
-        </a>
       </div>
+    </section>
+  </main>
 
-      <div class="login-copyright">
-        &copy; 2026
-        <a href="https://www.oceanoazuldrones.com.br/oceano" target="_blank" rel="noopener noreferrer">
-          <strong>Oceano Azul</strong>
-        </a>.
-        Todos os direitos reservados.
-      </div>
-    </div>
-  </section>
-</main>
-
-<div class="modal fade system-modal" id="systemInfoModal" tabindex="-1" aria-labelledby="systemInfoModalLabel" aria-hidden="true">
-  <div class="modal-dialog modal-dialog-centered modal-lg">
-    <div class="modal-content">
-      <div class="modal-header">
-        <div>
-          <h2 class="modal-title" id="systemInfoModalLabel">Como o sistema funciona</h2>
-          <span class="modal-subtitle">Resumo do fluxo real: registro da solicitação, agenda, análise, imagens/anexos, liberação para a UVIS, preenchimento da OS, rota, PDFs, planilhas Excel, retorno quando necessário e histórico.</span>
-        </div>
-        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
-      </div>
-      <div class="modal-body">
-        <div class="system-feature-grid">
-          <div class="system-feature-card">
-            <span class="system-feature-icon"><i class="bi bi-clipboard2-check"></i></span>
-            <strong>Registro e análise</strong>
-            <span>As solicitações reúnem endereço, agendamento, foco da ação, tipo de visita, tipo de imóvel, operação, imagens/anexos e localização quando disponível.</span>
-          </div>
-          <div class="system-feature-card">
-            <span class="system-feature-icon"><i class="bi bi-calendar-event"></i></span>
-            <strong>Agenda operacional</strong>
-            <span>A agenda organiza os atendimentos por data e horário, permite filtrar solicitações e acompanhar os detalhes do agendamento em calendário.</span>
-          </div>
-          <div class="system-feature-card">
-            <span class="system-feature-icon"><i class="bi bi-person-workspace"></i></span>
-            <strong>Fila operacional UVIS</strong>
-            <span>Solicitações aprovadas, ou aprovadas com recomendações, aparecem para a UVIS responsável, com filtros por status, visita, imóvel, operação, foco e data.</span>
-          </div>
-          <div class="system-feature-card">
-            <span class="system-feature-icon"><i class="bi bi-geo-alt"></i></span>
-            <strong>Detalhes, endereço e rota</strong>
-            <span>A equipe consulta os dados da demanda e, quando há latitude e longitude, abre o traçado de rota diretamente pelo Google Maps.</span>
-          </div>
-          <div class="system-feature-card">
-            <span class="system-feature-icon"><i class="bi bi-ui-checks-grid"></i></span>
-            <strong>OS da equipe UVIS</strong>
-            <span>A OS registra status da execução, larva visualizada, produto aplicado, motivo de não realização, observações e responsável pelo preenchimento.</span>
-          </div>
-          <div class="system-feature-card">
-            <span class="system-feature-icon"><i class="bi bi-filetype-pdf"></i></span>
-            <strong>PDFs automáticos</strong>
-            <span>O sistema gera PDFs de relatórios e ordens de serviço, reunindo dados operacionais, registros, imagens e informações necessárias para conferência.</span>
-          </div>
-          <div class="system-feature-card">
-            <span class="system-feature-icon"><i class="bi bi-file-earmark-excel"></i></span>
-            <strong>Exportações em Excel</strong>
-            <span>Solicitações, agenda, equipes, UVIS, relatórios e OS podem ser exportados em planilhas para análise, controle interno e prestação de contas.</span>
-          </div>
-          <div class="system-feature-card">
-            <span class="system-feature-icon"><i class="bi bi-arrow-repeat"></i></span>
-            <strong>Retorno automático</strong>
-            <span>Quando a OS indica retorno para monitorar larvas, o sistema cria uma nova solicitação pendente, vinculada à OS original.</span>
-          </div>
-          <div class="system-feature-card">
-            <span class="system-feature-icon"><i class="bi bi-clock-history"></i></span>
-            <strong>Histórico de solicitações</strong>
-            <span>A demanda só é concluída após a OS ser salva com situação de aplicação; depois, fica disponível para consulta, conferência e histórico administrativo.</span>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
+  <dialog id="systemInfoModal" class="oa-dialog" aria-labelledby="oa-dialog-title">
+    <h2 id="oa-dialog-title">Conheça o sistema</h2>
+    <dl class="oa-overview">
+      <dt>Solicitações e agenda</dt>
+      <dd>Registre o endereço e as imagens do local, agende a visita e consulte a rota.</dd>
+      <dt>Vigilância em saúde</dt>
+      <dd>A UVIS recebe as solicitações aprovadas e registra na ordem de serviço se é preciso voltar para monitorar larvas.</dd>
+      <dt>Operações do Agro</dt>
+      <dd>As equipes acompanham mapeamentos e ordens de serviço e preenchem o checklist semanal.</dd>
+      <dt>Histórico e relatórios</dt>
+      <dd>Consulte atendimentos anteriores, gere relatórios em PDF e exporte os dados para Excel.</dd>
+      <dt>Treinamentos</dt>
+      <dd>Encontre manuais e vídeos para o seu perfil de acesso.</dd>
+    </dl>
+    <button class="oa-enter" type="button" data-close-dialog>Fechar</button>
+  </dialog>
 </div>
-{% endblock auth_content %}
+{% endblock %}
