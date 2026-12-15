@@ -43,7 +43,7 @@ body.dark-mode #oceano-azul-login :is(h1, h2, h3) { color: inherit !important; }
   cursor: pointer;
   font-size: 13px;
 }
-#oceano-azul-login :is(button, input, a):focus-visible {
+#oceano-azul-login :is(button, a):focus-visible {
   outline: 2px solid var(--oa-accent);
   outline-offset: 3px;
 }
@@ -269,6 +269,7 @@ body.dark-mode #oceano-azul-login :is(h1, h2, h3) { color: inherit !important; }
   min-height: 34px;
   padding: 0;
   border: 0;
+  outline: 0; /* O formulário inteiro indica o foco por meio de :focus-within. */
   background: transparent;
   color: #edfaff;
   font-size: 13px;
@@ -333,39 +334,59 @@ body.dark-mode #oceano-azul-login :is(h1, h2, h3) { color: inherit !important; }
   margin-top: 4px;
 }
 #oceano-azul-login .oa-input {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 42px;
-  padding: 0 5px 0 10px;
-  border-radius: 12px;
-  border: 1px solid var(--oa-line);
-  color: var(--oa-accent);
-}
-#oceano-azul-login .oa-input:focus-within { border-color: var(--oa-accent); }
-#oceano-azul-login .oa-input:has([aria-invalid="true"]) { border-color: var(--oa-invalid); }
-#oceano-azul-login .oa-input input {
-  flex: 1;
-  width: 0;
+  position: relative;
   min-width: 0;
-  min-height: 40px;
-  background: transparent;
-  border: 0;
-  border-radius: 1px;
-  padding: 4px 2px 4px 0;
-  color: var(--oa-ink);
-  font-size: 13px;
 }
-#oceano-azul-login .oa-input input::placeholder { color: var(--oa-muted); }
+#oceano-azul-login .oa-input > .bi {
+  position: absolute;
+  left: 18px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: #0f8aa5;
+  font-size: 1rem;
+  pointer-events: none;
+}
+#oceano-azul-login .oa-input .form-control {
+  width: 100%;
+  min-height: 48px;
+  padding-left: 50px;
+  border: 1px solid rgba(100, 116, 139, .24);
+  border-radius: 18px;
+  background-color: #fff;
+  color: #102236;
+  font-size: 1rem;
+  font-weight: 650;
+  box-shadow: 0 10px 24px rgba(15, 23, 42, .045);
+}
+:where(body.dark-mode) #oceano-azul-login .oa-input .form-control {
+  background-color: #111a25;
+  border-color: #2a3647;
+  color: rgba(255, 255, 255, .92);
+}
+#oceano-azul-login .oa-input .form-control:focus {
+  border-color: #0f9bb5;
+  box-shadow: 0 0 0 .22rem rgba(15, 155, 181, .14), 0 14px 28px rgba(15, 23, 42, .06);
+}
+#oceano-azul-login .oa-input .form-control[aria-invalid="true"] {
+  border-color: var(--oa-invalid);
+}
+#oceano-azul-login .oa-input .form-control::placeholder { color: var(--oa-muted); }
+#oceano-azul-login .oa-input [data-password] {
+  padding-right: 50px;
+}
 #oceano-azul-login .oa-eye {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
   display: grid;
   place-items: center;
   color: var(--oa-muted);
   background: transparent;
   border: 0;
   border-radius: 8px;
-  min-width: 35px;
-  min-height: 35px;
+  width: 44px;
+  height: 40px;
   padding: 0;
 }
 #oceano-azul-login .oa-eye:hover { background: var(--oa-subtle); }
@@ -464,6 +485,13 @@ body.dark-mode #oceano-azul-login :is(h1, h2, h3) { color: inherit !important; }
 #oceano-azul-login .oa-overview { margin: 14px 0 16px; }
 #oceano-azul-login .oa-overview dt { font-weight: 650; }
 #oceano-azul-login .oa-overview dd { margin: 2px 0 10px; color: var(--oa-muted); }
+@media (forced-colors: active) {
+  #oceano-azul-login .oa-input .form-control:focus,
+  #oceano-azul-login .oa-chat-form:focus-within { outline: 2px solid Highlight; }
+}
+@media (max-height: 740px) {
+  #oceano-azul-login .oa-input .form-control { min-height: 44px; }
+}
 @media (max-width: 929px) {
   #oceano-azul-login .oa-operational { padding: 24px; gap: 15px; }
 }
@@ -481,7 +509,7 @@ body.dark-mode #oceano-azul-login :is(h1, h2, h3) { color: inherit !important; }
   #oceano-azul-login .oa-intro h1 { font-size: clamp(28px, 7.2vw, 38px); }
   #oceano-azul-login .oa-about { margin-top: 3px; }
   #oceano-azul-login .oa-aura-card { min-width: 0; }
-  #oceano-azul-login :is(.oa-input, .oa-chat-form) input { font-size: 16px; }
+  #oceano-azul-login .oa-chat-form input { font-size: 16px; }
   #oceano-azul-login .oa-chat-send { flex-basis: 44px; }
   #oceano-azul-login :is(.oa-route, .oa-chat-form input, .oa-eye) { min-height: 44px; }
 }

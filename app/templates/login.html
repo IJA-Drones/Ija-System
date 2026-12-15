@@ -3,7 +3,7 @@
 {% block auth_container_class %}login-page-container{% endblock %}
 
 {% block extra_styles %}
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/login.css', v='20261215-login') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/login.css', v='20261215-campos') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/components/login-blocked.css') }}">
   <script src="{{ url_for('static', filename='js/login-reformulada.js') }}" defer></script>
 {% endblock %}
@@ -39,13 +39,13 @@
           <div class="oa-input">
             <i class="bi bi-person" aria-hidden="true"></i>
             <label for="loginInput" class="oa-sr">Usuário</label>
-            <input id="loginInput" type="text" name="login" value="{{ login_value|default('') }}" required
+            <input id="loginInput" class="form-control" type="text" name="login" value="{{ login_value|default('') }}" required
                    placeholder="Usuário" autocomplete="username" spellcheck="false" autocapitalize="none">
           </div>
           <div class="oa-input">
             <i class="bi bi-lock" aria-hidden="true"></i>
             <label for="senhaInput" class="oa-sr">Senha</label>
-            <input id="senhaInput" data-password name="senha" type="password" required
+            <input id="senhaInput" class="form-control" data-password name="senha" type="password" required
                    placeholder="Senha" autocomplete="current-password">
             <button type="button" class="oa-eye" data-toggle-password aria-label="Mostrar senha" aria-controls="senhaInput">
               <i class="bi bi-eye" aria-hidden="true"></i>
