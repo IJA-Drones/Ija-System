@@ -141,7 +141,7 @@ def test_save_requires_reservation_and_releases_with_audit(app):
         assert AuditoriaUsuario.query.filter_by(tipo_evento='EDICAO',objeto_tipo='solicitacoes').count()==1
 
 
-def test_two_editors_and_same_user_second_tab_cannot_take_active_lease(app):
+def test_regular_reserve_cannot_take_an_active_lease_even_for_the_same_user(app):
     a,b=client(app),client(app,2);ta,tb=ticket(a),ticket(b)
     token=reserve(a,ta).json['token']
     for c,t in [(a,ta),(b,tb)]:
@@ -151,6 +151,90 @@ def test_two_editors_and_same_user_second_tab_cannot_take_active_lease(app):
     assert b.post('/api/edicao/liberar',json={'ticket':tb,'token':token}).status_code==409
     assert a.post('/api/edicao/liberar',json={'ticket':ta,'token':token}).status_code==200
     assert reserve(b,tb).status_code==200
+
+
+def test_same_account_can_explicitly_resume_and_old_tab_cannot_save(app):
+    with app.app_context():
+        request_row = db.session.get(Solicitacao, 1)
+        request_row.foco = 'QUADRA'
+        request_row.status = 'PENDENTE'
+        request_row.equipe_id = None
+        db.session.commit()
+
+    first, second, other = client(app, 2), client(app, 2), client(app)
+    initial, resumed, foreign = ticket(first), ticket(second), ticket(other)
+    old_token = reserve(first, initial).json['token']
+
+    own_conflict = reserve(second, resumed)
+    assert own_conflict.status_code == 409 and own_conflict.json['own_reservation'] is True
+    assert 'Sua conta já reservou' in own_conflict.json['error']
+    blocked = other.post('/api/edicao/retomar', json={'ticket': foreign})
+    assert blocked.status_code == 409 and blocked.json['own_reservation'] is False
+
+    takeover = second.post('/api/edicao/retomar', json={'ticket': resumed})
+    assert takeover.status_code == 200
+    new_token = takeover.json['token']
+    assert old_token != new_token
+    assert first.post('/api/edicao/renovar', json={'ticket': initial, 'token': old_token}).status_code == 409
+    assert first.post('/api/edicao/liberar', json={'ticket': initial, 'token': old_token}).status_code == 409
+    assert save(first, initial, old_token).status_code == 409
+    assert save(second, resumed, new_token, status='PENDENTE', equipe_id='').status_code == 200
+    stale = first.post('/api/edicao/retomar', json={'ticket': initial})
+    assert stale.status_code == 409 and stale.json['code'] == 'stale'
+    with app.app_context():
+        request_row = db.session.get(Solicitacao, 1)
+        assert (request_row.protocolo, request_row.status, request_row.equipe_id) == ('new', 'PENDENTE', None)
+        assert any(event.detalhes.get('retomada') for event in AuditoriaUsuario.query.filter_by(
+            tipo_evento='EDICAO_RESERVADA'))
+
+
+def test_admin_can_correct_status_after_validation_with_same_form_reservation(app):
+    editor = client(app)
+    signed = ticket(editor)
+    token = reserve(editor, signed).json['token']
+    form = {'_edit_ticket': signed, '_edit_token': token, 'protocolo': 'PROTOCOLO-TESTE',
+            'status': 'APROVADO', 'equipe_id': '', 'justificativa': 'Texto de teste'}
+    headers = {'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest',
+               'X-Edit-Token': 'another-form-token', 'X-Edit-Ticket': 'another-form-ticket'}
+
+    invalid = editor.post('/admin/atualizar/1', data=form, headers=headers)
+    assert invalid.status_code == 400
+    assert invalid.json['error'] == 'Para aprovar, selecione uma equipe responsavel.'
+    with app.app_context():
+        assert db.session.get(Solicitacao, 1).protocolo is None
+        assert db.session.get(EdicaoReserva, ('solicitacao', 1)).token_hash
+
+    form.update(status='EM ANÁLISE', equipe_id='1')
+    saved = editor.post('/admin/atualizar/1', data=form, headers=headers)
+    assert saved.status_code == 200, saved.data
+    assert saved.headers['X-Edit-Released'] == '1'
+    with app.app_context():
+        row = db.session.get(Solicitacao, 1)
+        assert (row.status, row.protocolo, row.justificativa) == ('EM ANÁLISE', 'PROTOCOLO-TESTE', 'Texto de teste')
+
+
+def test_cioest_with_edit_permission_can_save_only_in_linked_municipality(app):
+    with app.app_context():
+        app.config.update(CENTRAL_TI_ENABLED=True, CENTRAL_TI_ENFORCE_PERMISSIONS=True)
+        db.session.add(Usuario(id=42, nome_uvis='Cioest', login='cioest-teste', senha_hash='test',
+                               tipo_usuario='cioest', prefeituras_cioest=[db.session.get(Prefeitura, 1)]))
+        db.session.add(CentralTiPerfilConfiguracao(perfil_codigo='cioest', versao=2))
+        for code in ('area:prefeitura', 'prefeitura.solicitacoes.consultar', 'prefeitura.solicitacoes.editar',
+                     'prefeitura.solicitacoes.aprovar'):
+            db.session.add(CentralTiSelecao(perfil_codigo='cioest', codigo=code))
+        db.session.commit()
+
+    cioest = client(app, 42)
+    foreign = ticket(cioest, oid=2)
+    assert reserve(cioest, foreign).status_code == 404
+    assert cioest.post('/admin/atualizar/2', data={'_edit_ticket': foreign, 'protocolo': 'FORA'}).status_code == 404
+
+    signed = ticket(cioest)
+    token = reserve(cioest, signed).json['token']
+    assert save(cioest, signed, token, status='EM ANÁLISE').status_code == 200
+    with app.app_context():
+        assert db.session.get(Solicitacao, 1).protocolo == 'new'
+        assert db.session.get(Solicitacao, 2).protocolo is None
 
 
 def test_stale_tab_after_another_editor_saved_is_rejected(app):
