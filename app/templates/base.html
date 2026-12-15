@@ -108,6 +108,11 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/components/screen-guide.css', v='20261119-ia-modulos-2') }}">
     <script src="{{ url_for('static', filename='js/screen-guide.js', v='20261119-ia-modulos-2') }}" defer></script>
     {% endif %}
+    {% set show_azul_priorities = azul_help_url and (azul_dev_priorities or azul_priorities) %}
+    {% if show_azul_priorities %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/components/azul-priorities.css', v='20261215c') }}">
+    {% if azul_priorities %}<script defer src="{{ url_for('static', filename='js/azul-priorities.js', v='20261215') }}"></script>{% endif %}
+    {% endif %}
     {% block extra_styles %}{% endblock %}
     {% if edit_control_enabled|default(false) %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/components/edit-control.css', v='20261017a') }}">
@@ -219,6 +224,9 @@
           {% endif %}
         </a>
 
+        {% if show_azul_priorities %}
+          {% include "_azul_priorities.html" %}
+        {% endif %}
         {% block navbar_account %}
         <div class="dropdown navbar-user-menu ms-auto me-2">
           <button

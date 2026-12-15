@@ -1,0 +1,78 @@
+{% set today = briefing.week[0] %}
+{% set tomorrow = briefing.week[1] %}
+{% set open_count = today.total - today.closed %}
+{% set week_total = briefing.week|sum(attribute='total') %}
+{% set weekdays = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'] %}
+{% macro selection(group, date) -%}
+  {{ url_for('main.admin_dashboard', atencao=group, referencia=date.isoformat()) }}
+{%- endmacro %}
+<div class="azp-briefing">
+  <div class="azp-heading">
+    <strong>Hoje, {{ day.strftime('%d/%m') }}</strong>
+    <button type="button" class="azp-copy" data-azp-copy aria-live="polite">
+      <i class="bi bi-clipboard" aria-hidden="true"></i> Copiar resumo
+    </button>
+  </div>
+  <textarea hidden readonly aria-label="Resumo para copiar" class="azp-text">Resumo da gestão · {{ azul_priorities.now.strftime('%d/%m/%Y às %H:%M') }}
+Hoje · {{ today.total }} {{ 'agendamento' if today.total == 1 else 'agendamentos' }} ({{ today.closed }} {{ 'concluído' if today.closed == 1 else 'concluídos' }}, {{ open_count }} em aberto)
+Amanhã · {{ tomorrow.total }} {{ 'agendamento' if tomorrow.total == 1 else 'agendamentos' }} · {{ tomorrow.teams }} {{ 'equipe' if tomorrow.teams == 1 else 'equipes' }} com agendamento
+Solicitações recebidas hoje · {{ briefing.received }}
+Retornos de {{ day.strftime('%d/%m') }} a {{ briefing.week[-1].day.strftime('%d/%m') }} · {{ briefing.returns }}
+{% if briefing.pending %}Aguardando decisão no período · {{ briefing.pending }}
+{% endif %}{{ briefing.message }}
+{% if azul_priorities.rows %}Para revisar · {{ azul_priorities.total }}
+{% for key, item, count in azul_priorities.rows %}• {{ item.title }} · {{ item.detail }} · {{ count }}
+{% endfor %}{% else %}{{ azul_priorities.message }}{% endif %}</textarea>
+  {% if today.total %}
+  <div class="azp-progress" aria-hidden="true">
+    <div style="width: {{ today.closed * 100 / today.total }}%"></div>
+  </div>
+  <div class="azp-progress-labels">
+    <a class="dropdown-item" href="{{ selection('concluidas_dia', day) }}">
+      <strong>{{ today.closed }} de {{ today.total }}</strong> {{ 'concluída' if today.total == 1 else 'concluídas' }}
+    </a>
+    <a class="dropdown-item" href="{{ selection('abertas_dia', day) }}">
+      <strong>{{ open_count }}</strong> em aberto <i class="bi bi-chevron-right" aria-hidden="true"></i>
+    </a>
+  </div>
+  {% endif %}
+  {% if week_total %}
+  <div class="azp-heading">
+    <strong>Próximos 7 dias</strong>
+    <small>{{ week_total }} {{ 'solicitação' if week_total == 1 else 'solicitações' }}</small>
+  </div>
+    <div class="azp-week">
+      {% for item in briefing.week %}
+        {% set caption = item.day.strftime('%d/%m') ~ ' · ' ~ item.total ~ (' agendamento' if item.total == 1 else ' agendamentos') ~ ' · ' ~ item.teams ~ (' equipe' if item.teams == 1 else ' equipes') %}
+        <a class="dropdown-item azp-day" href="{{ selection('agenda_dia', item.day) }}"
+           aria-label="Abrir {{ caption }}" title="{{ caption }}"
+           {% if attention_selection and attention_selection.group == 'agenda_dia' and attention_selection.day == item.day %}aria-current="page"{% endif %}>
+          <b>{{ item.total }}</b>
+          <span class="azp-bar" aria-hidden="true"><span style="height: {{ item.total * 100 / briefing.peak }}%"></span></span>
+          <span>{{ 'Hoje' if loop.first else weekdays[item.day.weekday()] }}</span>
+          <small>{{ item.day.strftime('%d') }}</small>
+        </a>
+      {% endfor %}
+    </div>
+    {% if briefing.pending %}
+      <a class="dropdown-item azp-decisions" href="{{ selection('decisoes_semana', day) }}">
+        <span>{{ briefing.pending }} {{ 'solicitação' if briefing.pending == 1 else 'solicitações' }}
+          {% if briefing.pending_day %}para {{ briefing.pending_day.strftime('%d/%m') }}{% endif %}
+          {{ 'aguarda' if briefing.pending == 1 else 'aguardam' }} decisão</span>
+        <i class="bi bi-chevron-right" aria-hidden="true"></i>
+      </a>
+    {% endif %}
+  {% elif briefing.next_day %}
+    <a class="dropdown-item azp-next" href="{{ selection('agenda_dia', briefing.next_day) }}">
+      Abrir agenda de {{ briefing.next_day.strftime('%d/%m') }} <i class="bi bi-arrow-right" aria-hidden="true"></i>
+    </a>
+  {% endif %}
+  <div class="azp-highlights">
+    <a class="dropdown-item" href="{{ url_for('main.admin_dashboard', data_criacao_ini=day.isoformat(), data_criacao_fim=day.isoformat()) }}">
+      <i class="bi bi-inbox" aria-hidden="true"></i><b>{{ briefing.received }}</b> <span>{{ 'Recebida' if briefing.received == 1 else 'Recebidas' }} hoje</span>
+    </a>
+    <a class="dropdown-item" href="{{ selection('retornos_semana', day) }}">
+      <i class="bi bi-arrow-repeat" aria-hidden="true"></i><b>{{ briefing.returns }}</b> <span>{{ 'Retorno' if briefing.returns == 1 else 'Retornos' }} em 7 dias</span>
+    </a>
+  </div>
+</div>

@@ -1,0 +1,84 @@
+{% from "_azul_drone.html" import drone with context %}
+{% macro priority_row(item, count, url, selected=false) %}
+  <a class="dropdown-item azp-row" href="{{ url }}" {% if selected %}aria-current="page"{% endif %}>
+    <i class="bi bi-{{ item.icon }} azp-icon" aria-hidden="true"></i>
+    <span><strong>{{ item.title }}</strong><small>{{ item.detail }}</small></span>
+    <b>{{ count }}</b>
+    <i class="bi bi-chevron-right" aria-hidden="true"></i>
+  </a>
+{% endmacro %}
+{% set queue = azul_dev_priorities or azul_priorities %}
+{% set title = 'Prioridades de desenvolvimento' if azul_dev_priorities else 'Resumo da gestão' %}
+{% set total = queue.total %}
+{% set stamp = queue.now %}
+<div class="dropdown azul-priorities">
+  <button type="button" class="azp-toggle" data-bs-toggle="dropdown" data-bs-auto-close="outside"
+          aria-controls="azulPriorityQueue" aria-expanded="false"
+          aria-label="Recado da Azul · {{ title }} · {{ total }} {{ 'prioridade' if total == 1 else 'prioridades' }}">
+    <i class="bi bi-chat-dots-fill" aria-hidden="true"></i>
+    <span class="azp-label">Recado da Azul</span>
+    {% if total %}
+      <span class="azp-count">{{ total }}</span>
+    {% else %}
+      <i class="bi bi-check-circle-fill azp-done" aria-hidden="true"></i>
+    {% endif %}
+    <i class="bi bi-chevron-down azp-chevron" aria-hidden="true"></i>
+  </button>
+  <section id="azulPriorityQueue" class="dropdown-menu dropdown-menu-end azp-panel"
+           aria-labelledby="azulPriorityTitle">
+    <div class="azp-intro">
+      <div class="azul-help" aria-hidden="true">{{ drone() }}</div>
+      <div>
+        <h2 id="azulPriorityTitle">{{ title }}</h2>
+        <p>{{ queue.message if azul_dev_priorities else queue.briefing.message }}</p>
+      </div>
+    </div>
+    {% if azul_dev_priorities and azul_dev_priorities.rows %}
+      <div class="azp-list">
+        {% for item in azul_dev_priorities.rows %}
+          {{ priority_row(item, item.total, item.url) }}
+        {% endfor %}
+      </div>
+    {% endif %}
+    {% if azul_priorities %}
+      {% set day = azul_priorities.now.date() %}
+      {% set briefing = azul_priorities.briefing %}
+      {% if azul_dev_priorities %}
+        <details class="azp-management">
+          <summary>Prioridades da gestão <b>{{ azul_priorities.total }}</b></summary>
+          <p>{{ briefing.message }}</p>
+      {% endif %}
+      {% include "_azul_management_briefing.html" %}
+      {% if azul_priorities.rows %}
+        <details class="azp-pending" {% if attention_selection and attention_selection.group in azul_priorities.rows|map(attribute=0) %}open{% endif %}>
+          <summary>
+            <strong>Para revisar <b>{{ azul_priorities.total }}</b></strong>
+            <i class="bi bi-chevron-down" aria-hidden="true"></i>
+            <small>{{ azul_priorities.message }}</small>
+          </summary>
+          <div class="azp-list">
+            {% for key, item, count in azul_priorities.rows %}
+              {{ priority_row(item, count, url_for('main.admin_dashboard', atencao=key, referencia=day.isoformat()),
+                              attention_selection and attention_selection.group == key and attention_selection.day == day) }}
+            {% endfor %}
+          </div>
+        </details>
+      {% else %}
+        <div class="azp-clear"><i class="bi bi-check-circle-fill" aria-hidden="true"></i> {{ azul_priorities.message }}</div>
+      {% endif %}
+      {% if azul_priorities.history %}
+        <a class="dropdown-item azp-history"
+           href="{{ url_for('main.admin_dashboard', atencao='historico_pendencias', referencia=day.isoformat()) }}">
+          <i class="bi bi-clock-history" aria-hidden="true"></i>
+          {{ azul_priorities.history }} {{ 'pendência' if azul_priorities.history == 1 else 'pendências' }} com mais de 7 dias
+          <i class="bi bi-chevron-right" aria-hidden="true"></i>
+        </a>
+      {% endif %}
+      {% if azul_dev_priorities %}</details>{% endif %}
+    {% endif %}
+    <div class="azp-footer">
+      <span>{{ 'Desenvolvimento' if azul_dev_priorities else 'Todo o painel' }}</span>
+      <time datetime="{{ stamp.isoformat(timespec='minutes') }}">Atualizado em {{ stamp.strftime('%d/%m às %H:%M') }}</time>
+    </div>
+  </section>
+</div>

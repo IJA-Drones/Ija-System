@@ -13,7 +13,7 @@ import pytest
 
 from app import create_app
 from app.extensions import db
-from app.models import FeedbackTopico, Usuario
+from app.models import AuditoriaUsuario, FeedbackTopico, Usuario
 from app.modules.suporte_interno import azul, routes, service
 from app.modules.suporte_interno.models import (
     ChamadoInterno, ChamadoInternoEvento, ChamadoInternoImagem, ChamadoInternoRelatorio,
@@ -88,6 +88,27 @@ def image_upload():
     Image.new("RGB", (16, 16), color="blue").save(file, format="PNG")
     file.seek(0)
     return file, "evidencia.png"
+
+
+def test_dev_priorities_precede_management_and_link_to_scoped_work(app):
+    admin, dev = logged_in(app, 2), logged_in(app, 3)
+    ticket = open_ticket(admin, 'Erro no formulário').location
+    assert triage(app, dev, ticket, status='em_andamento', estimativa_dias=1).status_code == 303
+    assert open_ticket(admin, 'Outro chamado').status_code == 303
+    with app.app_context():
+        failure = AuditoriaUsuario(usuario_nome='Teste', metodo='GET', path='/test', tipo_evento='ACESSO', status_code=500)
+        db.session.add(failure)
+        db.session.commit()
+        error_link = f'/dev?erro={failure.id}'
+    page = dev.get('/admin')
+    assert page.status_code == 200
+    assert page.text.index('Falhas de servidor · 5xx') < page.text.index('Chamados para triagem') < page.text.index('Prioridades da gestão')
+    assert error_link in page.text
+    assert 'status=em_analise&amp;responsavel_id=sem_responsavel' in page.text
+    assert 'status=em_andamento&amp;responsavel_id=3' in page.text
+    assert 'Prioridades de desenvolvimento' in dev.get('/dev').text
+    assert 'Prioridades de desenvolvimento' not in admin.get('/admin').text
+    assert 'azulPriorityQueue' not in logged_in(app, 4).get('/dev').text
 
 
 def test_azul_analysis_access_and_local_prompt(app):

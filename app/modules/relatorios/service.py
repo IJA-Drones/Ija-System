@@ -20,6 +20,7 @@ from app.shared.access import (
     is_regional_user,
     normalize_regiao,
 )
+from app.shared.os_history_filters import retorno_automatico_condition
 from app.shared.query_filters import (
     aplicar_filtros_base,
     get_multi_int_values,
@@ -940,13 +941,6 @@ def _resolve_retornos_automaticos_filters(args):
     }
 
 
-def _retorno_automatico_base_filter():
-    return or_(
-        Solicitacao.gerada_automaticamente.is_(True),
-        Solicitacao.origem_retorno_id.isnot(None),
-    )
-
-
 def _build_retornos_automaticos_query(user, filtros):
     origem_solicitacao = aliased(Solicitacao)
     origem_ordem = aliased(OrdemServico)
@@ -965,7 +959,7 @@ def _build_retornos_automaticos_query(user, filtros):
         .outerjoin(origem_solicitacao, origem_solicitacao.id == Solicitacao.origem_retorno_id)
         .outerjoin(origem_ordem, origem_ordem.solicitacao_id == origem_solicitacao.id)
         .join(Usuario, Usuario.id == Solicitacao.usuario_id)
-        .filter(_retorno_automatico_base_filter())
+        .filter(retorno_automatico_condition())
     )
     query = apply_solicitacao_prefeitura_scope(query, user)
     query = apply_regiao_scope(query, user, Usuario.regiao)
@@ -1351,7 +1345,7 @@ def build_retornos_automaticos_context(user, args, *, equipe_detalhe_id=None, se
     status_query = (
         Solicitacao.query
         .join(Usuario, Usuario.id == Solicitacao.usuario_id)
-        .filter(_retorno_automatico_base_filter())
+        .filter(retorno_automatico_condition())
     )
     status_query = apply_solicitacao_prefeitura_scope(status_query, user)
     status_query = apply_regiao_scope(status_query, user, Usuario.regiao)
