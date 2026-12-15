@@ -3,14 +3,15 @@
   const controllers = [];
   let decisionOpen = false;
   const unsafe = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+  const sessionEnded = 'Sua sessão terminou. Copie o que precisar e entre novamente antes de salvar.';
   function localURL(input) {
     try { const u = new URL(input, location.href); return u.origin === location.origin ? u : null; }
     catch (_) { return null; }
   }
-  function controllerFor(input) {
+  function controllerFor(input, token) {
     const url = localURL(input);
     if (!url || url.pathname.startsWith('/api/edicao/')) return null;
-    return controllers.find(c => c.token.value && (
+    return controllers.find(c => c.token.value && (!token || c.token.value === token) && (
       localURL(c.form.action)?.pathname === url.pathname ||
       (c.key.startsWith('solicitacao:') && (url.pathname.startsWith('/api/video-upload-sessions/') || url.pathname.startsWith('/api/video-upload-jobs/'))) ||
       (c.key.startsWith('solicitacao:') && new RegExp('^/api/os/' + c.key.split(':')[1] + '/').test(url.pathname))
@@ -41,10 +42,11 @@
     const url = input instanceof Request ? input.url : input;
     const method = String(options.method || input?.method || 'GET').toUpperCase();
     // The persistent queue supplies credentials for its own OS, even on another form.
-    const queueManaged = new Headers(options.headers || {}).get('X-Video-Queue') === '1';
-    const c = !queueManaged && (unsafe.has(method) || localURL(url)?.pathname.startsWith('/api/video-upload-jobs/')) ? controllerFor(url) : null;
+    const headers = new Headers(options.headers || (input instanceof Request ? input.headers : undefined));
+    const queueManaged = headers.get('X-Video-Queue') === '1';
+    const c = !queueManaged && (unsafe.has(method) || localURL(url)?.pathname.startsWith('/api/video-upload-jobs/'))
+      ? controllerFor(url, headers.get('X-Edit-Token')) : null;
     if (c) {
-      const headers = new Headers(options.headers || (input instanceof Request ? input.headers : undefined));
       addHeaders(c, headers); options = {...options, headers};
     }
     const result = await originalFetch.call(this, input, options);
@@ -82,6 +84,7 @@
       controllers.push(c);
       const start = box.querySelector('.edit-start'), cancel = box.querySelector('.edit-cancel');
       const reload = box.querySelector('.edit-reload'), dev = box.querySelector('.edit-dev');
+      let startAction = 'reservar';
       const controls = new Map();
       const editableControls = () => Array.from(form.querySelectorAll('input:not([type="hidden"]), select, textarea, button:not([role="tab"])'))
         .filter(el => !el.form || el.form === form);
@@ -117,8 +120,11 @@
           headers: {'Content-Type': 'application/json', 'Accept': 'application/json'},
           body: JSON.stringify({ticket: c.ticket.value, token: c.token.value, ...extra})
         });
-        const data = await response.json();
-        if (!response.ok) { const error = new Error(data.error || 'Não foi possível verificar sua reserva.'); error.data = data; throw error; }
+        const data = await response.json().catch(() => ({}));
+        if (response.redirected || response.status === 401) throw new Error(sessionEnded);
+        if (!response.ok || data.ok !== true) {
+          throw Object.assign(new Error(data.error || 'Não foi possível verificar sua reserva.'), {data});
+        }
         return data;
       }
       async function release() {
@@ -126,13 +132,46 @@
         c.token.value = ''; c.lock(); cancel.hidden = true;
       }
       function fail(error) {
+        const busy = error.data?.code === 'busy';
+        const ownReservation = busy && error.data?.own_reservation === true;
         c.lock(); c.show(error.message || 'Sem conexão. A edição foi pausada para proteger os dados. Seus campos continuam nesta tela.', true,
-          error.data?.code === 'busy' ? 'Este registro já está sendo editado' : 'Edição pausada');
-        if (dev && error.data?.code === 'busy') dev.hidden = false;
-        if (error.data?.code === 'busy') { start.hidden = false; start.textContent = 'Tentar novamente'; }
+          ownReservation ? 'Sua conta já iniciou a edição' : busy ? 'Este registro já está sendo editado' : 'Edição pausada');
+        if (dev) dev.hidden = !busy || ownReservation;
+        if (busy) {
+          startAction = ownReservation ? 'retomar' : 'reservar';
+          start.hidden = false;
+          start.textContent = ownReservation ? 'Retomar nesta aba' : 'Tentar novamente';
+        }
+      }
+      async function saveInline(submitter) {
+        c.saving = true;
+        form.setAttribute('aria-busy', 'true');
+        try {
+          const body = new FormData(form, submitter || undefined);
+          const headers = new Headers({'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest'});
+          addHeaders(c, headers);
+          const response = await fetch(form.action, {
+            method: 'POST', credentials: 'same-origin', body, headers
+          });
+          const data = await response.json().catch(() => ({}));
+          if (response.redirected || response.status === 401) {
+            fail(new Error(sessionEnded));
+          } else if (response.ok && data.ok === true) {
+            location.reload();
+          } else if (response.status === 409) {
+            fail(Object.assign(new Error(data.error || 'A edição encontrou um conflito.'), {data}));
+          } else {
+            c.show(data.error || data.message || 'Não foi possível confirmar o salvamento. Seus campos foram mantidos.', true, 'Não foi possível salvar');
+          }
+        } catch (_) {
+          c.show('Falha de conexão ao salvar. Seus campos foram mantidos. Tente novamente.', true, 'Não foi possível salvar');
+        } finally {
+          form.removeAttribute('aria-busy');
+          c.saving = false;
+        }
       }
       async function confirmDiscard(reloading) {
-        if (decisionOpen) return;
+        if (decisionOpen || c.saving) return;
         if (!window.Swal) {
           c.show('Não foi possível abrir a confirmação. Nenhuma alteração foi descartada. Aguarde e tente novamente.', true);
           return;
@@ -178,7 +217,7 @@
       start.addEventListener('click', async () => {
         start.disabled = true;
         try {
-          const data = await call('reservar');
+          const data = await call(startAction);
           if (data.required === false) { allowDirectEditing(); return; }
           c.token.value = data.token; c.expires = Date.parse(data.expires); c.lastActivity = Date.now();
           controls.forEach((disabled, el) => { el.disabled = disabled; }); controls.clear();
@@ -200,15 +239,20 @@
       ['input','change','pointerdown','keydown'].forEach(type => form.addEventListener(type, () => { c.lastActivity = Date.now(); }));
       form.addEventListener('submit', event => {
         if (c.direct) return;
-        if (c.releasing || !c.editing || !c.token.value || Date.now() >= c.expires) {
+        if (c.saving) {
+          event.preventDefault(); event.stopImmediatePropagation();
+        } else if (c.releasing || !c.editing || !c.token.value || Date.now() >= c.expires) {
           event.preventDefault(); event.stopImmediatePropagation();
           c.lock(); c.show('A edição não está reservada ou a reserva expirou. Copie o que precisar e recarregue antes de salvar.', true);
           box.scrollIntoView({block:'center', behavior:'smooth'});
+        } else if (form.dataset.editInlineSave === 'true' && !event.submitter?.hasAttribute('formaction')) {
+          event.preventDefault(); event.stopImmediatePropagation();
+          return saveInline(event.submitter);
         }
       }, true);
       // Renew only for active editing. An abandoned/background tab expires naturally.
       setInterval(async () => {
-        if (c.direct || c.releasing || !c.editing || !c.token.value) return;
+        if (c.direct || c.releasing || c.saving || !c.editing || !c.token.value) return;
         if (Date.now() >= c.expires) {
           c.lock(); c.show('Sua reserva expirou por falta de atividade. Os campos permanecem nesta tela; copie o que precisar e recarregue.', true); return;
         }

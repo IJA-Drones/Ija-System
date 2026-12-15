@@ -40,4 +40,4 @@ if __name__ == "__main__":
     if not use_reloader or os.environ.get("WERKZEUG_RUN_MAIN") == "true":
         agendar_lembretes_checklist(app)
         schedule_video_upload_recovery(app)
-    app.run(host="0.0.0.0", port=5001, debug=debug, use_reloader=use_reloader)
+    app.run(host="0.0.0.0", port=5002, debug=debug, use_reloader=use_reloader)

@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const source = fs.readFileSync(require('node:path').join(__dirname, '../app/static/js/edit-control.js'), 'utf8');
 
-function browser({uvis = false, independent = false} = {}) {
+function browser({uvis = false, independent = false, inline = false} = {}) {
   let clock = 100000;
   const requests = [], intervals = [], replies = [], dialogs = [], decisions = [], validation = [];
   let reloads = 0;
@@ -17,12 +17,14 @@ function browser({uvis = false, independent = false} = {}) {
     '.edit-title','[name="_edit_ticket"]','[name="_edit_token"]'].map(key=>[key,element()]));
   items['[name="_edit_ticket"]'].value='signed-ticket';
   const input=element(), fixed=element({disabled:!uvis}), submit=element();
-  const form=element({action:'https://ija.test/admin/os/1/formulario',dataset:{},querySelectorAll:()=>[input,fixed,submit]});
+  const form=element({action:'https://ija.test/admin/os/1/formulario',
+    dataset:{editInlineSave:String(inline)},setAttribute(){},removeAttribute(){},querySelectorAll:()=>[input,fixed,submit]});
   if (independent) input.form = {id: 'os-address-status-form'};
   const box=element({dataset:{editKey:'solicitacao:1',editApi:'/api/edicao'},closest:()=>form,
     contains:el=>Object.values(items).includes(el),querySelector:selector=>items[selector]});
   class XHR {open(){}send(){}setRequestHeader(){}addEventListener(){}}
   const context={console,URL,Headers,Request,XMLHttpRequest:XHR,Date:class extends Date{static now(){return clock;}},
+    FormData:class FormData {constructor(_form, submitter){this.submitter=submitter;this.protocol=input.value;}},
     location:{href:form.action,origin:'https://ija.test',reload(){reloads++;}},
     Swal:{async fire(options){
       dialogs.push(options);
@@ -76,6 +78,42 @@ test('busy message remains visible and DEV can see explicit release controls',as
   await b.items['.edit-start'].fire('click');
   assert(b.input.disabled);assert.equal(b.items['.edit-message'].textContent,'Maria está editando este registro.');
   assert.equal(b.items['.edit-dev'].hidden,false);assert.equal(b.items['.edit-start'].textContent,'Tentar novamente');
+});
+
+test('the same account can explicitly resume editing in this tab without losing input', async () => {
+  const b = browser();
+  b.input.value = 'protocolo a preservar';
+  b.replies.push({ok:false, status:409, code:'busy', own_reservation:true, error:'Sua conta já reservou.'});
+  await b.items['.edit-start'].fire('click');
+  assert.equal(b.input.disabled, true);
+  assert.equal(b.items['.edit-dev'].hidden, true);
+  assert.equal(b.items['.edit-start'].textContent, 'Retomar nesta aba');
+  await b.items['.edit-start'].fire('click');
+  assert.equal(b.requests.at(-1).url, '/api/edicao/retomar');
+  assert.equal(b.input.disabled, false);
+  assert.equal(b.input.value, 'protocolo a preservar');
+});
+
+test('inline save keeps the form and lease on validation error and reloads after correction', async () => {
+  const b = browser({inline:true});
+  await b.items['.edit-start'].fire('click');
+  b.input.value = 'PROTOCOLO-TESTE';
+  const submitter = {name:'quadra_confirmada_admin', value:'1', hasAttribute:()=>false};
+  const submit = {submitter, preventDefault(){}, stopImmediatePropagation(){}};
+  b.replies.push({ok:false, status:400, error:'Para aprovar, selecione uma equipe responsavel.'});
+  await b.form.fire('submit', submit);
+  const failed = b.requests.at(-1).options;
+  assert.equal(failed.body.submitter, submitter);
+  assert.equal(failed.body.protocol, 'PROTOCOLO-TESTE');
+  assert.equal(failed.headers.get('X-Edit-Token'), 'lease-token');
+  assert.equal(b.items['.edit-message'].textContent, 'Para aprovar, selecione uma equipe responsavel.');
+  assert.equal(b.input.disabled, false);
+  assert.equal(b.reloads, 0);
+
+  b.replies.push({ok:true, headers:{'X-Edit-Released':'1'}});
+  await b.form.fire('submit', submit);
+  assert.equal(b.requests.at(-1).options.headers.get('X-Edit-Token'), 'lease-token');
+  assert.equal(b.reloads, 1);
 });
 
 test('idle or hidden tabs do not renew; expiry blocks submission without erasing values',async()=>{
