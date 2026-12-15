@@ -185,7 +185,7 @@ def register_prefeitura_write_security(bp):
             # These handlers resolve a municipality from a scoped record or an
             # explicit selection and check it before writing.
             if (current_user.tipo_usuario == CIOEST_USER_TYPE and request.endpoint in {
-                "main.novo", "main.configuracoes_documentos", "main.configuracoes_contatos",
+                "main.novo", "main.atualizar", "main.configuracoes_documentos", "main.configuracoes_contatos",
                 "main.configuracoes_email", "main.denuncia_encaminhar_coordenadoria",
                 "main.denuncia_arquivar", "main.relatos_saude_detalhe",
             } and get_user_prefeitura_ids(current_user)):

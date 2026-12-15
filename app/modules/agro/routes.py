@@ -3379,7 +3379,6 @@ def _build_agro_os_area_summary(contrato, *, excluir_os=None):
             contrato.status == ContratoAgro.STATUS_APROVADO
             and contrato.equipe is not None
             and contrato.equipe.ativa
-            and saldo != 0
         ),
     }
 
@@ -7437,10 +7436,7 @@ def register_routes(bp):
                 return redirect(lista_url)
 
         if not area_os["pode_enviar"]:
-            if area_os["saldo"] == "0,00":
-                flash("O contrato já atingiu a área contratada.", "info")
-            else:
-                flash("Aprove o contrato e defina uma equipe ativa para enviar uma OS.", "warning")
+            flash("Aprove o contrato e defina uma equipe ativa para enviar uma OS.", "warning")
             return redirect(lista_url)
 
         if request.method == "POST":

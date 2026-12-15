@@ -44,9 +44,10 @@ def _direct_request():
 
 
 class EditConflict(Conflict):
-    def __init__(self, message, *, owner=None, expires=None, reason='edit_conflict'):
+    def __init__(self, message, *, owner=None, expires=None, reason='edit_conflict', own_reservation=False):
         super().__init__(description=message)
         self.owner, self.expires, self.reason = owner, expires, reason
+        self.own_reservation = own_reservation
 
 
 def enabled():
@@ -194,15 +195,25 @@ def _active(row):
     return row['token_hash'] and row['expira_em'] and row['expira_em'] > now()
 
 
+def _same_account(row):
+    return has_request_context() and current_user.is_authenticated and row['usuario_id'] == current_user.id
+
+
 def _owned(row, token):
-    return (has_request_context() and current_user.is_authenticated and row['usuario_id'] == current_user.id
-            and bool(token) and secrets.compare_digest(row['token_hash'] or '', _digest(token)))
+    return _same_account(row) and bool(token) and secrets.compare_digest(row['token_hash'] or '', _digest(token))
 
 
 def _busy(row):
-    raise EditConflict(f"{row['usuario_nome'] or 'Outro usuário'} está editando este registro. "
-                       'Você pode consultar os dados. Aguarde a liberação para alterar.',
-                       owner=row['usuario_nome'], expires=row['expira_em'].isoformat()+'Z', reason='busy')
+    own_reservation = _same_account(row)
+    message = (
+        'Sua conta já reservou este registro. Se a edição anterior ainda estiver aberta, copie o que '
+        'falta salvar antes de retomar nesta aba. A reserva anterior será encerrada.'
+        if own_reservation else
+        f"{row['usuario_nome'] or 'Outro usuário'} está editando este registro. "
+        'Você pode consultar os dados. Aguarde a liberação para alterar.'
+    )
+    raise EditConflict(message, owner=row['usuario_nome'], expires=row['expira_em'].isoformat()+'Z',
+                       reason='busy', own_reservation=own_reservation)
 
 
 def _same_version(data):
@@ -230,7 +241,7 @@ def _clear(data, event_name='EDICAO_LIBERADA', details=None):
 @bp.post('/api/edicao/<action>')
 @login_required
 def lease(action):
-    if action not in {'reservar', 'renovar', 'liberar', 'liberar-dev'}:
+    if action not in {'reservar', 'retomar', 'renovar', 'liberar', 'liberar-dev'}:
         abort(404)
     payload = request.get_json(silent=True) if request.is_json else request.form
     if not hasattr(payload, 'get'):
@@ -275,12 +286,13 @@ def lease(action):
             raise EditConflict('Sua reserva expirou ou foi liberada. Copie suas alterações e recarregue a página.', reason='expired')
     else:
         _same_version(data)
-        if _active(row):
-            _busy(row)  # Even the same user in another tab must wait.
+        active = _active(row)
+        if active and (action != 'retomar' or not _same_account(row)):
+            _busy(row)
         token = secrets.token_urlsafe(32)
         _update(data['kind'], data['id'], usuario_id=current_user.id,
                 usuario_nome=current_user.nome_uvis, token_hash=_digest(token), iniciado_em=now(), geracao=row['geracao']+1)
-        _audit('EDICAO_RESERVADA', data)
+        _audit('EDICAO_RESERVADA', data, {'retomada': True} if active else None)
     expiry = now() + timedelta(seconds=current_app.config['EDIT_LEASE_SECONDS'])
     _update(data['kind'], data['id'], expira_em=expiry)
     db.session.commit()
@@ -308,10 +320,20 @@ def _require_form():
     g.edit_finish = data
 
 
+def _request_credentials():
+    form_ticket = request.form.get('_edit_ticket', '')
+    form_token = request.form.get('_edit_token', '')
+    if request.method == 'POST' and request.endpoint in PROTECTED:
+        # The protected form was already authorized using these fields.
+        return form_ticket, form_token
+    return (request.headers.get('X-Edit-Ticket') or form_ticket,
+            request.headers.get('X-Edit-Token') or form_token)
+
+
 def _key_from_request():
     if not has_request_context():
         return None
-    ticket = request.headers.get('X-Edit-Ticket') or request.form.get('_edit_ticket')
+    ticket, _ = _request_credentials()
     if not ticket:
         return None
     data = _decode(ticket)
@@ -340,7 +362,7 @@ def _before_flush(orm_session, *_):
                 and kind == 'solicitacao' and oid == background.get('os_id')):
             continue
         row = _locked_state(kind, oid, orm_session.connection())
-        token = (request.headers.get('X-Edit-Token') or request.form.get('_edit_token', '')) if has_request_context() else ''
+        _, token = _request_credentials() if has_request_context() else ('', '')
         if _active(row):
             worker_owned = (background and kind == 'solicitacao' and oid == background.get('os_id')
                             and row['usuario_id'] == background.get('user_id')
@@ -355,7 +377,7 @@ def check_available(kind, oid):
     if not enabled() or _direct_request():
         return
     row = _locked_state(kind, oid)
-    token = request.headers.get('X-Edit-Token') or request.form.get('_edit_token', '')
+    _, token = _request_credentials()
     if _active(row) and not _owned(row, token):
         _busy(row)
     if token and (not _active(row) or not _owned(row, token)):
@@ -468,7 +490,8 @@ def register_edit_control(app):
         record_exception(error, reason=getattr(error, 'reason', 'stale'))
         if request.is_json or '/api/' in request.path or request.headers.get('X-Requested-With') == 'XMLHttpRequest':
             return jsonify(ok=False, error=message, code=getattr(error, 'reason', 'stale'),
-                           owner=getattr(error, 'owner', None), expires=getattr(error, 'expires', None)), 409
+                           owner=getattr(error, 'owner', None), expires=getattr(error, 'expires', None),
+                           own_reservation=getattr(error, 'own_reservation', False)), 409
         return render_template('edicao_conflito.html', message=message), 409
 
     @app.after_request
@@ -476,8 +499,7 @@ def register_edit_control(app):
         response.headers['Cache-Control'] = 'no-store' if current_user.is_authenticated else response.headers.get('Cache-Control', 'no-cache')
         # Refresh only after this tab's own successful save/media mutation, not on arbitrary polls.
         if not _direct_request() and response.status_code < 400 and request.blueprint != 'edit_control' and (request.method in {'POST', 'PUT', 'DELETE'} or getattr(g, 'edit_media_transition', None)):
-            ticket = request.headers.get('X-Edit-Ticket') or request.form.get('_edit_ticket')
-            token = request.headers.get('X-Edit-Token') or request.form.get('_edit_token')
+            ticket, token = _request_credentials()
             if ticket and token:
                 try:
                     data = _decode(ticket)

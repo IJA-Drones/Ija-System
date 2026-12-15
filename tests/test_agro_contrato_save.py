@@ -294,8 +294,18 @@ def test_gestao_envia_nova_os_pelo_saldo_do_contrato(app, client, central_ti):
 
     lista = client.get("/agro/os").get_data(as_text=True)
     assert "50,00 de 50,00 ha concluídos" in lista and "Saldo de 0,00 ha" in lista
-    assert "Enviar nova OS" not in lista
-    assert client.get(url).status_code == 302
+    pagina_envio = client.get(url).get_data(as_text=True)
+    assert "Enviar nova OS" in lista and "0,00 ha" in pagina_envio
+    identificador_extra = re.search(r'name="identificador_os" value="([^"]+)"', pagina_envio)[1]
+    dados_extra = {"identificador_os": identificador_extra, "data_aplicacao": "2026-12-18"}
+    assert client.post(url, data=dados_extra).status_code == 302
+    with app.app_context():
+        os_extra = OrdemServicoAgro.query.filter_by(identificador_os=identificador_extra).one()
+        url_extra = f"/agro/os/{os_extra.id}/editar"
+    assert piloto.post(url_extra, data={**conclusao, **dados_extra, "area_total_ha": "2,00"}).status_code == 302
+    lista = client.get("/agro/os").get_data(as_text=True)
+    assert "52,00 de 50,00 ha concluídos" in lista and "Saldo de 0,00 ha" in lista
+    assert "Enviar nova OS" in lista
 
 
 @pytest.mark.parametrize("wrapped", [False, True])
