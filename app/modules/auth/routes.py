@@ -25,6 +25,13 @@ from sqlalchemy.exc import SQLAlchemyError
 bp = Blueprint("auth", __name__)
 
 
+@bp.after_request
+def login_chat_cache_control(response):
+    if request.endpoint == "auth.login_azul_reply":
+        response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
 def _password_renewal_redirect(user, channel):
     try:
         verified_hash = getattr(user, "_verified_password_hash", None)
@@ -123,8 +130,12 @@ def login_azul_reply():
         data = json.loads(raw)
     except (ValueError, RecursionError):
         data = None
-    if not isinstance(data, dict) or data.keys() != {"message"} or not isinstance(data["message"], str):
+    if (not isinstance(data, dict) or data.keys() - {"message", "previous_topics"}
+            or not isinstance(data.get("message"), str)):
         return jsonify(error="Envie apenas o texto da sua pergunta."), 400
+    previous = data.get("previous_topics", [])
+    if not login_azul.valid_topics(previous):
+        return jsonify(error="Inicie uma nova conversa para continuar."), 400
     if len(data["message"]) > 500:
         return jsonify(error="Use até 500 caracteres na pergunta."), 413
     question = data["message"].strip()
@@ -134,7 +145,7 @@ def login_azul_reply():
     try:
         if not public_chat.consume_quota():
             return jsonify(error="Limite de perguntas atingido. Tente mais tarde."), 429
-        return jsonify(answer=login_azul.answer(question))
+        return jsonify(login_azul.answer(question, previous))
     except control_store.BudgetExceeded:
         return jsonify(error="O limite da Azul foi atingido. Tente mais tarde."), 429
     except (login_azul.LoginAzulUnavailable, control_store.StoreError, sqlite3.Error):

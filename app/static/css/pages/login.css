@@ -253,9 +253,24 @@ body.dark-mode #oceano-azul-login :is(h1, h2, h3) { color: inherit !important; }
   display: block;
   padding: 0 8px;
   color: #d7edf8;
-  font-size: 12px;
+  font-size: 14px;
+  line-height: 1.45;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
 }
 #oceano-azul-login .oa-chat-answer:empty { display: none; }
+#oceano-azul-login .oa-chat-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 8px;
+  color: #d7edf8;
+  font-size: 12px;
+}
+#oceano-azul-login .oa-chat-tools:has([data-chat-status]:empty):has([data-chat-clear][hidden]) { display: none; }
+#oceano-azul-login .oa-chat-tools button { color: inherit; font-size: inherit; text-decoration: underline; }
+#oceano-azul-login .oa-chat-privacy { margin: 0 8px; color: #cee8f0; font-size: 12px; }
 #oceano-azul-login .oa-chat-form {
   min-height: 41px;
   display: flex;

@@ -24,7 +24,27 @@
   const chatSend = chatForm.querySelector('[data-chat-send]');
   const chatAnswer = root.querySelector('[data-chat-answer]');
   const chatStatus = root.querySelector('[data-chat-status]');
+  const chatClear = root.querySelector('[data-chat-clear]');
+  let previousTopics = [];
+  let currentRequest = null;
   chatSend.disabled = chatForm.dataset.tiAllowed === 'false';
+
+  function clearConversation() {
+    currentRequest?.abort();
+    currentRequest = null;
+    previousTopics = [];
+    chatInput.value = '';
+    chatAnswer.textContent = '';
+    chatStatus.textContent = '';
+    chatClear.hidden = true;
+    chatSend.removeAttribute('aria-busy');
+    chatSend.disabled = chatForm.dataset.tiAllowed === 'false';
+  }
+  chatClear.addEventListener('click', () => {
+    clearConversation();
+    chatInput.focus();
+  });
+  window.addEventListener('pagehide', clearConversation);
 
   chatForm.addEventListener('submit', async event => {
     event.preventDefault();
@@ -33,30 +53,42 @@
     chatSend.disabled = true;
     chatSend.setAttribute('aria-busy', 'true');
     chatStatus.textContent = 'A Azul está respondendo…';
+    chatClear.hidden = false;
     const controller = new AbortController();
+    currentRequest = controller;
     const timeout = setTimeout(() => controller.abort(), 45000);
+    const payload = { message: question };
+    if (previousTopics.length) payload.previous_topics = previousTopics;
     try {
       const response = await fetch(chatForm.action, {
         method: 'POST',
         mode: 'same-origin',
         headers: { 'Content-Type': 'application/json', 'X-CSRFToken': chatForm.dataset.csrfToken },
-        body: JSON.stringify({ message: question }),
+        body: JSON.stringify(payload),
         signal: controller.signal,
       });
       const data = await response.json().catch(() => null);
+      if (currentRequest !== controller) return;
       if (response.ok && typeof data?.answer === 'string' && data.answer.trim()) {
         chatAnswer.textContent = data.answer;
+        previousTopics = Array.isArray(data.topics) ? data.topics : [];
+        chatStatus.textContent = data.mode === 'guia' ? 'Guia público da Azul' : '';
         if (chatInput.value.trim() === question) chatInput.value = '';
       } else {
+        chatStatus.textContent = '';
         chatAnswer.textContent = data?.error || 'A Azul está indisponível no momento. Tente novamente em instantes.';
       }
     } catch {
+      if (currentRequest !== controller) return;
+      chatStatus.textContent = '';
       chatAnswer.textContent = 'A Azul não conseguiu responder agora. Tente novamente em instantes.';
     } finally {
       clearTimeout(timeout);
-      chatSend.removeAttribute('aria-busy');
-      chatStatus.textContent = '';
-      chatSend.disabled = chatForm.dataset.tiAllowed === 'false';
+      if (currentRequest === controller) {
+        currentRequest = null;
+        chatSend.removeAttribute('aria-busy');
+        chatSend.disabled = chatForm.dataset.tiAllowed === 'false';
+      }
     }
   });
 
