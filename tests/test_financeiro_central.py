@@ -255,7 +255,7 @@ class FinanceiroCentralTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         html = response.get_data(as_text=True)
         self.assertIn('href="/financeiro/empresas/ija/configuracoes"', html)
-        self.assertIn('href="/agro/financeiro/categorias"', html)
+        self.assertIn('href="/financeiro/categorias"', html)
         # The finance exception does not grant operational Agro access.
         self.assertEqual(self.client.get("/agro/admin").status_code, 403)
 
@@ -273,6 +273,9 @@ class FinanceiroCentralTests(unittest.TestCase):
         self.assertIn("Visão geral", sidebar)
         for finance_menu in ("Clientes", "Comercial", "Contas", "Recebíveis", "Contas a Pagar", "Caixa Diário", "Bancos", "Configurações", "Categorias"):
             self.assertIn(finance_menu, sidebar)
+        for path in ("/financeiro/painel", "/financeiro/contas", "/financeiro/caixa", "/financeiro/bancos"):
+            self.assertIn(f'href="{path}"', sidebar)
+        self.assertNotIn('href="/agro/', sidebar)
         for old_menu in ("Notificações", "Ordens de Servico", "Mapas", "Backups"):
             self.assertNotIn(old_menu, sidebar)
         self.assertEqual(response.headers["Cache-Control"], "private, no-store")
@@ -400,6 +403,16 @@ class FinanceiroCentralTests(unittest.TestCase):
             for role in ("financeiro", "financeiro_admin", "admin", "dev"):
                 self.login(role, trabalha_agro=False)
                 self.assertEqual(self.client.get("/agro/contratos/1/comprovante-pagamento").status_code, 200)
+                response = self.client.get("/financeiro/contratos/1/comprovante-pagamento")
+                self.assertEqual(response.status_code, 403 if role == "admin" else 200)
+
+    def test_financial_receipt_upload_returns_to_finance_without_referrer(self):
+        self.login("financeiro")
+        with patch("app.modules.agro.routes._get_contrato_agro_or_404"), \
+             patch("app.modules.agro.routes.save_contrato_payment_receipt", return_value=None):
+            response = self.client.post("/financeiro/contratos/1/comprovante-pagamento")
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.location, "/financeiro/contratos/comprovantes")
 
     def test_agro_supplier_registration_keeps_existing_operational_permissions(self):
         with patch("app.core.templating.db.session") as stored:
@@ -431,8 +444,8 @@ class FinanceiroCentralTests(unittest.TestCase):
         slug = company.rsplit("/", 1)[-1]
         company_list = f"{company}/fornecedores"
         ija_list = "/financeiro/empresas/ija/fornecedores"
-        legacy_list = "/agro/fornecedores"
-        create_url = f"{legacy_list}/cadastrar?empresa={slug}"
+        supplier_list = "/financeiro/fornecedores"
+        create_url = f"{supplier_list}/cadastrar?empresa={slug}"
 
         for path in (company_list, f"{company}/relacionamentos"):
             self.assertIn(f'href="{create_url}"', self.client.get(path).get_data(as_text=True))
@@ -446,14 +459,14 @@ class FinanceiroCentralTests(unittest.TestCase):
         self.assertIn(f'href="{company_list}"', invalid.get_data(as_text=True))
 
         # Opening IJA in another tab must not change where the form is saved.
-        self.assertIn(f'href="{legacy_list}/cadastrar?empresa=ija"', self.client.get(ija_list).get_data(as_text=True))
+        self.assertIn(f'href="{supplier_list}/cadastrar?empresa=ija"', self.client.get(ija_list).get_data(as_text=True))
         saved = self.client.post(create_url, data={"nome": "Fornecedor Outra Empresa", "documento": "52998224725"})
         self.assertEqual(saved.status_code, 302)
-        self.assertEqual(saved.location, f"{legacy_list}?empresa={slug}")
+        self.assertEqual(saved.location, f"{supplier_list}?empresa={slug}")
         with self.app.app_context():
             fornecedor = FornecedorAgro.query.filter_by(empresa_slug=slug, documento="52998224725").one()
             self.assertEqual(fornecedor.prefeitura_id, db.session.get(FinanceiroEmpresaPerfil, slug).prefeitura_id)
-            item = f"{legacy_list}/{fornecedor.id}"
+            item = f"{supplier_list}/{fornecedor.id}"
 
         edit_url = f"{item}/editar?empresa={slug}"
         delete_url = f"{item}/deletar?empresa={slug}"
@@ -488,7 +501,7 @@ class FinanceiroCentralTests(unittest.TestCase):
         self.login("diretor")
         self.assertEqual(self.client.get(create_url).status_code, 403)
         self.login("financeiro_admin")
-        self.assertEqual(self.client.get(f"{legacy_list}/cadastrar?empresa=inexistente").status_code, 404)
+        self.assertEqual(self.client.get(f"{supplier_list}/cadastrar?empresa=inexistente").status_code, 404)
         self.assertEqual(self.client.post(delete_url).location, saved.location)
         with self.app.app_context():
             self.assertEqual(FornecedorAgro.query.one().nome, "Fornecedor IJA")
@@ -511,7 +524,7 @@ class FinanceiroCentralTests(unittest.TestCase):
         html = self.client.get("/financeiro/empresas/ija").get_data(as_text=True)
         self.assertIn("Conciliação Bancária", html)
         self.assertNotIn('href="/financeiro/empresas/ija/configuracoes"', html)
-        self.assertNotIn('href="/agro/financeiro/categorias"', html)
+        self.assertNotIn('href="/financeiro/categorias"', html)
 
     def test_all_existing_financial_routes_reject_other_roles_before_queries(self):
         rules = [rule for rule in self.app.url_map.iter_rules() if is_financeiro_legacy_endpoint(rule.endpoint)]
@@ -534,6 +547,22 @@ class FinanceiroCentralTests(unittest.TestCase):
             self.assertEqual(response.status_code, 302)
             self.assertIn("/login", response.location)
 
+    def test_old_financial_links_redirect_with_path_arguments_and_filters(self):
+        self.login("financeiro_admin", trabalha_agro=False)
+        for old_path, new_path in (
+            ("/agro/financeiro", "/financeiro/painel"),
+            ("/agro/financeiro/entradas/42/receber", "/financeiro/entradas/42/receber"),
+            ("/agro/financeiro/relatorio-geral/excel", "/financeiro/relatorio-geral/excel"),
+            ("/agro/bancos", "/financeiro/bancos"),
+            ("/agro/caixa", "/financeiro/caixa"),
+        ):
+            filters = "?empresa=ija&q=Jo%C3%A3o&status=A&status=B"
+            with self.subTest(path=old_path):
+                response = self.client.get(old_path + filters)
+                self.assertEqual(response.status_code, 302)
+                self.assertEqual(response.location, new_path + filters)
+                self.assertEqual(response.headers["Cache-Control"], "private, no-store")
+
     def test_settings_routes_are_reserved_for_finance_admin_and_dev(self):
         self.login()
         for rule in self.app.url_map.iter_rules():
@@ -546,7 +575,7 @@ class FinanceiroCentralTests(unittest.TestCase):
             with self.subTest(role=role, trabalha_agro=work_flag):
                 self.login(role, trabalha_agro=work_flag)
                 with patch("app.modules.agro.routes.build_agro_finance_competencia_settings", return_value=[]):
-                    response = self.client.get("/agro/financeiro/configuracoes")
+                    response = self.client.get("/financeiro/configuracoes")
                 self.assertEqual(response.status_code, 200)
 
     def test_existing_accounts_and_banks_open_inside_finance_context(self):
@@ -558,7 +587,7 @@ class FinanceiroCentralTests(unittest.TestCase):
              patch("app.modules.agro.routes.build_bancos_agro_query", return_value=query):
             for role, work_flag in (("financeiro_admin", True), ("financeiro_admin", False), ("financeiro", True), ("financeiro", False), ("dev", True), ("dev", False)):
                 self.login(role, trabalha_agro=work_flag)
-                for path in ("/agro/financeiro/contas", "/agro/bancos"):
+                for path in ("/financeiro/contas", "/financeiro/bancos"):
                     with self.subTest(role=role, path=path):
                         response = self.client.get(path)
                         html = response.get_data(as_text=True)
@@ -583,11 +612,11 @@ class FinanceiroCentralTests(unittest.TestCase):
              patch("app.modules.agro.routes.db.session") as stored:
             for supplied in (None, "invalid"):
                 headers = {} if supplied is None else {"X-CSRFToken": supplied}
-                self.assertEqual(self.client.post("/agro/financeiro/categorias/cadastrar", data=form,
+                self.assertEqual(self.client.post("/financeiro/categorias/cadastrar", data=form,
                                                  headers=headers).status_code, 403)
             categories.assert_not_called()
             stored.commit.assert_not_called()
-            response = self.client.post("/agro/financeiro/categorias/cadastrar", data=form,
+            response = self.client.post("/financeiro/categorias/cadastrar", data=form,
                                         headers={"X-CSRFToken": token})
             self.assertEqual(response.status_code, 302)
             categories.assert_called_once_with("ENTRADA", "Teste", "Validação")
@@ -1080,7 +1109,11 @@ class FinanceiroCentralTests(unittest.TestCase):
     def test_views_do_not_accept_mutations(self):
         self.login()
         for path in ("/financeiro", "/financeiro/empresas/ija"):
-            self.assertEqual(self.client.post(path).status_code, 405)
+            with self.subTest(path=path):
+                response = self.client.post(path, headers={"Accept": "text/html"})
+                self.assertEqual(response.status_code, 405)
+                self.assertIn(b"Metodo nao permitido", response.data)
+                self.assertEqual(set(response.headers["Allow"].split(", ")), {"GET", "HEAD", "OPTIONS"})
 
 
 if __name__ == "__main__":

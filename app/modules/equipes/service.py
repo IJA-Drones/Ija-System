@@ -254,7 +254,7 @@ def build_equipes_query(
         else:
             query = query.filter(Equipe.regiao.ilike(regiao))
             query = query.filter(Equipe.ativa.is_(True))
-    elif tipo not in {"dev", "diretor", "admin", "visualizar", "operario", "operador", "prefeitura_admin", *VEICULOS_SUPERVISOR_USER_TYPES}:
+    elif tipo not in {"dev", "diretor", "admin", "visualizar", "cioest", "operario", "operador", "prefeitura_admin", *VEICULOS_SUPERVISOR_USER_TYPES}:
         if user_regiao:
             query = query.filter(Equipe.regiao.ilike(user_regiao))
             regiao = user_regiao

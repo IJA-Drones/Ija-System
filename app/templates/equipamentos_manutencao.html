@@ -92,7 +92,7 @@
                                     {% elif eq.tipo_equipamento == 'baterias' %}
                                         <i class="bi bi-battery-half text-warning" title="Bateria"></i>
                                     {% elif eq.tipo_equipamento == 'controles_remotos' %}
-                                        <i class="bi bi-controller text-primary" title="Controle remoto"></i>
+                                        <i class="bi bi-controller text-info" title="Controle remoto"></i>
                                     {% else %}
                                         <i class="bi bi-box text-secondary"></i>
                                     {% endif %}
@@ -111,9 +111,10 @@
                                 </td>
 
                                 <td data-label="Equipe">
-                                    {% if eq.equipe %}
+                                    {% set equipe = equipes_por_equipamento.get(eq.id) %}
+                                    {% if equipe %}
                                         <span class="badge bg-light border text-dark">
-                                            {{ eq.equipe.nome_equipe }}
+                                            {{ equipe.nome_equipe }}
                                         </span>
                                     {% else %}
                                         <span class="text-muted small">—</span>

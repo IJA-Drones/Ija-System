@@ -4,6 +4,7 @@ from flask import current_app, has_app_context
 from app.extensions import db
 from app.models import Notificacao, Usuario, Pilotos, Prefeitura
 from app.shared.access import (
+    CIOEST_USER_TYPE,
     DEV_USER_TYPE,
     DIRECTOR_USER_TYPE,
     FINANCEIRO_ADMIN_USER_TYPE,
@@ -31,6 +32,7 @@ ADMIN_USER_TYPES = (
     FINANCEIRO_ADMIN_USER_TYPE,
     FINANCEIRO_USER_TYPE,
     "covisa",
+    CIOEST_USER_TYPE,
     "sup_veiculos",
     TI_MANAGER_USER_TYPE,
     "agente_endemias",
@@ -93,6 +95,8 @@ def can_assign_ti_manager_role(actor) -> bool:
 
 
 def can_manage_admin_user(actor, usuario) -> bool:
+    if usuario.tipo_usuario == CIOEST_USER_TYPE:
+        return is_admin_global_user(actor)
     if not can_access_prefeitura(actor, getattr(usuario, "prefeitura_id", None)):
         return False
     from app.modules.gestao_ti.permissions import active_configuration, can_delegate_profile, profile_code
@@ -139,6 +143,7 @@ def build_admin_users_query(q: str, tipo: str):
                     FINANCEIRO_ADMIN_USER_TYPE,
                     FINANCEIRO_USER_TYPE,
                     TI_MANAGER_USER_TYPE,
+                    CIOEST_USER_TYPE,
                     "manutencao",
                     "ortomosaico",
                     *VEICULOS_SUPERVISOR_USER_TYPES,
@@ -173,6 +178,17 @@ def build_admin_users_query(q: str, tipo: str):
         )
 
     return query.order_by(Usuario.tipo_usuario.asc(), Usuario.nome_uvis.asc())
+
+
+def validate_cioest_prefeituras(raw_ids, prefeituras, errors):
+    from app.shared.municipality_visibility import municipality_visible
+
+    selected = set(raw_ids)
+    allowed = {str(p.id): p for p in prefeituras if p.ativa and municipality_visible(p)}
+    if not selected or not selected.issubset(allowed):
+        errors["prefeituras_cioest"] = "Selecione pelo menos uma prefeitura ativa da lista."
+        return []
+    return [prefeitura for key, prefeitura in allowed.items() if key in selected]
 
 
 def validate_new_admin_user(

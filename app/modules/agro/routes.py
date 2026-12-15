@@ -38,6 +38,7 @@ from app.models import (
     RdMapeamentoAgro,
     Usuario,
 )
+from app.modules.agro import weather as agro_weather
 from app.modules.agro.exporters import (
     build_contrato_agro_pdf,
     build_orcamento_agro_pdf,
@@ -59,6 +60,7 @@ from app.modules.agro.finance_tax_form import (
 )
 from app.shared.finance_values import IMPOSTOS, LIMITE_MONETARIO, calcular_baixa, decimal_br, total_retido, valor_monetario
 from app.modules.agro.service import (
+    AGRO_CONTRATO_FILTRO_APROVADO_SEM_OS,
     SaldoBancarioForaDoLimite,
     agro_bool_label,
     agro_finance_competencia_prefeitura_id,
@@ -91,6 +93,8 @@ from app.modules.agro.service import (
     can_user_write_agro_finance_competencia,
     get_os_agro_attachment_folder,
     get_agro_dashboard_context,
+    get_agro_equipamentos_context,
+    get_agro_equipes_context,
     get_agro_finance_dashboard_context,
     get_agro_finance_competencia_controle,
     is_financeiro_agro_only_user,
@@ -138,6 +142,20 @@ AGRO_SERVICO_OPTIONS = (
 
 AGRO_CONTRATO_STATUS_OPTIONS = ContratoAgro.STATUS_OPTIONS
 AGRO_OS_STATUS_OPTIONS = OrdemServicoAgro.STATUS_OPTIONS
+AGRO_OS_NUMERIC_FIELDS = (
+    "altura_voo_m",
+    "largura_faixa_m",
+    "temperatura_min_c",
+    "temperatura_max_c",
+    "umidade_min_pct",
+    "umidade_max_pct",
+    "vento_min_kmh",
+    "vento_max_kmh",
+    "area_total_ha",
+    "total_calda_l",
+    "media_aplicada_l_ha",
+    "taxa_aplicacao_l_ha",
+)
 AGRO_RD_MAPEAMENTO_STATUS_OPTIONS = RdMapeamentoAgro.STATUS_OPTIONS
 AGRO_RD_MAPEAMENTO_RESPOSTA_OPTIONS = RdMapeamentoAgro.RESPOSTA_OPTIONS
 AGRO_FINANCEIRO_STATUS_OPTIONS = FinanceiroAgro.STATUS_OPTIONS
@@ -311,6 +329,12 @@ def _require_agro_edit():
         abort(403)
 
 
+def _can_enviar_agro_os(method="GET"):
+    return getattr(current_user, "tipo_usuario", None) != "piloto_agro" and can_access_endpoint(
+        current_user, "main.agro_os_enviar", method, legacy=can_edit_agro_panel(current_user),
+    )
+
+
 def _require_agro_finance_edit():
     if not route_access(current_user, can_edit_agro_finance_panel(current_user)):
         abort(403)
@@ -442,8 +466,10 @@ def _get_orcamento_agro_or_404(orcamento_id: int):
     return query.filter(OrcamentoAgro.id == orcamento_id).first_or_404()
 
 
-def _get_contrato_agro_or_404(contrato_id: int):
+def _get_contrato_agro_or_404(contrato_id: int, *, bloquear=False):
     query = apply_prefeitura_scope(ContratoAgro.query, current_user, ContratoAgro.prefeitura_id)
+    if bloquear:
+        query = query.with_for_update(of=ContratoAgro)
     return query.filter(ContratoAgro.id == contrato_id).first_or_404()
 
 
@@ -545,8 +571,11 @@ def _build_piloto_agro_contratos_query(piloto, q: str = ""):
     return query.order_by(ContratoAgro.atualizado_em.desc(), ContratoAgro.id.desc())
 
 
-def _get_contrato_agro_for_piloto_or_404(contrato_id: int, piloto):
-    return _build_piloto_agro_contratos_query(piloto).filter(ContratoAgro.id == contrato_id).first_or_404()
+def _get_contrato_agro_for_piloto_or_404(contrato_id: int, piloto, *, bloquear=False):
+    query = _build_piloto_agro_contratos_query(piloto)
+    if bloquear:
+        query = query.with_for_update(of=ContratoAgro)
+    return query.filter(ContratoAgro.id == contrato_id).first_or_404()
 
 
 def _build_piloto_agro_ordens_servico_query(piloto, q: str = "", status: str = ""):
@@ -702,6 +731,7 @@ def _build_os_agro_form_context(
         "modo": modo,
         "contrato": contrato,
         "ordem_servico": ordem_servico,
+        "area_os": _build_agro_os_area_summary(contrato, excluir_os=ordem_servico),
         "form": form,
         "errors": errors,
         "equipes": equipes,
@@ -3322,12 +3352,36 @@ def _build_contrato_agro_draft(orcamento):
 
 
 def _build_os_agro_identificador():
-    return f"AGRO-{datetime.now().strftime('%Y%m%d%H%M%S')}"
+    return f"AGRO-{datetime.now():%Y%m%d%H%M%S}-{uuid.uuid4().hex[:24].upper()}"
 
 
-def _build_os_agro_area_total_from_contrato(contrato):
-    area_contratada = _parse_area_contratada_decimal(getattr(contrato, "area_contratada", None))
-    return _format_decimal_br_value(area_contratada) if area_contratada is not None else ""
+def _build_agro_os_area_summary(contrato, *, excluir_os=None):
+    contratada = _parse_area_contratada_decimal(contrato.area_contratada)
+    concluida = sum(
+        (
+            ordem.area_total_ha
+            for ordem in contrato.ordens_servico
+            if ordem is not excluir_os
+            and ordem.status == OrdemServicoAgro.STATUS_CONCLUIDA
+            and ordem.area_total_ha is not None
+        ),
+        Decimal("0"),
+    )
+    saldo = None
+    if contratada is not None:
+        contratada = Decimal(f"{contratada:.2f}")
+        saldo = max(contratada - concluida, Decimal("0"))
+    return {
+        "contratada": _format_decimal_br_value(contratada),
+        "concluida": _format_decimal_br_value(concluida),
+        "saldo": _format_decimal_br_value(saldo),
+        "pode_enviar": (
+            contrato.status == ContratoAgro.STATUS_APROVADO
+            and contrato.equipe is not None
+            and contrato.equipe.ativa
+            and saldo != 0
+        ),
+    }
 
 
 def _build_equipamento_agro_meta(equipamento):
@@ -3384,7 +3438,7 @@ def _build_os_agro_defaults(contrato):
         "umidade_max_pct": "",
         "vento_min_kmh": "",
         "vento_max_kmh": "",
-        "area_total_ha": _build_os_agro_area_total_from_contrato(contrato),
+        "area_total_ha": "",
         "total_calda_l": "",
         "media_aplicada_l_ha": "",
         "taxa_aplicacao_l_ha": "",
@@ -3487,12 +3541,13 @@ def _validate_os_agro_form(form, equipes, equipamentos, *, ordem_atual=None):
 
     if not form["identificador_os"]:
         errors["identificador_os"] = "Informe o identificador da OS Agro."
+    elif len(form["identificador_os"]) > 50:
+        errors["identificador_os"] = "Informe um identificador com até 50 caracteres."
     else:
         query = OrdemServicoAgro.query.filter(db.func.lower(OrdemServicoAgro.identificador_os) == form["identificador_os"].lower())
-        query = apply_prefeitura_scope(query, current_user, OrdemServicoAgro.prefeitura_id)
         if ordem_atual is not None:
             query = query.filter(OrdemServicoAgro.id != ordem_atual.id)
-        if query.first():
+        if query.with_entities(OrdemServicoAgro.id).first():
             errors["identificador_os"] = "Ja existe uma OS Agro com esse identificador."
 
     if not form["cliente_nome"]:
@@ -3541,24 +3596,28 @@ def _validate_os_agro_form(form, equipes, equipamentos, *, ordem_atual=None):
             errors["drone_mapeamento_id"] = "O drone de mapeamento precisa pertencer a equipe selecionada."
 
     numeric_fields = {}
-    for field_name in (
-        "altura_voo_m",
-        "largura_faixa_m",
-        "temperatura_min_c",
-        "temperatura_max_c",
-        "umidade_min_pct",
-        "umidade_max_pct",
-        "vento_min_kmh",
-        "vento_max_kmh",
-        "area_total_ha",
-        "total_calda_l",
-        "media_aplicada_l_ha",
-        "taxa_aplicacao_l_ha",
-    ):
+    for field_name in AGRO_OS_NUMERIC_FIELDS:
         value = _parse_decimal_input(form[field_name])
         if form[field_name] and value is None:
             errors[field_name] = "Informe um valor numerico valido."
         numeric_fields[field_name] = value
+
+    area = numeric_fields["area_total_ha"]
+    if form["area_total_ha"] and (
+        not re.fullmatch(r"[0-9][0-9.,]*", form["area_total_ha"])
+        or (area is not None and area >= Decimal("9999999999.995"))
+    ):
+        errors["area_total_ha"] = "Informe uma área aplicada válida em hectares."
+    elif (
+        form["status"] == OrdemServicoAgro.STATUS_CONCLUIDA
+        and (area is None or area < Decimal("0.005"))
+        and not (
+            ordem_atual is not None
+            and ordem_atual.status == OrdemServicoAgro.STATUS_CONCLUIDA
+            and area == ordem_atual.area_total_ha
+        )
+    ):
+        errors.setdefault("area_total_ha", "Informe a área aplicada para concluir a OS.")
 
     if form["uf_operacao"] and len(form["uf_operacao"]) != 2:
         errors["uf_operacao"] = "UF deve ter 2 letras."
@@ -4033,10 +4092,18 @@ def register_routes(bp):
             return redirect(url_for(first_allowed_screen_endpoint(current_user, "agro") or "main.inicio"))
         if is_financeiro_agro_only_user(current_user):
             return redirect(url_for("main.financeiro_empresa", empresa_slug="ija"))
+        if request.args.get("painel") == "previsao":
+            return agro_weather.forecast_response(current_user)
         context = get_agro_dashboard_context(current_user)
-        return render_template("admin_agro.html", **context)
+        return render_template(
+            "admin_agro.html",
+            **context,
+            usuario_painel=_current_user_display_name(),
+            cidades_previsao=agro_weather.forecast_cities(current_user),
+        )
 
     @bp.route("/agro/financeiro", endpoint="agro_financeiro_dashboard")
+    @bp.route("/financeiro/painel", endpoint="agro_financeiro_dashboard")
     @login_required
     def agro_financeiro_dashboard():
         _require_agro_access()
@@ -4044,6 +4111,7 @@ def register_routes(bp):
         return render_template("agro_financeiro_dashboard.html", **context)
 
     @bp.route("/agro/financeiro/categorias", methods=["GET"], endpoint="agro_financeiro_categorias_listar")
+    @bp.route("/financeiro/categorias", methods=["GET"], endpoint="agro_financeiro_categorias_listar")
     @login_required
     def agro_financeiro_categorias_listar():
         _require_agro_access()
@@ -4098,6 +4166,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/financeiro/categorias/cadastrar", methods=["GET", "POST"], endpoint="agro_financeiro_categoria_nova")
+    @bp.route("/financeiro/categorias/cadastrar", methods=["GET", "POST"], endpoint="agro_financeiro_categoria_nova")
     @login_required
     def agro_financeiro_categoria_nova():
         _require_agro_access()
@@ -4136,6 +4205,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/financeiro/categorias/<int:subcategoria_id>/editar", methods=["GET", "POST"], endpoint="agro_financeiro_categoria_editar")
+    @bp.route("/financeiro/categorias/<int:subcategoria_id>/editar", methods=["GET", "POST"], endpoint="agro_financeiro_categoria_editar")
     @login_required
     def agro_financeiro_categoria_editar(subcategoria_id):
         _require_agro_access()
@@ -4202,6 +4272,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/financeiro/categorias/<int:subcategoria_id>/alternar", methods=["POST"], endpoint="agro_financeiro_categoria_alternar")
+    @bp.route("/financeiro/categorias/<int:subcategoria_id>/alternar", methods=["POST"], endpoint="agro_financeiro_categoria_alternar")
     @login_required
     def agro_financeiro_categoria_alternar(subcategoria_id):
         _require_agro_access()
@@ -4222,6 +4293,7 @@ def register_routes(bp):
         return _redirect_back_to_agro("main.agro_financeiro_categorias_listar")
 
     @bp.route("/agro/bancos", methods=["GET"], endpoint="agro_bancos_listar")
+    @bp.route("/financeiro/bancos", methods=["GET"], endpoint="agro_bancos_listar")
     @login_required
     def agro_bancos_listar():
         _require_agro_access()
@@ -4240,6 +4312,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/bancos/conciliacao", methods=["GET"], endpoint="agro_bancos_conciliacao")
+    @bp.route("/financeiro/bancos/conciliacao", methods=["GET"], endpoint="agro_bancos_conciliacao")
     @login_required
     def agro_bancos_conciliacao():
         _require_agro_access()
@@ -4345,6 +4418,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/bancos/cadastrar", methods=["GET", "POST"], endpoint="agro_banco_novo")
+    @bp.route("/financeiro/bancos/cadastrar", methods=["GET", "POST"], endpoint="agro_banco_novo")
     @login_required
     def agro_banco_novo():
         _require_agro_finance_edit()
@@ -4392,6 +4466,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/bancos/<int:banco_id>/editar", methods=["GET", "POST"], endpoint="agro_banco_editar")
+    @bp.route("/financeiro/bancos/<int:banco_id>/editar", methods=["GET", "POST"], endpoint="agro_banco_editar")
     @login_required
     def agro_banco_editar(banco_id):
         _require_agro_finance_edit()
@@ -4433,6 +4508,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/bancos/<int:banco_id>/deletar", methods=["POST"], endpoint="agro_banco_deletar")
+    @bp.route("/financeiro/bancos/<int:banco_id>/deletar", methods=["POST"], endpoint="agro_banco_deletar")
     @login_required
     def agro_banco_deletar(banco_id):
         _require_agro_finance_edit()
@@ -4448,6 +4524,7 @@ def register_routes(bp):
         return _redirect_back_to_agro("main.agro_bancos_listar")
 
     @bp.route("/agro/relatorios/fluxo-caixa/excel", methods=["GET"], endpoint="agro_fluxo_caixa_exportar_excel")
+    @bp.route("/financeiro/relatorios/fluxo-caixa/excel", methods=["GET"], endpoint="agro_fluxo_caixa_exportar_excel")
     @login_required
     def agro_fluxo_caixa_exportar_excel():
         _require_agro_access()
@@ -4615,7 +4692,8 @@ def register_routes(bp):
         flash("Cliente removido com sucesso.", "success")
         return _redirect_clientes_agro()
 
-    @bp.route("/agro/fornecedores", methods=["GET"], endpoint="agro_fornecedores_listar")
+    @bp.route("/financeiro/fornecedores", methods=["GET"], defaults={"_financeiro": True}, endpoint="agro_fornecedores_listar")
+    @bp.route("/agro/fornecedores", methods=["GET"], defaults={"_financeiro": False}, endpoint="agro_fornecedores_listar")
     @login_required
     def agro_fornecedores_listar():
         _require_agro_access()
@@ -4640,7 +4718,8 @@ def register_routes(bp):
             is_editable=can_edit_agro_fornecedores(current_user),
         )
 
-    @bp.route("/agro/fornecedores/cadastrar", methods=["GET", "POST"], endpoint="agro_fornecedor_novo")
+    @bp.route("/financeiro/fornecedores/cadastrar", methods=["GET", "POST"], defaults={"_financeiro": True}, endpoint="agro_fornecedor_novo")
+    @bp.route("/agro/fornecedores/cadastrar", methods=["GET", "POST"], defaults={"_financeiro": False}, endpoint="agro_fornecedor_novo")
     @login_required
     def agro_fornecedor_novo():
         _require_agro_fornecedor_edit()
@@ -4675,7 +4754,8 @@ def register_routes(bp):
 
         return render_template("agro_fornecedor_form.html", form=form, errors=errors, modo="novo")
 
-    @bp.route("/agro/fornecedores/<int:fornecedor_id>/editar", methods=["GET", "POST"], endpoint="agro_fornecedor_editar")
+    @bp.route("/financeiro/fornecedores/<int:fornecedor_id>/editar", methods=["GET", "POST"], defaults={"_financeiro": True}, endpoint="agro_fornecedor_editar")
+    @bp.route("/agro/fornecedores/<int:fornecedor_id>/editar", methods=["GET", "POST"], defaults={"_financeiro": False}, endpoint="agro_fornecedor_editar")
     @login_required
     def agro_fornecedor_editar(fornecedor_id):
         _require_agro_fornecedor_edit()
@@ -4726,7 +4806,8 @@ def register_routes(bp):
         }
         return render_template("agro_fornecedor_form.html", form=form, errors=errors, modo="editar", fornecedor=fornecedor)
 
-    @bp.route("/agro/fornecedores/<int:fornecedor_id>/deletar", methods=["POST"], endpoint="agro_fornecedor_deletar")
+    @bp.route("/financeiro/fornecedores/<int:fornecedor_id>/deletar", methods=["POST"], defaults={"_financeiro": True}, endpoint="agro_fornecedor_deletar")
+    @bp.route("/agro/fornecedores/<int:fornecedor_id>/deletar", methods=["POST"], defaults={"_financeiro": False}, endpoint="agro_fornecedor_deletar")
     @login_required
     def agro_fornecedor_deletar(fornecedor_id):
         _require_agro_fornecedor_edit()
@@ -4748,11 +4829,21 @@ def register_routes(bp):
 
         q = (request.args.get("q") or "").strip()
         cliente_id = request.args.get("cliente_id", type=int)
+        referencia_manual = request.args.get("referencia_manual", type=int)
+        if request.args.get("referencia_manual") and not (referencia_manual and 0 < referencia_manual <= 2**31 - 1):
+            abort(400, description="Referência de orçamento inválida.")
         mapeamento = (request.args.get("mapeamento") or "").strip().upper()
+        criacao_inicio = _parse_agro_report_date(request.args.get("criacao_inicio"))
+        criacao_fim = _parse_agro_report_date(request.args.get("criacao_fim"))
+        if criacao_inicio and criacao_fim and criacao_inicio > criacao_fim:
+            criacao_inicio, criacao_fim = criacao_fim, criacao_inicio
         page = request.args.get("page", 1, type=int)
         per_page = 12
 
-        query = build_orcamentos_agro_query(current_user, q=q, cliente_id=cliente_id, mapeamento=mapeamento)
+        query = build_orcamentos_agro_query(
+            current_user, q=q, cliente_id=cliente_id, mapeamento=mapeamento,
+            criacao_inicio=criacao_inicio, criacao_fim=criacao_fim, referencia_manual=referencia_manual,
+        )
         total = query.count()
         total_pages = max(1, math.ceil(total / per_page))
         page = min(max(1, page), total_pages)
@@ -4767,7 +4858,10 @@ def register_routes(bp):
             filters={
                 "q": q,
                 "cliente_id": cliente_id,
+                "referencia_manual": referencia_manual,
                 "mapeamento": mapeamento,
+                "criacao_inicio": criacao_inicio.isoformat() if criacao_inicio else "",
+                "criacao_fim": criacao_fim.isoformat() if criacao_fim else "",
                 "page": page,
                 "total": total,
                 "total_pages": total_pages,
@@ -5406,7 +5500,8 @@ def register_routes(bp):
 
         q = (request.args.get("q") or "").strip()
         status = (request.args.get("status") or "").strip().upper()
-        if status and status not in AGRO_CONTRATO_STATUS_OPTIONS:
+        status_options = (*AGRO_CONTRATO_STATUS_OPTIONS, AGRO_CONTRATO_FILTRO_APROVADO_SEM_OS)
+        if status not in status_options:
             status = ""
 
         equipe_id = request.args.get("equipe_id", type=int)
@@ -5434,7 +5529,8 @@ def register_routes(bp):
                 "total_pages": total_pages,
             },
             pagination_args=_query_args_without_page(),
-            status_options=AGRO_CONTRATO_STATUS_OPTIONS,
+            status_options=status_options,
+            filtro_contratos_aprovados_sem_os=AGRO_CONTRATO_FILTRO_APROVADO_SEM_OS,
             is_editable=can_edit_agro_panel(current_user),
             can_edit_payment_receipts=can_edit_agro_panel(current_user) or can_edit_agro_finance_panel(current_user),
             is_admin_agro=is_admin_global_user(current_user) and can_access_agro_panel(current_user),
@@ -5442,6 +5538,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/contratos/comprovantes", methods=["GET"], endpoint="agro_contratos_comprovantes")
+    @bp.route("/financeiro/contratos/comprovantes", methods=["GET"], endpoint="agro_contratos_comprovantes")
     @login_required
     def agro_contratos_comprovantes():
         _require_agro_access()
@@ -5473,6 +5570,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/financeiro/contas", methods=["GET"], endpoint="agro_financeiro_contas")
+    @bp.route("/financeiro/contas", methods=["GET"], endpoint="agro_financeiro_contas")
     @login_required
     def agro_financeiro_contas():
         _require_agro_access()
@@ -5491,6 +5589,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/financeiro/relatorio-geral", methods=["GET"], endpoint="agro_relatorio_contas_geral")
+    @bp.route("/financeiro/relatorio-geral", methods=["GET"], endpoint="agro_relatorio_contas_geral")
     @login_required
     def agro_relatorio_contas_geral():
         _require_agro_access()
@@ -5515,6 +5614,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/financeiro/relatorio-geral/excel", methods=["GET"], endpoint="agro_relatorio_contas_geral_excel")
+    @bp.route("/financeiro/relatorio-geral/excel", methods=["GET"], endpoint="agro_relatorio_contas_geral_excel")
     @login_required
     def agro_relatorio_contas_geral_excel():
         _require_agro_access()
@@ -5534,6 +5634,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/financeiro/relatorio-geral/pdf", methods=["GET"], endpoint="agro_relatorio_contas_geral_pdf")
+    @bp.route("/financeiro/relatorio-geral/pdf", methods=["GET"], endpoint="agro_relatorio_contas_geral_pdf")
     @login_required
     def agro_relatorio_contas_geral_pdf():
         _require_agro_access()
@@ -5553,6 +5654,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/financeiro/contas-receber", methods=["GET"], endpoint="agro_contas_receber_listar")
+    @bp.route("/financeiro/contas-receber", methods=["GET"], endpoint="agro_contas_receber_listar")
     @login_required
     def agro_contas_receber_listar():
         _require_agro_access()
@@ -5599,6 +5701,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/financeiro/contas-pagar", methods=["GET"], endpoint="agro_contas_pagar_listar")
+    @bp.route("/financeiro/contas-pagar", methods=["GET"], endpoint="agro_contas_pagar_listar")
     @login_required
     def agro_contas_pagar_listar():
         _require_agro_access()
@@ -5642,7 +5745,7 @@ def register_routes(bp):
             can_manage_competencias=can_manage_agro_finance_settings(current_user),
         )
 
-    @bp.route("/agro/financeiro", methods=["GET"], endpoint="agro_financeiro_listar")
+    @bp.route("/financeiro/lancamentos", methods=["GET"], endpoint="agro_financeiro_listar")
     @login_required
     def agro_financeiro_listar():
         _require_agro_access()
@@ -5686,6 +5789,7 @@ def register_routes(bp):
         )
 
     @bp.get("/agro/financeiro/competencias/consultar", endpoint="agro_financeiro_competencias_consultar")
+    @bp.get("/financeiro/competencias/consultar", endpoint="agro_financeiro_competencias_consultar")
     @login_required
     def agro_financeiro_competencias_consultar():
         _require_agro_finance_edit()
@@ -5704,6 +5808,7 @@ def register_routes(bp):
         return jsonify(hoje=date.today().isoformat(), competencias=liberadas)
 
     @bp.route("/agro/financeiro/configuracoes", methods=["GET"], endpoint="agro_financeiro_configuracoes")
+    @bp.route("/financeiro/configuracoes", methods=["GET"], endpoint="agro_financeiro_configuracoes")
     @login_required
     def agro_financeiro_configuracoes():
         _require_agro_access()
@@ -5722,6 +5827,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/financeiro/configuracoes", methods=["POST"], endpoint="agro_financeiro_configuracoes_salvar")
+    @bp.route("/financeiro/configuracoes", methods=["POST"], endpoint="agro_financeiro_configuracoes_salvar")
     @login_required
     def agro_financeiro_configuracoes_salvar():
         _require_agro_access()
@@ -5756,6 +5862,7 @@ def register_routes(bp):
         return redirect(url_for("main.agro_financeiro_configuracoes", secao="competencias"))
 
     @bp.route("/agro/financeiro/cadastrar", methods=["GET", "POST"], endpoint="agro_financeiro_novo")
+    @bp.route("/financeiro/cadastrar", methods=["GET", "POST"], endpoint="agro_financeiro_novo")
     @login_required
     def agro_financeiro_novo():
         _require_agro_finance_edit()
@@ -5878,6 +5985,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/financeiro/<int:lancamento_id>/editar", methods=["GET", "POST"], endpoint="agro_financeiro_editar")
+    @bp.route("/financeiro/<int:lancamento_id>/editar", methods=["GET", "POST"], endpoint="agro_financeiro_editar")
     @login_required
     def agro_financeiro_editar(lancamento_id):
         _require_agro_finance_edit()
@@ -6008,6 +6116,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/financeiro/<int:lancamento_id>/receber", methods=["GET", "POST"], endpoint="agro_financeiro_receber_os_concluida")
+    @bp.route("/financeiro/<int:lancamento_id>/receber", methods=["GET", "POST"], endpoint="agro_financeiro_receber_os_concluida")
     @login_required
     def agro_financeiro_receber_os_concluida(lancamento_id):
         if request.method == "POST":
@@ -6084,6 +6193,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/financeiro/<int:lancamento_id>/deletar", methods=["POST"], endpoint="agro_financeiro_deletar")
+    @bp.route("/financeiro/<int:lancamento_id>/deletar", methods=["POST"], endpoint="agro_financeiro_deletar")
     @login_required
     def agro_financeiro_deletar(lancamento_id):
         _require_agro_finance_edit()
@@ -6110,7 +6220,11 @@ def register_routes(bp):
 
     @bp.route("/agro/financeiro/entradas/<int:lancamento_id>/receber", methods=["GET", "POST"],
               endpoint="agro_financeiro_entrada_receber")
+    @bp.route("/financeiro/entradas/<int:lancamento_id>/receber", methods=["GET", "POST"],
+              endpoint="agro_financeiro_entrada_receber")
     @bp.route("/agro/financeiro/saidas/<int:lancamento_id>/pagar", methods=["GET", "POST"],
+              endpoint="agro_financeiro_saida_pagar")
+    @bp.route("/financeiro/saidas/<int:lancamento_id>/pagar", methods=["GET", "POST"],
               endpoint="agro_financeiro_saida_pagar")
     @login_required
     def agro_financeiro_baixar_manual(lancamento_id):
@@ -6183,6 +6297,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/financeiro/entradas", methods=["GET"], endpoint="agro_financeiro_entrada_listar")
+    @bp.route("/financeiro/entradas", methods=["GET"], endpoint="agro_financeiro_entrada_listar")
     @login_required
     def agro_financeiro_entrada_listar():
         _require_agro_access()
@@ -6210,6 +6325,7 @@ def register_routes(bp):
         return redirect(url_for("main.agro_contas_receber_listar", **redirect_args))
 
     @bp.route("/agro/financeiro/entradas/cadastrar", methods=["GET", "POST"], endpoint="agro_financeiro_entrada_novo")
+    @bp.route("/financeiro/entradas/cadastrar", methods=["GET", "POST"], endpoint="agro_financeiro_entrada_novo")
     @login_required
     def agro_financeiro_entrada_novo():
         _require_agro_finance_edit()
@@ -6335,6 +6451,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/financeiro/entradas/<int:lancamento_id>/editar", methods=["GET", "POST"], endpoint="agro_financeiro_entrada_editar")
+    @bp.route("/financeiro/entradas/<int:lancamento_id>/editar", methods=["GET", "POST"], endpoint="agro_financeiro_entrada_editar")
     @login_required
     def agro_financeiro_entrada_editar(lancamento_id):
         _require_agro_finance_edit()
@@ -6442,6 +6559,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/financeiro/entradas/<int:lancamento_id>/deletar", methods=["POST"], endpoint="agro_financeiro_entrada_deletar")
+    @bp.route("/financeiro/entradas/<int:lancamento_id>/deletar", methods=["POST"], endpoint="agro_financeiro_entrada_deletar")
     @login_required
     def agro_financeiro_entrada_deletar(lancamento_id):
         _require_agro_finance_edit()
@@ -6470,6 +6588,7 @@ def register_routes(bp):
         return _redirect_back_to_agro("main.agro_contas_receber_listar")
 
     @bp.route("/agro/financeiro/saidas", methods=["GET"], endpoint="agro_financeiro_saida_listar")
+    @bp.route("/financeiro/saidas", methods=["GET"], endpoint="agro_financeiro_saida_listar")
     @login_required
     def agro_financeiro_saida_listar():
         _require_agro_access()
@@ -6500,6 +6619,7 @@ def register_routes(bp):
         return redirect(url_for("main.agro_contas_pagar_listar", **redirect_args))
 
     @bp.route("/agro/financeiro/saidas/cadastrar", methods=["GET", "POST"], endpoint="agro_financeiro_saida_novo")
+    @bp.route("/financeiro/saidas/cadastrar", methods=["GET", "POST"], endpoint="agro_financeiro_saida_novo")
     @login_required
     def agro_financeiro_saida_novo():
         _require_agro_finance_edit()
@@ -6636,6 +6756,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/financeiro/saidas/<int:lancamento_id>/editar", methods=["GET", "POST"], endpoint="agro_financeiro_saida_editar")
+    @bp.route("/financeiro/saidas/<int:lancamento_id>/editar", methods=["GET", "POST"], endpoint="agro_financeiro_saida_editar")
     @login_required
     def agro_financeiro_saida_editar(lancamento_id):
         _require_agro_finance_edit()
@@ -6755,6 +6876,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/financeiro/saidas/<int:lancamento_id>/deletar", methods=["POST"], endpoint="agro_financeiro_saida_deletar")
+    @bp.route("/financeiro/saidas/<int:lancamento_id>/deletar", methods=["POST"], endpoint="agro_financeiro_saida_deletar")
     @login_required
     def agro_financeiro_saida_deletar(lancamento_id):
         _require_agro_finance_edit()
@@ -6783,6 +6905,7 @@ def register_routes(bp):
         return _redirect_back_to_agro("main.agro_contas_pagar_listar")
 
     @bp.route("/agro/caixa", methods=["GET"], endpoint="agro_caixa_diario")
+    @bp.route("/financeiro/caixa", methods=["GET"], endpoint="agro_caixa_diario")
     @login_required
     def agro_caixa_diario():
         _require_agro_access()
@@ -6801,6 +6924,7 @@ def register_routes(bp):
         )
 
     @bp.route("/agro/caixa/abrir", methods=["POST"], endpoint="agro_caixa_abrir")
+    @bp.route("/financeiro/caixa/abrir", methods=["POST"], endpoint="agro_caixa_abrir")
     @login_required
     def agro_caixa_abrir():
         _require_agro_finance_edit()
@@ -6852,6 +6976,7 @@ def register_routes(bp):
         return redirect(url_for("main.agro_caixa_diario", data_caixa=data_caixa.isoformat()))
 
     @bp.route("/agro/caixa/<int:caixa_id>/ajustar-saldo", methods=["POST"], endpoint="agro_caixa_ajustar_saldo")
+    @bp.route("/financeiro/caixa/<int:caixa_id>/ajustar-saldo", methods=["POST"], endpoint="agro_caixa_ajustar_saldo")
     @login_required
     def agro_caixa_ajustar_saldo(caixa_id):
         # Exige tanto administração financeira quanto operação do caixa.
@@ -6897,6 +7022,7 @@ def register_routes(bp):
         return redirect(destino)
 
     @bp.route("/agro/caixa/fechar", methods=["POST"], endpoint="agro_caixa_fechar")
+    @bp.route("/financeiro/caixa/fechar", methods=["POST"], endpoint="agro_caixa_fechar")
     @login_required
     def agro_caixa_fechar():
         _require_agro_finance_edit()
@@ -6943,6 +7069,8 @@ def register_routes(bp):
             filters={"q": q, "equipe_id": equipe_id, "total": len(contratos)},
             status_options=AGRO_CONTRATO_STATUS_OPTIONS,
             can_edit_payment_receipts=can_edit_agro_panel(current_user) or can_edit_agro_finance_panel(current_user),
+            areas_os={contrato.id: _build_agro_os_area_summary(contrato) for contrato in contratos},
+            can_enviar_os=_can_enviar_agro_os(),
         )
 
     @bp.route("/agro/contratos/<int:contrato_id>/template", methods=["POST"], endpoint="agro_contrato_template_salvar")
@@ -6982,28 +7110,32 @@ def register_routes(bp):
         flash("Contrato agro removido com sucesso.", "success")
         return _redirect_back_to_agro("main.agro_contratos_template")
 
-    @bp.route("/agro/contratos/<int:contrato_id>/comprovante-pagamento", methods=["POST"], endpoint="agro_contrato_comprovante_pagamento_upload")
+    @bp.route("/financeiro/contratos/<int:contrato_id>/comprovante-pagamento", methods=["POST"], defaults={"_financeiro": True}, endpoint="agro_contrato_comprovante_pagamento_upload")
+    @bp.route("/agro/contratos/<int:contrato_id>/comprovante-pagamento", methods=["POST"], defaults={"_financeiro": False}, endpoint="agro_contrato_comprovante_pagamento_upload")
     @login_required
     def agro_contrato_comprovante_pagamento_upload(contrato_id):
         _require_agro_payment_receipt_edit()
         contrato = _get_contrato_agro_or_404(contrato_id)
         uploaded_file = request.files.get("comprovante_pagamento")
+        destino = ("main.agro_contratos_comprovantes" if g.get("financeiro_empresa")
+                   else "main.agro_contratos_template")
 
         try:
             saved_name = save_contrato_payment_receipt(contrato, uploaded_file)
         except ValueError as exc:
             flash(str(exc), "warning")
-            return _redirect_back_to_agro("main.agro_contratos_template")
+            return _redirect_back_to_agro(destino)
 
         if not saved_name:
             flash("Selecione um comprovante de pagamento em PDF, JPG, JPEG ou JFIF.", "warning")
-            return _redirect_back_to_agro("main.agro_contratos_template")
+            return _redirect_back_to_agro(destino)
 
         db.session.commit()
         flash("Comprovante de pagamento enviado com sucesso.", "success")
-        return _redirect_back_to_agro("main.agro_contratos_template")
+        return _redirect_back_to_agro(destino)
 
-    @bp.route("/agro/contratos/<int:contrato_id>/comprovante-pagamento", methods=["GET"], endpoint="agro_contrato_comprovante_pagamento")
+    @bp.route("/financeiro/contratos/<int:contrato_id>/comprovante-pagamento", methods=["GET"], defaults={"_financeiro": True}, endpoint="agro_contrato_comprovante_pagamento")
+    @bp.route("/agro/contratos/<int:contrato_id>/comprovante-pagamento", methods=["GET"], defaults={"_financeiro": False}, endpoint="agro_contrato_comprovante_pagamento")
     @login_required
     def agro_contrato_comprovante_pagamento(contrato_id):
         _require_agro_access()
@@ -7020,20 +7152,24 @@ def register_routes(bp):
                 abort(404)
         return send_from_directory(upload_folder, rel, as_attachment=False, download_name=download_name)
 
-    @bp.route("/agro/contratos/<int:contrato_id>/comprovante-pagamento/remover", methods=["POST"], endpoint="agro_contrato_comprovante_pagamento_remover")
+    @bp.route("/financeiro/contratos/<int:contrato_id>/comprovante-pagamento/remover", methods=["POST"], defaults={"_financeiro": True}, endpoint="agro_contrato_comprovante_pagamento_remover")
+    @bp.route("/agro/contratos/<int:contrato_id>/comprovante-pagamento/remover", methods=["POST"], defaults={"_financeiro": False}, endpoint="agro_contrato_comprovante_pagamento_remover")
     @login_required
     def agro_contrato_comprovante_pagamento_remover(contrato_id):
         _require_agro_payment_receipt_edit()
         contrato = _get_contrato_agro_or_404(contrato_id)
+        destino = ("main.agro_contratos_comprovantes" if g.get("financeiro_empresa")
+                   else "main.agro_contratos_template")
         if not contrato.comprovante_pagamento_path:
             flash("Este contrato ainda nao possui comprovante de pagamento.", "info")
-            return _redirect_back_to_agro("main.agro_contratos_template")
+            return _redirect_back_to_agro(destino)
 
         remove_contrato_payment_receipt(contrato, commit=True)
         flash("Comprovante de pagamento removido com sucesso.", "success")
-        return _redirect_back_to_agro("main.agro_contratos_template")
+        return _redirect_back_to_agro(destino)
 
-    @bp.route("/agro/orcamentos/<int:orcamento_id>/anexo", endpoint="agro_orcamento_anexo")
+    @bp.route("/financeiro/orcamentos/<int:orcamento_id>/anexo", defaults={"_financeiro": True}, endpoint="agro_orcamento_anexo")
+    @bp.route("/agro/orcamentos/<int:orcamento_id>/anexo", defaults={"_financeiro": False}, endpoint="agro_orcamento_anexo")
     @login_required
     def agro_orcamento_anexo(orcamento_id):
         _require_agro_access()
@@ -7044,7 +7180,8 @@ def register_routes(bp):
             abort(404)
         return send_from_directory(upload_folder, rel, as_attachment=False, download_name=download_name)
 
-    @bp.route("/agro/orcamentos/<int:orcamento_id>/pdf", endpoint="agro_orcamento_pdf")
+    @bp.route("/financeiro/orcamentos/<int:orcamento_id>/pdf", defaults={"_financeiro": True}, endpoint="agro_orcamento_pdf")
+    @bp.route("/agro/orcamentos/<int:orcamento_id>/pdf", defaults={"_financeiro": False}, endpoint="agro_orcamento_pdf")
     @login_required
     def agro_orcamento_pdf(orcamento_id):
         _require_agro_access()
@@ -7060,7 +7197,8 @@ def register_routes(bp):
         filename = f"orcamento_agro_{orcamento.id}.pdf"
         return send_file(pdf, mimetype="application/pdf", as_attachment=False, download_name=filename)
 
-    @bp.route("/agro/orcamentos/<int:orcamento_id>/contrato/pdf", endpoint="agro_contrato_pdf")
+    @bp.route("/financeiro/orcamentos/<int:orcamento_id>/contrato/pdf", defaults={"_financeiro": True}, endpoint="agro_contrato_pdf")
+    @bp.route("/agro/orcamentos/<int:orcamento_id>/contrato/pdf", defaults={"_financeiro": False}, endpoint="agro_contrato_pdf")
     @login_required
     def agro_contrato_pdf(orcamento_id):
         _require_agro_access()
@@ -7109,7 +7247,8 @@ def register_routes(bp):
             q=q,
             status=status if status in AGRO_OS_STATUS_OPTIONS else "",
             equipe_id=equipe_id,
-        ).all()
+        ).options(joinedload(OrdemServicoAgro.contrato).selectinload(ContratoAgro.ordens_servico)).all()
+        contratos = {ordem.contrato_agro_id: ordem.contrato for ordem in ordens_servico}
 
         return render_template(
             "agro_os_listar.html",
@@ -7119,6 +7258,8 @@ def register_routes(bp):
             filters={"q": q, "status": status, "equipe_id": equipe_id, "total": len(ordens_servico)},
             is_editable=can_edit_agro_panel(current_user),
             is_admin_agro=is_admin_global_user(current_user) and can_access_agro_panel(current_user),
+            areas_os={contrato_id: _build_agro_os_area_summary(contrato) for contrato_id, contrato in contratos.items()},
+            can_enviar_os=_can_enviar_agro_os(),
         )
 
     @bp.route("/agro/logs-voo", methods=["GET"], endpoint="agro_logs_voo")
@@ -7276,67 +7417,103 @@ def register_routes(bp):
             mimetype="application/vnd.google-earth.kml+xml",
         )
 
+    @bp.route("/agro/contratos/<int:contrato_id>/os/enviar", methods=["GET", "POST"], endpoint="agro_os_enviar")
+    @login_required
+    def agro_os_enviar(contrato_id):
+        if not _can_enviar_agro_os(request.method):
+            abort(403)
+        contrato = _get_contrato_agro_or_404(contrato_id, bloquear=request.method == "POST")
+        area_os = _build_agro_os_area_summary(contrato)
+        lista_url = url_for("main.agro_os_listar", q=f"#{contrato.id}")
+        identificador = _build_os_agro_identificador()
+        data_informada = ""
+        erro_data = None
+
+        if request.method == "POST":
+            identificador = request.form.get("identificador_os", "")
+            if not re.fullmatch(r"AGRO-[0-9]{14}-[A-F0-9]{24}", identificador):
+                abort(400)
+            if any(ordem.identificador_os == identificador for ordem in contrato.ordens_servico):
+                return redirect(lista_url)
+
+        if not area_os["pode_enviar"]:
+            if area_os["saldo"] == "0,00":
+                flash("O contrato já atingiu a área contratada.", "info")
+            else:
+                flash("Aprove o contrato e defina uma equipe ativa para enviar uma OS.", "warning")
+            return redirect(lista_url)
+
+        if request.method == "POST":
+            data_informada = request.form.get("data_aplicacao", "")
+            data_aplicacao = _parse_iso_date(data_informada)
+            if data_aplicacao is None:
+                erro_data = "Informe a data prevista da aplicação."
+            else:
+                form = _build_os_agro_defaults(contrato)
+                form["identificador_os"] = identificador
+                ordem_servico = OrdemServicoAgro()
+                _apply_ordem_servico_agro_form(
+                    ordem_servico,
+                    contrato,
+                    form,
+                    data_aplicacao=data_aplicacao,
+                    equipe_id=contrato.equipe_agro_id,
+                    drone_pulverizacao_id=None,
+                    drone_pulverizacao=None,
+                    drone_mapeamento_id=None,
+                    drone_mapeamento=None,
+                    numeric_fields=dict.fromkeys(AGRO_OS_NUMERIC_FIELDS),
+                )
+                db.session.add(ordem_servico)
+                try:
+                    db.session.commit()
+                except IntegrityError:
+                    db.session.rollback()
+                    contrato = _get_contrato_agro_or_404(contrato_id)
+                    if any(ordem.identificador_os == identificador for ordem in contrato.ordens_servico):
+                        return redirect(lista_url)
+                    raise
+                flash("Nova OS disponível para os pilotos da equipe no painel Agro.", "success")
+                return redirect(lista_url)
+
+        return render_template(
+            "agro_os_enviar.html",
+            contrato=contrato,
+            area_os=area_os,
+            identificador=identificador,
+            data_informada=data_informada,
+            erro_data=erro_data,
+            lista_url=lista_url,
+        )
+
     @bp.route("/agro/contratos/<int:contrato_id>/os/cadastrar", methods=["GET", "POST"], endpoint="agro_os_nova")
     @login_required
     def agro_os_nova(contrato_id):
-        pilot_form_mode = getattr(current_user, "tipo_usuario", None) == "piloto_agro"
-        piloto_logado = None
-        if pilot_form_mode:
-            piloto_logado = _get_logged_piloto_agro()
-            if piloto_logado is None:
-                flash("Seu usuario nao esta vinculado a um piloto agro.", "danger")
-                return redirect(url_for("auth.logout"))
-        else:
+        if getattr(current_user, "tipo_usuario", None) != "piloto_agro":
             _require_agro_access()
-            flash("A criacao da OS Agro agora deve ser feita pelo piloto no painel Agro.", "info")
-            return redirect(url_for("main.agro_contratos_template"))
+            return redirect(url_for("main.agro_os_enviar", contrato_id=contrato_id))
 
-        if pilot_form_mode:
-            contrato = _get_contrato_agro_for_piloto_or_404(contrato_id, piloto_logado)
-        else:
-            contrato = _get_contrato_agro_or_404(contrato_id)
-        if contrato.status != ContratoAgro.STATUS_APROVADO:
-            flash("A OS Agro so pode ser criada a partir de um contrato aprovado.", "warning")
-            if pilot_form_mode:
-                return redirect(url_for("main.agro_piloto_os_listar"))
-            return redirect(url_for("main.agro_contrato_editar", orcamento_id=contrato.orcamento.id))
+        piloto_logado = _get_logged_piloto_agro()
+        if piloto_logado is None:
+            flash("Seu usuario nao esta vinculado a um piloto agro.", "danger")
+            return redirect(url_for("auth.logout"))
 
-        if not contrato.equipe_agro_id:
-            flash("Defina a equipe responsavel no template operacional antes de criar a OS Agro.", "warning")
-            return redirect(url_for("main.agro_piloto_dashboard" if not pilot_form_mode else "main.agro_piloto_os_listar"))
+        contrato = _get_contrato_agro_for_piloto_or_404(
+            contrato_id, piloto_logado, bloquear=request.method == "POST",
+        )
+        if contrato.ordens_servico:
+            flash("O contrato já tem OS cadastrada. Consulte as ordens da sua equipe.", "info")
+            return redirect(url_for("main.agro_piloto_os_listar", q=f"#{contrato.id}"))
 
-        if pilot_form_mode and piloto_logado.equipe_agro_id != contrato.equipe_agro_id:
-            flash("Este contrato aprovado esta vinculado a outra equipe.", "warning")
-            return redirect(url_for("main.agro_piloto_os_listar"))
-
-        if pilot_form_mode:
-            ordem_existente = (
-                _build_piloto_agro_ordens_servico_query(piloto_logado)
-                .filter(OrdemServicoAgro.contrato_agro_id == contrato.id)
-                .order_by(OrdemServicoAgro.criado_em.desc(), OrdemServicoAgro.id.desc())
-                .first()
-            )
-        else:
-            ordem_existente = (
-                apply_prefeitura_scope(OrdemServicoAgro.query, current_user, OrdemServicoAgro.prefeitura_id)
-                .filter(OrdemServicoAgro.contrato_agro_id == contrato.id)
-                .order_by(OrdemServicoAgro.criado_em.desc(), OrdemServicoAgro.id.desc())
-                .first()
-            )
-        if ordem_existente is not None:
-            flash("Este contrato ja possui OS cadastrada. Voce pode atualiza-la no formulario.", "info")
-            return redirect(url_for("main.agro_os_editar", os_id=ordem_existente.id))
-
-        equipes, pilotos, equipamentos = _build_os_agro_form_options(piloto_logado=piloto_logado if pilot_form_mode else None)
+        equipes, pilotos, equipamentos = _build_os_agro_form_options(piloto_logado=piloto_logado)
 
         errors = {}
         form = _normalize_os_agro_form(request.form if request.method == "POST" else _build_os_agro_defaults(contrato))
-        if pilot_form_mode:
-            form["equipe_agro_id"] = str(contrato.equipe_agro_id or "")
-        if not form.get("area_total_ha"):
-            form["area_total_ha"] = _build_os_agro_area_total_from_contrato(contrato)
+        form["equipe_agro_id"] = str(contrato.equipe_agro_id)
 
         if request.method == "POST":
+            if form["status"] == OrdemServicoAgro.STATUS_CONCLUIDA:
+                require_permission(current_user, "agro.os.concluir")
             (
                 errors,
                 data_aplicacao,
@@ -7364,7 +7541,7 @@ def register_routes(bp):
                         equipes=equipes,
                         pilotos=pilotos,
                         equipamentos=equipamentos,
-                        pilot_form_mode=pilot_form_mode,
+                        pilot_form_mode=True,
                         piloto_logado=piloto_logado,
                     ),
                 )
@@ -7381,7 +7558,7 @@ def register_routes(bp):
                 drone_mapeamento_id=drone_mapeamento_id,
                 drone_mapeamento=drone_mapeamento,
                 numeric_fields=numeric_fields,
-                piloto=piloto_logado if pilot_form_mode else None,
+                piloto=piloto_logado,
             )
             db.session.add(ordem_servico)
             db.session.flush()
@@ -7403,37 +7580,14 @@ def register_routes(bp):
                             equipes=equipes,
                             pilotos=pilotos,
                             equipamentos=equipamentos,
-                            pilot_form_mode=pilot_form_mode,
+                            pilot_form_mode=True,
                             piloto_logado=piloto_logado,
                         ),
                     )
 
-            if not pilot_form_mode:
-                uploaded_map = request.files.get("mapa_aplicacao")
-                if uploaded_map and uploaded_map.filename:
-                    try:
-                        _save_os_agro_map_image(ordem_servico, uploaded_map)
-                    except ValueError as exc:
-                        db.session.rollback()
-                        flash(str(exc), "warning")
-                        return render_template(
-                            "agro_os_form.html",
-                            **_build_os_agro_form_context(
-                                modo="novo",
-                                contrato=contrato,
-                                form=form,
-                                errors=errors,
-                                equipes=equipes,
-                                pilotos=pilotos,
-                                equipamentos=equipamentos,
-                                pilot_form_mode=pilot_form_mode,
-                                piloto_logado=piloto_logado,
-                            ),
-                        )
-
             db.session.commit()
             flash("OS Agro criada com sucesso.", "success")
-            return redirect(url_for("main.agro_piloto_os_listar" if pilot_form_mode else "main.agro_os_listar"))
+            return redirect(url_for("main.agro_piloto_os_listar"))
 
         return render_template(
             "agro_os_form.html",
@@ -7445,7 +7599,7 @@ def register_routes(bp):
                 equipes=equipes,
                 pilotos=pilotos,
                 equipamentos=equipamentos,
-                pilot_form_mode=pilot_form_mode,
+                pilot_form_mode=True,
                 piloto_logado=piloto_logado,
             ),
         )
@@ -7479,9 +7633,6 @@ def register_routes(bp):
                 require_permission(current_user, "agro.os.concluir")
             if pilot_form_mode:
                 form["equipe_agro_id"] = str(ordem_servico.equipe_agro_id or "")
-            if not form.get("area_total_ha"):
-                form["area_total_ha"] = _build_os_agro_area_total_from_contrato(contrato)
-
             (
                 errors,
                 data_aplicacao,
@@ -7581,8 +7732,6 @@ def register_routes(bp):
             return redirect(url_for("main.agro_piloto_os_listar" if pilot_form_mode else "main.agro_os_listar"))
 
         form = _serialize_os_agro_form(ordem_servico)
-        if not form.get("area_total_ha"):
-            form["area_total_ha"] = _build_os_agro_area_total_from_contrato(contrato)
         if pilot_form_mode:
             form["equipe_agro_id"] = str(ordem_servico.equipe_agro_id or "")
         return render_template(
@@ -7622,21 +7771,9 @@ def register_routes(bp):
     @login_required
     def agro_equipes_listar():
         _require_agro_access()
-        q = (request.args.get("q") or "").strip()
-        query = apply_prefeitura_scope(EquipeAgro.query, current_user, EquipeAgro.prefeitura_id)
-        if q:
-            query = query.filter(
-                db.or_(
-                    id_search_clause(EquipeAgro.id, q),
-                    EquipeAgro.nome.ilike(f"%{q}%"),
-                    EquipeAgro.descricao.ilike(f"%{q}%"),
-                )
-            )
-        equipes = query.order_by(EquipeAgro.nome.asc(), EquipeAgro.id.desc()).all()
         return render_template(
             "agro_equipes_listar.html",
-            equipes=equipes,
-            filters={"q": q, "total": len(equipes)},
+            **get_agro_equipes_context(current_user, request.args),
             is_editable=can_edit_agro_panel(current_user),
         )
 
@@ -7834,27 +7971,9 @@ def register_routes(bp):
     @login_required
     def agro_equipamentos_listar():
         _require_agro_access()
-        q = (request.args.get("q") or "").strip()
-        query = apply_prefeitura_scope(EquipamentoAgro.query, current_user, EquipamentoAgro.prefeitura_id)
-        if q:
-            query = query.filter(
-                db.or_(
-                    id_search_clause(EquipamentoAgro.id, q),
-                    id_search_clause(EquipamentoAgro.equipe_agro_id, q),
-                    EquipamentoAgro.tipo.ilike(f"%{q}%"),
-                    EquipamentoAgro.funcao_operacional.ilike(f"%{q}%"),
-                    EquipamentoAgro.modelo.ilike(f"%{q}%"),
-                    EquipamentoAgro.identificacao.ilike(f"%{q}%"),
-                    EquipamentoAgro.numero_serie.ilike(f"%{q}%"),
-                    EquipamentoAgro.registro_anatel.ilike(f"%{q}%"),
-                    EquipamentoAgro.registro_anac.ilike(f"%{q}%"),
-                )
-            )
-        equipamentos = query.order_by(EquipamentoAgro.identificacao.asc(), EquipamentoAgro.id.desc()).all()
         return render_template(
             "agro_equipamentos_listar.html",
-            equipamentos=equipamentos,
-            filters={"q": q, "total": len(equipamentos)},
+            **get_agro_equipamentos_context(current_user, request.args),
             is_editable=can_edit_agro_panel(current_user),
         )
 

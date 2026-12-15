@@ -10,16 +10,17 @@ from app.models import (
     Baterias, BateriaAtualizacao, ControlesRemotos, Drones, ManutencaoEquipamento, Veiculos,
     STATUS_EQUIPAMENTO, STATUS_FINAL_MANUTENCAO, STATUS_INICIAL_MANUTENCAO,
 )
-from app.modules.equipamentos.controles import list_controles
 from app.modules.equipamentos.status_manutencao import indicadores_manutencao, tempo_total_manutencao
 from app.modules.equipamentos.checklist_notificacoes import checklist_defects, visible_vehicle_checklists
+from app.modules.equipamentos.controles import (
+    CONTROL_NOTES_LIMIT, list_controles, list_maintenance_controls, maintenance_controls_query,
+)
 from app.modules.equipamentos.service import (
     MANUTENCAO_STATUS_ALIASES,
     build_bateria_edit_form,
     build_drone_edit_form,
     can_open_maintenance_os,
     consulta_historico_manutencoes,
-    controle_query,
     create_bateria,
     create_drone,
     delete_bateria,
@@ -116,10 +117,10 @@ def _get_scoped_maintenance_equipment_or_404(equipment_id):
     drone = drones.filter(Drones.id == equipment_id).first()
     if drone:
         return drone
-    controle = controle_query(current_user).filter(ControlesRemotos.id == equipment_id).first()
-    if controle:
-        return controle
-    return maintenance_vehicles_query(current_user).filter(Veiculos.id == equipment_id).first_or_404()
+    vehicle = maintenance_vehicles_query(current_user).filter(Veiculos.id == equipment_id).first()
+    if vehicle:
+        return vehicle
+    return maintenance_controls_query(current_user).filter_by(id=equipment_id).first_or_404()
 
 
 def _selected_maintenance_equipment(data):
@@ -165,7 +166,6 @@ def register_routes(bp):
     @login_required
     def listar_drones_view():
         drones = list_drones(user=current_user, q=request.args.get("q"))
-        from app.modules.equipamentos.controles import list_controles
         controles_por_drone = {}
         for controle in list_controles(current_user):
             controles_por_drone.setdefault(controle.drone_id, []).append(controle)
@@ -285,7 +285,7 @@ def register_routes(bp):
                 )
 
             try:
-                update_drone(drone, cleaned)
+                update_drone(drone, cleaned, user=current_user)
                 flash("Drone atualizado com sucesso!", "success")
                 return redirect(url_for("main.listar_drones"))
             except Exception:
@@ -449,7 +449,9 @@ def register_routes(bp):
             form.setdefault("avarias_identificadas", "Manutenção preventiva programada.")
         if request.method == "POST":
             if equipment is None:
-                errors["equipamento_id"] = "Selecione o drone, controle remoto ou veículo."
+                errors["equipamento_id"] = "Selecione o equipamento."
+            if isinstance(equipment, ControlesRemotos) and len(form.get("observacoes_controle", "").strip()) > CONTROL_NOTES_LIMIT:
+                errors["observacoes_controle"] = f"Use até {CONTROL_NOTES_LIMIT} caracteres."
             if form["status_equipamento"] not in STATUS_EQUIPAMENTO:
                 errors["status_equipamento"] = "Selecione um status do equipamento válido."
             report = form.get("avarias_identificadas", "").strip()
@@ -474,24 +476,29 @@ def register_routes(bp):
                     elif manutencao:
                         flash(f"OS de manutenção {manutencao.numero_os} aberta com sucesso.", "success")
                     return redirect(url_for("main.equipamento_manutencao_pecas", drone_id=equipment.id))
+                except ValueError as exc:
+                    db.session.rollback()
+                    errors["geral"] = str(exc)
                 except Exception:
                     db.session.rollback()
                     current_app.logger.exception("Erro ao abrir OS de manutenção.")
                     flash("Não foi possível abrir a OS de manutenção. Tente novamente.", "danger")
         drones = [] if checklist else list_drones(user=current_user)
-        controles = [] if checklist else list_controles(current_user)
         vehicles = [equipment] if checklist else _maintenance_vehicle_choices()
+        controls = [] if checklist else list_maintenance_controls(current_user)
         return render_template(
             "equipamento_manutencao_nova.html",
             drones=drones,
-            controles=controles,
             veiculos=vehicles,
+            controles=controls,
+            controle_selecionado=equipment if isinstance(equipment, ControlesRemotos) else None,
             checklist=checklist,
             form=form,
             errors=errors,
             tipos_manutencao=TIPOS_MANUTENCAO,
             status_equipamento_opcoes=STATUS_EQUIPAMENTO,
-            alocacoes=equipment_team_assignments(drones + controles + vehicles, user=current_user),
+            limite_observacoes_controle=CONTROL_NOTES_LIMIT,
+            alocacoes=equipment_team_assignments(drones + vehicles + controls, user=current_user),
             fotos_modelo={drone.id: _maintenance_model_image(drone.modelo) for drone in drones},
         )
 
@@ -515,17 +522,26 @@ def register_routes(bp):
             abertas = ordens.filter_by(status="aberta").order_by(ManutencaoEquipamento.aberta_em)
             por_equipamento = {m.controle_id or m.veiculo_id or m.drone_id: m for m in abertas}
             linhas = [(eq, por_equipamento.get(eq.id)) for eq in equipamentos if not status or eq.id in por_equipamento]
+        equipamentos_listados = {eq.id: eq for eq, _ in linhas}
+        controle_alocacoes = equipment_team_assignments(
+            [eq for eq in equipamentos_listados.values() if isinstance(eq, ControlesRemotos)], user=current_user,
+        )
+        equipes = {
+            eq.id: controle_alocacoes.get(eq.id, {}).get("equipe")
+            if isinstance(eq, ControlesRemotos) else eq.equipe for eq in equipamentos_listados.values()
+        }
         if busca:
             term = busca.casefold()
             linhas = [(eq, os) for eq, os in linhas if term in ' '.join(str(value or '') for value in (
                 eq.renomacao, eq.modelo, eq.numero_serie, getattr(eq, "placa", None),
-                eq.equipe.nome_equipe if eq.equipe else '',
+                equipes[eq.id].nome_equipe if equipes[eq.id] else '',
             )).casefold()]
         return render_template(
             "equipamentos_manutencao.html",
             linhas=linhas, incluir_encerradas=incluir_encerradas,
             total=total, busca=busca, resumo=maintenance_overview(current_user),
             status_selecionado=status, status_equipamento_opcoes=STATUS_EQUIPAMENTO,
+            equipes_por_equipamento=equipes,
             can_open_os=can_open_maintenance_os(current_user),
         )
 
@@ -540,8 +556,8 @@ def register_routes(bp):
             "equipamentos_manutencoes_historico.html",
             manutencoes=ordens.all(), indicadores=indicadores_manutencao(ordens),
             drones=list_drones(user=current_user),
-            controles=list_controles(current_user),
             veiculos=_maintenance_vehicle_choices(),
+            controles=list_maintenance_controls(current_user),
             equipamento_selecionado=equipment,
             status_selecionado=status, status_equipamento_opcoes=STATUS_EQUIPAMENTO,
         )

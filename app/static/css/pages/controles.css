@@ -2,6 +2,19 @@
 .control-table th, .control-table td { padding: 1.1rem; }
 .control-table td { vertical-align: middle; }
 .control-serial { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.control-timeline { border-inline-start: 2px solid var(--bs-border-color); margin-inline-start: .4rem; }
+.control-timeline-event { position: relative; padding: .25rem .25rem 1.25rem 1.25rem; }
+.control-timeline-event:last-child { padding-bottom: .25rem; }
+.control-timeline-event::before {
+    content: "";
+    position: absolute;
+    inset-block-start: .65rem;
+    inset-inline-start: -.45rem;
+    width: .75rem;
+    height: .75rem;
+    border-radius: 50%;
+    background: var(--bs-primary);
+}
 @media (max-width: 767px) {
     .control-table { min-width: 720px; }
     .control-page h2 { font-size: 1.65rem; }

@@ -29,7 +29,7 @@ A fila permite combinar a busca de equipamento com o status. O filtro de conclus
 
 Os três indicadores de etapa medem o tempo corrido entre registros consecutivos. Cada OS tem o mesmo peso na média. As passagens repetidas pela mesma etapa são somadas e uma etapa retomada volta a contar quando termina. O tempo total vai do recebimento à última conclusão técnica vigente e usa a abertura da OS quando falta o recebimento. A ficha mostra o total individual e os indicadores exibem a média e a quantidade de OS com medição.
 
-A revisão Alembic `ab73e9c2105f` acrescenta as etapas e o vínculo de controle remoto. Nas OS antigas, a migração recupera a conclusão, a data e o autor conforme os registros existentes. As OS antigas abertas ficam com **Sem status registrado** até a primeira atualização. As médias por etapa começam com as transições efetivamente registradas.
+A revisão Alembic `ab73e9c2105f` acrescenta as etapas e o histórico após as revisões de controles remotos e contas Cioest da main. Nas OS antigas, a migração recupera a conclusão, a data e o autor conforme os registros existentes. As OS antigas abertas ficam com **Sem status registrado** até a primeira atualização. As médias por etapa começam com as transições efetivamente registradas.
 
 ## Compatibilidade de peças
 

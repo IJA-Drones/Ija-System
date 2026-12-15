@@ -1,0 +1,199 @@
+.agro-weather {
+  padding: clamp(1rem, 2.2vw, 1.5rem);
+  border: 1px solid var(--agro-panel-border);
+  border-radius: 1.25rem;
+  background: var(--agro-panel);
+  color: var(--agro-panel-ink);
+}
+
+.agro-weather-header,
+.agro-weather-heading,
+.agro-weather-location {
+  display: flex;
+  align-items: center;
+}
+
+.agro-weather-header {
+  justify-content: space-between;
+  gap: 0.85rem;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+}
+
+.agro-weather-heading {
+  gap: 0.75rem;
+}
+
+.agro-weather-heading > i {
+  display: grid;
+  width: 2.6rem;
+  height: 2.6rem;
+  place-items: center;
+  border-radius: 0.8rem;
+  background: var(--agro-panel-icon);
+  color: var(--agro-panel-accent);
+  font-size: 1.25rem;
+}
+
+.agro-weather-heading h2 {
+  margin: 0;
+  color: var(--agro-panel-ink);
+  font-size: 1.1rem;
+  font-weight: 700;
+}
+
+.agro-weather-subtitle,
+.agro-weather-source,
+.agro-weather-body {
+  color: var(--agro-panel-muted);
+  font-size: 0.8rem;
+}
+
+.agro-weather-location {
+  gap: 0.4rem;
+  max-width: 100%;
+  padding: 0.2rem 0.55rem;
+  border: 1px solid var(--agro-panel-border);
+  border-radius: 0.65rem;
+  color: var(--agro-panel-accent);
+}
+
+.agro-weather-location select {
+  min-height: 2rem;
+  min-width: 0;
+  max-width: 100%;
+  border: 0;
+  background: var(--agro-panel);
+  color: var(--agro-panel-ink);
+  font: inherit;
+  font-size: 0.8rem;
+}
+
+.agro-weather-days {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.6rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agro-weather-day {
+  min-width: 0;
+  padding: 0.85rem;
+  border: 1px solid var(--agro-panel-border);
+  border-radius: 0.85rem;
+  background: var(--agro-panel-hover);
+}
+
+.agro-weather-day time {
+  display: block;
+  color: var(--agro-panel-ink);
+  font-weight: 700;
+}
+
+.agro-weather-day time span,
+.agro-weather-temperature > span {
+  color: var(--agro-panel-muted);
+  font-weight: 500;
+}
+
+.agro-weather-condition {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 2.6rem;
+  color: var(--agro-panel-accent);
+  font-size: 0.75rem;
+  line-height: 1.25;
+}
+
+.agro-weather-condition > .bi {
+  flex: 0 0 auto;
+  font-size: 1.35rem;
+}
+
+.agro-weather-condition .bi-sun,
+.agro-weather-condition .bi-cloud-sun {
+  color: light-dark(#a66a12, #f4ce7e);
+}
+
+.agro-weather-condition .bi-cloud-rain,
+.agro-weather-condition .bi-cloud-snow {
+  color: light-dark(#39708a, #98d6ed);
+}
+
+.agro-weather-condition .bi-cloud-lightning-rain {
+  color: light-dark(#695188, #dac2ef);
+}
+
+.agro-weather-temperature {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.1rem;
+  padding-bottom: 0.45rem;
+  margin-bottom: 0.45rem;
+  border-bottom: 1px solid var(--agro-panel-border);
+  font-variant-numeric: tabular-nums;
+}
+
+.agro-weather-temperature small {
+  display: block;
+  font-size: 0.68rem;
+  line-height: 1.4;
+}
+
+.agro-weather-temperature strong {
+  color: var(--agro-panel-ink);
+  font-size: 1.55rem;
+  line-height: 1.2;
+}
+
+.agro-weather-detail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.3rem;
+  font-size: 0.72rem;
+}
+
+.agro-weather-detail b {
+  color: var(--agro-panel-ink);
+  white-space: nowrap;
+}
+
+.agro-weather-source {
+  padding-top: 0.65rem;
+  text-align: right;
+  font-size: 0.7rem;
+}
+
+.agro-weather-source a,
+.agro-weather-retry {
+  color: var(--agro-panel-accent);
+  text-decoration: underline;
+}
+
+.agro-weather-retry {
+  margin-top: 0.4rem;
+  padding: 0.2rem 0;
+  border: 0;
+  background: transparent;
+  font-size: 0.85rem;
+}
+
+@media (max-width: 767.98px) {
+  .agro-weather-days {
+    display: flex;
+    overflow-x: auto;
+    padding-bottom: 0.25rem;
+    scroll-snap-type: x proximity;
+  }
+
+  .agro-weather-day {
+    flex: 0 0 8.25rem;
+    scroll-snap-align: start;
+  }
+}

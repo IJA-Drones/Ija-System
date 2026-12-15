@@ -204,9 +204,16 @@ def register_routes(bp):
         if not key:
             return jsonify(erro="Configure a chave da OpenAI no servidor para usar esta análise."), 503
         try:
-            frames, mode = openai_vision.frames_from_request()
-            response = jsonify(openai_vision.analyze(frames, key, detailed=mode == "video",
-                                                     motion_only=mode == "video_movimento"))
+            payload = read_json_object(openai_vision.MAX_BODY)
+            if payload.get("modo") == openai_vision.SECOND_LOOK_MODE:
+                if not openai_vision.second_look_enabled():
+                    raise openai_vision.AnalysisError("A segunda leitura com OpenAI está desativada.", 403)
+                result = openai_vision.second_look(payload, key)
+            else:
+                frames, mode = openai_vision.frames_from_request(payload)
+                result = openai_vision.analyze(frames, key, detailed=mode == "video",
+                                               motion_only=mode == "video_movimento")
+            response = jsonify(result)
             response.cache_control.no_store = True
             return response
         except openai_vision.AnalysisError as exc:
@@ -232,6 +239,7 @@ def register_routes(bp):
         response = jsonify(areas=all((RESOURCES / name).is_file() for name in MODEL_FILES if name.endswith("areas.onnx")),
                            larvas=all((RESOURCES / name).is_file() for name in MODEL_FILES if name.endswith("larvas.onnx")),
                            runtime=all((RESOURCES / name).is_file() for name in RUNTIME_FILES),
+                           segundaLeituraOpenAI=openai_vision.second_look_enabled() and bool(_openai_url()),
                            experimental=True, **MODEL_CONFIG)
         response.cache_control.no_store = True
         return response

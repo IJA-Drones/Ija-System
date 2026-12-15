@@ -115,7 +115,8 @@ class MaintenanceStageTests(unittest.TestCase):
         self.assertEqual(ManutencaoPecaUso.query.one().controle_id, local.id)
         self.assertEqual(control_order.status_equipamento, "concluida")
         self.assertEqual(control_order.status_equipamento_em, control_order.encerrada_em)
-        self.assertIn(detail, self.client.get(QUEUE + "?status_equipamento=concluida").text)
+        page = self.client.get(QUEUE + "?status_equipamento=concluida&q=RC+em+reparo")
+        self.assertIn(detail, page.text)
         filtros = f"?equipamento_id={local.id}&status_equipamento=concluida"
         self.assertIn(control_order.numero_os, self.client.get(HISTORY + filtros).text)
         self.assertNotIn(control_order.numero_os, self.client.get(HISTORY + "?status_equipamento=em_manutencao").text)
@@ -196,33 +197,46 @@ class MaintenanceStageMigrationTests(unittest.TestCase):
                 sql(f"INSERT INTO {table} VALUES (1)")
             sql("CREATE TABLE usuarios (id INTEGER PRIMARY KEY, nome_uvis VARCHAR, login VARCHAR)")
             sql("INSERT INTO usuarios VALUES (1, 'Oficina', 'oficina')")
-            sql("""CREATE TABLE manutencoes_equipamentos (
+            single_equipment = (
+                "(CASE WHEN drone_id IS NULL THEN 0 ELSE 1 END + "
+                "CASE WHEN veiculo_id IS NULL THEN 0 ELSE 1 END + "
+                "CASE WHEN controle_id IS NULL THEN 0 ELSE 1 END) = 1"
+            )
+            sql(f"""CREATE TABLE manutencoes_equipamentos (
                 id INTEGER PRIMARY KEY, drone_id INTEGER REFERENCES drones, veiculo_id INTEGER REFERENCES veiculos,
+                controle_id INTEGER REFERENCES controles_remotos,
                 status VARCHAR, encerrada_em DATETIME, encerrada_por_id INTEGER REFERENCES usuarios,
-                CONSTRAINT ck_manutencao_equipamento CHECK ((drone_id IS NOT NULL) <> (veiculo_id IS NOT NULL))
+                CONSTRAINT ck_manutencao_equipamento CHECK ({single_equipment})
             )""")
-            sql("""CREATE TABLE manutencao_pecas_usadas (
+            sql(f"""CREATE TABLE manutencao_pecas_usadas (
                 id INTEGER PRIMARY KEY, manutencao_id INTEGER REFERENCES manutencoes_equipamentos,
                 drone_id INTEGER REFERENCES drones, veiculo_id INTEGER REFERENCES veiculos,
-                CONSTRAINT ck_manutencao_peca_equipamento CHECK ((drone_id IS NOT NULL) <> (veiculo_id IS NOT NULL))
+                controle_id INTEGER REFERENCES controles_remotos,
+                CONSTRAINT ck_manutencao_peca_equipamento CHECK ({single_equipment})
             )""")
             sql("""INSERT INTO manutencoes_equipamentos VALUES
-                (1, 1, NULL, 'aberta', NULL, NULL),
-                (2, NULL, 1, 'encerrada', '2026-11-24 14:30:00', 1),
-                (3, 1, NULL, 'encerrada', NULL, NULL)""")
-            sql("INSERT INTO manutencao_pecas_usadas VALUES (1, 2, NULL, 1)")
+                (1, 1, NULL, NULL, 'aberta', NULL, NULL),
+                (2, NULL, 1, NULL, 'encerrada', '2026-11-24 14:30:00', 1),
+                (3, 1, NULL, NULL, 'encerrada', NULL, NULL),
+                (4, NULL, NULL, 1, 'encerrada', '2026-11-25 14:30:00', 1)""")
+            sql("INSERT INTO manutencao_pecas_usadas VALUES (1, 2, NULL, 1, NULL), (2, 4, NULL, NULL, 1)")
             with Operations.context(MigrationContext.configure(conn)):
                 migration.upgrade()
                 self.assertEqual(sql("SELECT id, status_equipamento FROM manutencoes_equipamentos ORDER BY id").all(),
-                                 [(1, None), (2, "concluida"), (3, "concluida")])
-                self.assertEqual(sql("SELECT manutencao_id, alterado_em, usuario_nome FROM manutencao_status_historico").all(),
-                                 [(2, "2026-11-24 14:30:00", "Oficina")])
+                                 [(1, None), (2, "concluida"), (3, "concluida"), (4, "concluida")])
+                self.assertEqual(sql("SELECT manutencao_id, alterado_em, usuario_nome FROM manutencao_status_historico ORDER BY manutencao_id").all(),
+                                 [(2, "2026-11-24 14:30:00", "Oficina"), (4, "2026-11-25 14:30:00", "Oficina")])
                 with self.assertRaises(sa.exc.IntegrityError):
                     sql("UPDATE manutencoes_equipamentos SET controle_id=1 WHERE id=1")
                 with self.assertRaises(sa.exc.IntegrityError):
                     sql("UPDATE manutencoes_equipamentos SET status_equipamento='invalido' WHERE id=1")
-                self.assertEqual(sql("SELECT manutencao_id, veiculo_id FROM manutencao_pecas_usadas").one(), (2, 1))
+                self.assertEqual(sql("SELECT manutencao_id, veiculo_id, controle_id FROM manutencao_pecas_usadas ORDER BY id").all(),
+                                 [(2, 1, None), (4, None, 1)])
                 self.assertEqual(sql("PRAGMA foreign_key_check").all(), [])
                 migration.downgrade()
-                self.assertNotIn("controle_id", {col["name"] for col in sa.inspect(conn).get_columns("manutencoes_equipamentos")})
-                self.assertEqual(sql("SELECT manutencao_id, veiculo_id FROM manutencao_pecas_usadas").one(), (2, 1))
+                ordem_columns = {col["name"] for col in sa.inspect(conn).get_columns("manutencoes_equipamentos")}
+                self.assertNotIn("status_equipamento", ordem_columns)
+                self.assertIn("controle_id", ordem_columns)
+                self.assertEqual(sql("PRAGMA foreign_key_check").all(), [])
+                self.assertEqual(sql("SELECT manutencao_id, veiculo_id, controle_id FROM manutencao_pecas_usadas ORDER BY id").all(),
+                                 [(2, 1, None), (4, None, 1)])

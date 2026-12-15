@@ -24,6 +24,7 @@ from app.modules.usuarios.service import (
     normalize_admin_user_type,
     normalize_admin_user_regiao,
     validate_edit_admin_user,
+    validate_cioest_prefeituras,
     validate_new_admin_user,
     validate_password_reset,
     garantir_piloto_para_supervisor, # ➔ IMPORTAÇÃO ADICIONADA AQUI
@@ -31,6 +32,7 @@ from app.modules.usuarios.service import (
 )
 from app.shared.query_filters import id_search_clause
 from app.shared.access import (
+    CIOEST_USER_TYPE,
     DEV_USER_TYPE,
     DIRECTOR_USER_TYPE,
     VEICULOS_SUPERVISOR_USER_TYPES,
@@ -82,6 +84,7 @@ def _render_admin_prefeitura_editar(prefeitura, form=None):
 def _prefeitura_dependency_labels(prefeitura):
     relations = [
         ("usuarios", "usuarios"),
+        ("usuarios_cioest", "usuários Cioest"),
         ("solicitacoes", "solicitacoes"),
         ("clientes", "clientes"),
         ("clientes_agro", "clientes agro"),
@@ -328,6 +331,11 @@ def register_routes(bp):
                 (request.form.get("regiao") or "").strip() or None,
             )
             prefeitura_id = request.form.get("prefeitura_id", type=int)
+            cioest_ids = request.form.getlist("prefeituras_cioest")
+            if tipo_usuario == CIOEST_USER_TYPE:
+                if not is_admin_global_user(current_user):
+                    abort(403)
+                prefeitura_id = None
             if not can_access_prefeitura(current_user, prefeitura_id):
                 abort(403)
             codigo_setor = (request.form.get("codigo_setor") or "").strip() or None
@@ -345,6 +353,7 @@ def register_routes(bp):
                 "tipo_usuario": tipo_usuario_form,
                 "regiao": regiao or "",
                 "prefeitura_id": prefeitura_id or "",
+                "prefeituras_cioest": cioest_ids,
                 "codigo_setor": codigo_setor or "",
                 "trabalha_oceano_azul": "1" if trabalha_oceano_azul else "",
                 "trabalha_agro": "1" if trabalha_agro else "",
@@ -390,6 +399,10 @@ def register_routes(bp):
                 senha,
                 senha2,
             )
+            cioest_prefeituras = (
+                validate_cioest_prefeituras(cioest_ids, prefeituras, errors)
+                if tipo_usuario == CIOEST_USER_TYPE else []
+            )
             if tipo_usuario in VEICULOS_SUPERVISOR_USER_TYPES:
                 codigo_setor = None
             if errors:
@@ -408,6 +421,7 @@ def register_routes(bp):
                 nome_uvis=nome,
                 regiao=regiao,
                 prefeitura_id=prefeitura_id,
+                prefeituras_cioest=cioest_prefeituras,
                 codigo_setor=codigo_setor,
                 login=login,
                 tipo_usuario=tipo_usuario,
@@ -456,7 +470,8 @@ def register_routes(bp):
         tipo = (request.args.get("tipo") or "").strip().lower()
         page = request.args.get("page", 1, type=int)
 
-        paginacao = apply_prefeitura_scope(build_admin_users_query(q, tipo), current_user, Usuario.prefeitura_id).paginate(page=page, per_page=10, error_out=False)
+        query = build_admin_users_query(q, tipo).options(selectinload(Usuario.prefeituras_cioest))
+        paginacao = apply_prefeitura_scope(query, current_user, Usuario.prefeitura_id).paginate(page=page, per_page=10, error_out=False)
 
         return render_template(
             "admin_usuarios_listar.html",
@@ -473,7 +488,10 @@ def register_routes(bp):
         if not route_access(current_user, is_admin_global_user(current_user)):
             abort(403)
 
-        usuario = Usuario.query.get_or_404(id)
+        query = Usuario.query.filter(Usuario.id == id)
+        if request.method == "POST":
+            query = query.with_for_update(of=Usuario)
+        usuario = query.first_or_404()
         prefeituras = apply_prefeitura_scope(Prefeitura.query, current_user, Prefeitura.id).filter(Prefeitura.ativa.is_(True)).order_by(Prefeitura.nome.asc()).all()
         if not is_admin_managed_user(usuario):
             flash("Registro invalido para edicao.", "warning")
@@ -488,8 +506,7 @@ def register_routes(bp):
             nome_uvis = (request.form.get("nome_uvis") or "").strip()
             login = (request.form.get("login") or "").strip()
             prefeitura_id = request.form.get("prefeitura_id", type=int)
-            if not can_access_prefeitura(current_user, prefeitura_id):
-                abort(403)
+            cioest_ids = request.form.getlist("prefeituras_cioest")
             codigo_setor = (request.form.get("codigo_setor") or "").strip() or None
             can_manage_work_flags = can_manage_user_work_flags(current_user)
             trabalha_agro = (
@@ -516,6 +533,12 @@ def register_routes(bp):
                 if tipo_usuario_form == TI_MANAGER_USER_TYPE and not can_assign_ti_manager_role(current_user):
                     abort(403)
                 tipo_usuario = normalize_admin_user_type(tipo_usuario_form)
+            if tipo_usuario == CIOEST_USER_TYPE:
+                if not is_admin_global_user(current_user):
+                    abort(403)
+                prefeitura_id = None
+            if not can_access_prefeitura(current_user, prefeitura_id):
+                abort(403)
             trabalha_oceano_azul = (
                 True if tipo_usuario == "manutencao" else (
                     request.form.get("trabalha_oceano_azul") == "1"
@@ -535,6 +558,7 @@ def register_routes(bp):
                 "login": login,
                 "regiao": regiao or "",
                 "prefeitura_id": prefeitura_id or "",
+                "prefeituras_cioest": cioest_ids,
                 "codigo_setor": codigo_setor or "",
                 "trabalha_oceano_azul": "1" if trabalha_oceano_azul else "",
                 "trabalha_agro": "1" if trabalha_agro else "",
@@ -552,6 +576,10 @@ def register_routes(bp):
                 senha=senha,
                 senha2=senha2,
                 usuario_id=usuario.id,
+            )
+            cioest_prefeituras = (
+                validate_cioest_prefeituras(cioest_ids, prefeituras, errors)
+                if tipo_usuario == CIOEST_USER_TYPE else []
             )
             if tipo_usuario in VEICULOS_SUPERVISOR_USER_TYPES:
                 codigo_setor = usuario.codigo_setor if is_veiculos_supervisor(usuario) else None
@@ -571,6 +599,8 @@ def register_routes(bp):
             usuario.login = login
             usuario.regiao = regiao
             usuario.prefeitura_id = prefeitura_id
+            if tipo_usuario == CIOEST_USER_TYPE or usuario.tipo_usuario == CIOEST_USER_TYPE:
+                usuario.prefeituras_cioest = cioest_prefeituras
             usuario.codigo_setor = codigo_setor
             usuario.tipo_usuario = tipo_usuario
             if is_veiculos_supervisor(usuario):
@@ -614,6 +644,7 @@ def register_routes(bp):
             "login": usuario.login or "",
             "regiao": usuario.regiao or "",
             "prefeitura_id": usuario.prefeitura_id or "",
+            "prefeituras_cioest": [str(p.id) for p in usuario.prefeituras_cioest] if usuario.tipo_usuario == CIOEST_USER_TYPE else [],
             "codigo_setor": usuario.codigo_setor or "",
             "trabalha_oceano_azul": "1" if usuario.trabalha_oceano_azul else "",
             "trabalha_agro": "1" if usuario.trabalha_agro else "",

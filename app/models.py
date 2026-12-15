@@ -32,6 +32,13 @@ class LoginEvento(db.Model):
     motivo = db.Column(db.String(500))
 
 
+cioest_prefeituras = db.Table(
+    "cioest_prefeituras",
+    db.Column("usuario_id", db.Integer, db.ForeignKey("usuarios.id", ondelete="CASCADE"), primary_key=True),
+    db.Column("prefeitura_id", db.Integer, db.ForeignKey("prefeituras.id"), primary_key=True, index=True),
+)
+
+
 class Prefeitura(db.Model):
     __tablename__ = "prefeituras"
 
@@ -220,6 +227,10 @@ class Usuario(UserMixin, db.Model):
         lazy="joined"
     )
     prefeitura = db.relationship("Prefeitura", back_populates="usuarios", lazy="joined")
+    prefeituras_cioest = db.relationship(
+        "Prefeitura", secondary=cioest_prefeituras, order_by="Prefeitura.nome",
+        backref=db.backref("usuarios_cioest", passive_deletes="all"),
+    )
 
     __table_args__ = (
         # evita duas contas de login para a mesma equipe da mesma uvis
@@ -2803,11 +2814,6 @@ STATUS_EQUIPAMENTO = {
     "em_manutencao": "Em manutenção",
     STATUS_FINAL_MANUTENCAO: "Manutenção concluída",
 }
-_UM_EQUIPAMENTO_MANUTENCAO = (
-    "(CASE WHEN drone_id IS NULL THEN 0 ELSE 1 END + "
-    "CASE WHEN veiculo_id IS NULL THEN 0 ELSE 1 END + "
-    "CASE WHEN controle_id IS NULL THEN 0 ELSE 1 END) = 1"
-)
 
 
 class ManutencaoPecaUso(db.Model):
@@ -2834,7 +2840,7 @@ class ManutencaoPecaUso(db.Model):
     manutencao_id = db.Column(db.Integer, db.ForeignKey("manutencoes_equipamentos.id"), nullable=True, index=True)
     drone_id = db.Column(db.Integer, db.ForeignKey("drones.id"), nullable=True, index=True)
     veiculo_id = db.Column(db.Integer, db.ForeignKey("veiculos.id"), nullable=True, index=True)
-    controle_id = db.Column(db.Integer, db.ForeignKey("controles_remotos.id"), index=True)
+    controle_id = db.Column(db.Integer, db.ForeignKey("controles_remotos.id"), nullable=True, index=True)
     peca_id = db.Column(db.Integer, db.ForeignKey("estoque_pecas.id"), nullable=False, index=True)
     usuario_id = db.Column(db.Integer, db.ForeignKey("usuarios.id"), nullable=True, index=True)
 
@@ -2854,7 +2860,12 @@ class ManutencaoPecaUso(db.Model):
     usuario = db.relationship("Usuario", lazy="joined")
 
     __table_args__ = (
-        db.CheckConstraint(_UM_EQUIPAMENTO_MANUTENCAO, name="ck_manutencao_peca_equipamento"),
+        db.CheckConstraint(
+            "(CASE WHEN drone_id IS NULL THEN 0 ELSE 1 END + "
+            "CASE WHEN veiculo_id IS NULL THEN 0 ELSE 1 END + "
+            "CASE WHEN controle_id IS NULL THEN 0 ELSE 1 END) = 1",
+            name="ck_manutencao_peca_equipamento",
+        ),
         db.CheckConstraint("quantidade_usada > 0", name="ck_manutencao_pecas_usadas_quantidade_positiva"),
         db.Index("ix_manutencao_pecas_usadas_drone_criado", "drone_id", "criado_em"),
     )
@@ -2875,7 +2886,7 @@ class ManutencaoEquipamento(db.Model):
     prefeitura_id = db.Column(db.Integer, db.ForeignKey("prefeituras.id"), nullable=True, index=True)
     drone_id = db.Column(db.Integer, db.ForeignKey("drones.id"), nullable=True, index=True)
     veiculo_id = db.Column(db.Integer, db.ForeignKey("veiculos.id"), nullable=True, index=True)
-    controle_id = db.Column(db.Integer, db.ForeignKey("controles_remotos.id"), index=True)
+    controle_id = db.Column(db.Integer, db.ForeignKey("controles_remotos.id"), nullable=True, index=True)
     checklist_veiculo_id = db.Column(db.Integer, db.ForeignKey("checklists_semanais_veiculo.id", ondelete="SET NULL"))
     km_recebimento = db.Column(db.Float, nullable=True)
     aberta_por_id = db.Column(db.Integer, db.ForeignKey("usuarios.id"), nullable=True, index=True)
@@ -2929,7 +2940,12 @@ class ManutencaoEquipamento(db.Model):
 
     __table_args__ = (
         db.UniqueConstraint("checklist_veiculo_id", name="uq_manutencao_checklist_veiculo"),
-        db.CheckConstraint(_UM_EQUIPAMENTO_MANUTENCAO, name="ck_manutencao_equipamento"),
+        db.CheckConstraint(
+            "(CASE WHEN drone_id IS NULL THEN 0 ELSE 1 END + "
+            "CASE WHEN veiculo_id IS NULL THEN 0 ELSE 1 END + "
+            "CASE WHEN controle_id IS NULL THEN 0 ELSE 1 END) = 1",
+            name="ck_manutencao_equipamento",
+        ),
         db.CheckConstraint(status_equipamento.in_(tuple(STATUS_EQUIPAMENTO)), name="ck_manutencao_status_equipamento"),
         db.CheckConstraint("checklist_veiculo_id IS NULL OR veiculo_id IS NOT NULL", name="ck_manutencao_checklist_veiculo"),
         db.Index("ix_manutencoes_equipamentos_drone_status", "drone_id", "status"),
@@ -2996,6 +3012,8 @@ class ControlesRemotos(Equipamentos):
 
     id = db.Column(db.Integer, db.ForeignKey("equipamentos.id"), primary_key=True)
     drone_id = db.Column(db.Integer, db.ForeignKey("drones.id", ondelete="RESTRICT"), nullable=False, index=True)
+    localizacao = db.Column(db.String(150), nullable=True)
+    observacoes = db.Column(db.Text, nullable=True)
     drone_vinculado = db.relationship(
         "Drones", back_populates="controles_remotos", foreign_keys=[drone_id],
     )

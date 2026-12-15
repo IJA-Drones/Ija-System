@@ -18,8 +18,8 @@ from tests.test_agro_baixa_integracao import ambiente
 from tests.test_agro_installment_modes import data
 
 
-CHECK = "/agro/financeiro/competencias/consultar"
-SETTINGS = "/agro/financeiro/configuracoes"
+CHECK = "/financeiro/competencias/consultar"
+SETTINGS = "/financeiro/configuracoes"
 
 
 @pytest.fixture
@@ -87,7 +87,7 @@ def test_salvar_revalida_mes_e_exige_confirmacao(finance, kind, model):
     payload = dict(data_vencimento=day.isoformat(), quantidade_parcelas="1", valor="110,00",
                    descricao="Despesa retroativa", categoria="Administrativo", subcategoria="Internet",
                    cliente_nome="Exemplo", fornecedor_agro_id="1", banco_agro_id="1", status="PENDENTE")
-    path = f"/agro/financeiro/{kind}/cadastrar"
+    path = f"/financeiro/{kind}/cadastrar"
     with ExitStack() as stack:
         for name in ("_get_fornecedor_agro", "_get_cliente_agro", "_get_banco_agro"):
             stack.enter_context(patch.object(routes, name, return_value=SimpleNamespace(id=None, nome="Exemplo")))
@@ -111,7 +111,7 @@ def test_salvar_revalida_mes_e_exige_confirmacao(finance, kind, model):
         assert finance.client.post(path, data=confirmed).status_code == 302
         assert db.session.query(model.id).count() == 1
         account_id = db.session.query(model.id).scalar()
-        edit_path = f"/agro/financeiro/{kind}/{account_id}/editar"
+        edit_path = f"/financeiro/{kind}/{account_id}/editar"
         changed = {**payload, "data_emissao": day.isoformat()}
         assert "Confirme o alerta" in finance.client.post(edit_path, data=changed).get_data(as_text=True)
         assert db.session.query(model.data_emissao).scalar() is None
@@ -123,7 +123,7 @@ def test_salvar_revalida_mes_e_exige_confirmacao(finance, kind, model):
 @pytest.mark.parametrize("kind,model", [("entradas", FinanceiroAgroEntrada), ("saidas", FinanceiroAgroSaida)])
 def test_rebloquear_uma_competencia_apos_consulta_preserva_todas_as_parcelas(ambiente, kind, model):
     case, banco = ambiente
-    path = f"/agro/financeiro/{kind}/cadastrar"
+    path = f"/financeiro/{kind}/cadastrar"
     payload = dict(data(count="3", amount="1.000,01"), data_vencimento="2024-01-31",
                    banco_agro_id=banco.id, imposto_INSS="100,01", reter_INSS="1",
                    confirmar_lancamento_retroativo="1")
@@ -174,7 +174,7 @@ def test_configuracao_sem_acao_valida_preserva_liberacao(finance, acao):
 @pytest.mark.parametrize("kind,model", [("entradas", FinanceiroAgroEntrada), ("saidas", FinanceiroAgroSaida)])
 def test_parcelas_alem_do_calendario_mantem_formulario_sem_gravar(ambiente, kind, model):
     case, banco = ambiente
-    path = f"/agro/financeiro/{kind}/cadastrar"
+    path = f"/financeiro/{kind}/cadastrar"
     payload = dict(data(count="2"), data_vencimento="9999-12-31", banco_agro_id=banco.id)
     saldos_antes = banco.saldo_atual, banco.saldo_previsto
     resposta = case.client.post(path, data=payload)

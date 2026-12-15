@@ -34,7 +34,7 @@
         <optgroup label="{{ group }}">
           {% for equipment in items %}
           <option value="{{ equipment.id }}" {% if equipamento_selecionado and equipamento_selecionado.id == equipment.id %}selected{% endif %}>
-            {{ equipment.placa if equipment.tipo_equipamento == 'veiculos' else equipment.renomacao }} · {{ equipment.modelo }}{% if equipment.tipo_equipamento == 'drones' and equipment.numero_serie %} · S/N {{ equipment.numero_serie }}{% endif %}
+            {{ equipment.placa if equipment.tipo_equipamento == 'veiculos' else equipment.renomacao }} · {{ equipment.modelo }}{% if equipment.tipo_equipamento != 'veiculos' and equipment.numero_serie %} · S/N {{ equipment.numero_serie }}{% endif %}
           </option>
           {% endfor %}
         </optgroup>

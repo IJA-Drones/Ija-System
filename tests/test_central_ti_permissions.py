@@ -256,7 +256,9 @@ class CentralTiPermissionsTests(unittest.TestCase):
             urls={}
             for rule in self.app.url_map.iter_rules():
                 if rule.endpoint not in POLICY: continue
-                values={key: 'test' if rule._converters[key].__class__.__name__ in {'UnicodeConverter','PathConverter'} else 1 for key in rule.arguments}
+                values = dict(rule.defaults or {})
+                values.update({key: 'test' if converter.__class__.__name__ in {'UnicodeConverter', 'PathConverter'} else 1
+                               for key, converter in rule._converters.items()})
                 urls[rule.endpoint]=url_for(rule.endpoint,**values)
         for endpoint,methods in POLICY.items():
             for method in methods:

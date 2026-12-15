@@ -34,7 +34,7 @@ def conta(request):
             lancamento.impostos = {"INSS": {"valor": "100.00", "reter": True}}
             db.session.add(lancamento)
             db.session.commit()
-            path = f"/agro/financeiro/entradas/{lancamento.id}/receber" if entrada else f"/agro/financeiro/saidas/{lancamento.id}/pagar"
+            path = f"/financeiro/entradas/{lancamento.id}/receber" if entrada else f"/financeiro/saidas/{lancamento.id}/pagar"
             with patch.object(routes, "build_agro_caixa_diario_report", return_value={"caixa_aberto": True}), \
                  patch.object(routes, "can_user_write_agro_finance_competencia", return_value=True):
                 yield case.client, path, lancamento, entrada
@@ -147,7 +147,7 @@ def test_revisar_banco_apos_troca_em_outra_aba_mesmo_saldo(conta):
 
 def test_consulta_e_operacao_usam_permissoes_distintas(conta):
     client, path, lancamento, entrada = conta
-    lista = "/agro/financeiro/contas-receber" if entrada else "/agro/financeiro/contas-pagar"
+    lista = "/financeiro/contas-receber" if entrada else "/financeiro/contas-pagar"
     consultar = {"area:financeiro", "financeiro.contas.consultar"}
     data = {"data_baixa": date.today().isoformat()}
     with patch.object(routes, "build_financeiro_agro_query") as contratos:

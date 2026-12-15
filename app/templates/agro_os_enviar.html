@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+
+{% block extra_styles %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/agro.css') }}">
+{% endblock %}
+
+{% block content %}
+<div class="container py-4">
+  <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-4">
+    <div>
+      <h2 class="text-dark mb-1">Enviar OS Agro</h2>
+      <p class="text-muted mb-0">Contrato #{{ contrato.id }} · {{ contrato.propriedade_nome }}</p>
+    </div>
+    <a href="{{ lista_url }}" class="btn btn-outline-secondary btn-sm">
+      <i class="bi bi-arrow-left me-1"></i> Voltar para as OS
+    </a>
+  </div>
+
+  <div class="card shadow-sm rounded-4 border-0">
+    <div class="card-body p-4">
+      <p class="mb-2">A OS ficará disponível para os pilotos da equipe <strong>{{ contrato.equipe.nome }}</strong>.</p>
+      {% if area_os.contratada %}
+        <p class="text-muted mb-4">{{ area_os.concluida }} de {{ area_os.contratada }} ha concluídos. Saldo de <strong>{{ area_os.saldo }} ha</strong>.</p>
+      {% else %}
+        <p class="text-muted mb-4">Área contratada não informada.</p>
+      {% endif %}
+      <form method="post">
+        {% if ija_csrf_enabled %}<input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">{% endif %}
+        <input type="hidden" name="identificador_os" value="{{ identificador }}">
+        <div class="row g-3 align-items-end">
+          <div class="col-sm-auto">
+            <label class="form-label fw-semibold" for="data-aplicacao">Data prevista da aplicação</label>
+            <input type="date" id="data-aplicacao" name="data_aplicacao" value="{{ data_informada }}" required
+                   class="form-control{% if erro_data %} is-invalid{% endif %}"{% if erro_data %} aria-describedby="erro-data-aplicacao"{% endif %}>
+            {% if erro_data %}<div class="invalid-feedback" id="erro-data-aplicacao">{{ erro_data }}</div>{% endif %}
+          </div>
+          <div class="col-sm-auto">
+            <button type="submit" class="btn btn-success">
+              <i class="bi bi-send me-1"></i> Enviar para a equipe
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}
