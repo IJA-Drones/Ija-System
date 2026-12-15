@@ -142,6 +142,20 @@ AGRO_SERVICO_OPTIONS = (
 
 AGRO_CONTRATO_STATUS_OPTIONS = ContratoAgro.STATUS_OPTIONS
 AGRO_OS_STATUS_OPTIONS = OrdemServicoAgro.STATUS_OPTIONS
+AGRO_OS_NUMERIC_FIELDS = (
+    "altura_voo_m",
+    "largura_faixa_m",
+    "temperatura_min_c",
+    "temperatura_max_c",
+    "umidade_min_pct",
+    "umidade_max_pct",
+    "vento_min_kmh",
+    "vento_max_kmh",
+    "area_total_ha",
+    "total_calda_l",
+    "media_aplicada_l_ha",
+    "taxa_aplicacao_l_ha",
+)
 AGRO_RD_MAPEAMENTO_STATUS_OPTIONS = RdMapeamentoAgro.STATUS_OPTIONS
 AGRO_RD_MAPEAMENTO_RESPOSTA_OPTIONS = RdMapeamentoAgro.RESPOSTA_OPTIONS
 AGRO_FINANCEIRO_STATUS_OPTIONS = FinanceiroAgro.STATUS_OPTIONS
@@ -315,6 +329,12 @@ def _require_agro_edit():
         abort(403)
 
 
+def _can_enviar_agro_os(method="GET"):
+    return getattr(current_user, "tipo_usuario", None) != "piloto_agro" and can_access_endpoint(
+        current_user, "main.agro_os_enviar", method, legacy=can_edit_agro_panel(current_user),
+    )
+
+
 def _require_agro_finance_edit():
     if not route_access(current_user, can_edit_agro_finance_panel(current_user)):
         abort(403)
@@ -446,8 +466,10 @@ def _get_orcamento_agro_or_404(orcamento_id: int):
     return query.filter(OrcamentoAgro.id == orcamento_id).first_or_404()
 
 
-def _get_contrato_agro_or_404(contrato_id: int):
+def _get_contrato_agro_or_404(contrato_id: int, *, bloquear=False):
     query = apply_prefeitura_scope(ContratoAgro.query, current_user, ContratoAgro.prefeitura_id)
+    if bloquear:
+        query = query.with_for_update(of=ContratoAgro)
     return query.filter(ContratoAgro.id == contrato_id).first_or_404()
 
 
@@ -549,8 +571,11 @@ def _build_piloto_agro_contratos_query(piloto, q: str = ""):
     return query.order_by(ContratoAgro.atualizado_em.desc(), ContratoAgro.id.desc())
 
 
-def _get_contrato_agro_for_piloto_or_404(contrato_id: int, piloto):
-    return _build_piloto_agro_contratos_query(piloto).filter(ContratoAgro.id == contrato_id).first_or_404()
+def _get_contrato_agro_for_piloto_or_404(contrato_id: int, piloto, *, bloquear=False):
+    query = _build_piloto_agro_contratos_query(piloto)
+    if bloquear:
+        query = query.with_for_update(of=ContratoAgro)
+    return query.filter(ContratoAgro.id == contrato_id).first_or_404()
 
 
 def _build_piloto_agro_ordens_servico_query(piloto, q: str = "", status: str = ""):
@@ -706,6 +731,7 @@ def _build_os_agro_form_context(
         "modo": modo,
         "contrato": contrato,
         "ordem_servico": ordem_servico,
+        "area_os": _build_agro_os_area_summary(contrato, excluir_os=ordem_servico),
         "form": form,
         "errors": errors,
         "equipes": equipes,
@@ -3326,12 +3352,36 @@ def _build_contrato_agro_draft(orcamento):
 
 
 def _build_os_agro_identificador():
-    return f"AGRO-{datetime.now().strftime('%Y%m%d%H%M%S')}"
+    return f"AGRO-{datetime.now():%Y%m%d%H%M%S}-{uuid.uuid4().hex[:24].upper()}"
 
 
-def _build_os_agro_area_total_from_contrato(contrato):
-    area_contratada = _parse_area_contratada_decimal(getattr(contrato, "area_contratada", None))
-    return _format_decimal_br_value(area_contratada) if area_contratada is not None else ""
+def _build_agro_os_area_summary(contrato, *, excluir_os=None):
+    contratada = _parse_area_contratada_decimal(contrato.area_contratada)
+    concluida = sum(
+        (
+            ordem.area_total_ha
+            for ordem in contrato.ordens_servico
+            if ordem is not excluir_os
+            and ordem.status == OrdemServicoAgro.STATUS_CONCLUIDA
+            and ordem.area_total_ha is not None
+        ),
+        Decimal("0"),
+    )
+    saldo = None
+    if contratada is not None:
+        contratada = Decimal(f"{contratada:.2f}")
+        saldo = max(contratada - concluida, Decimal("0"))
+    return {
+        "contratada": _format_decimal_br_value(contratada),
+        "concluida": _format_decimal_br_value(concluida),
+        "saldo": _format_decimal_br_value(saldo),
+        "pode_enviar": (
+            contrato.status == ContratoAgro.STATUS_APROVADO
+            and contrato.equipe is not None
+            and contrato.equipe.ativa
+            and saldo != 0
+        ),
+    }
 
 
 def _build_equipamento_agro_meta(equipamento):
@@ -3388,7 +3438,7 @@ def _build_os_agro_defaults(contrato):
         "umidade_max_pct": "",
         "vento_min_kmh": "",
         "vento_max_kmh": "",
-        "area_total_ha": _build_os_agro_area_total_from_contrato(contrato),
+        "area_total_ha": "",
         "total_calda_l": "",
         "media_aplicada_l_ha": "",
         "taxa_aplicacao_l_ha": "",
@@ -3491,12 +3541,13 @@ def _validate_os_agro_form(form, equipes, equipamentos, *, ordem_atual=None):
 
     if not form["identificador_os"]:
         errors["identificador_os"] = "Informe o identificador da OS Agro."
+    elif len(form["identificador_os"]) > 50:
+        errors["identificador_os"] = "Informe um identificador com até 50 caracteres."
     else:
         query = OrdemServicoAgro.query.filter(db.func.lower(OrdemServicoAgro.identificador_os) == form["identificador_os"].lower())
-        query = apply_prefeitura_scope(query, current_user, OrdemServicoAgro.prefeitura_id)
         if ordem_atual is not None:
             query = query.filter(OrdemServicoAgro.id != ordem_atual.id)
-        if query.first():
+        if query.with_entities(OrdemServicoAgro.id).first():
             errors["identificador_os"] = "Ja existe uma OS Agro com esse identificador."
 
     if not form["cliente_nome"]:
@@ -3545,24 +3596,28 @@ def _validate_os_agro_form(form, equipes, equipamentos, *, ordem_atual=None):
             errors["drone_mapeamento_id"] = "O drone de mapeamento precisa pertencer a equipe selecionada."
 
     numeric_fields = {}
-    for field_name in (
-        "altura_voo_m",
-        "largura_faixa_m",
-        "temperatura_min_c",
-        "temperatura_max_c",
-        "umidade_min_pct",
-        "umidade_max_pct",
-        "vento_min_kmh",
-        "vento_max_kmh",
-        "area_total_ha",
-        "total_calda_l",
-        "media_aplicada_l_ha",
-        "taxa_aplicacao_l_ha",
-    ):
+    for field_name in AGRO_OS_NUMERIC_FIELDS:
         value = _parse_decimal_input(form[field_name])
         if form[field_name] and value is None:
             errors[field_name] = "Informe um valor numerico valido."
         numeric_fields[field_name] = value
+
+    area = numeric_fields["area_total_ha"]
+    if form["area_total_ha"] and (
+        not re.fullmatch(r"[0-9][0-9.,]*", form["area_total_ha"])
+        or (area is not None and area >= Decimal("9999999999.995"))
+    ):
+        errors["area_total_ha"] = "Informe uma área aplicada válida em hectares."
+    elif (
+        form["status"] == OrdemServicoAgro.STATUS_CONCLUIDA
+        and (area is None or area < Decimal("0.005"))
+        and not (
+            ordem_atual is not None
+            and ordem_atual.status == OrdemServicoAgro.STATUS_CONCLUIDA
+            and area == ordem_atual.area_total_ha
+        )
+    ):
+        errors.setdefault("area_total_ha", "Informe a área aplicada para concluir a OS.")
 
     if form["uf_operacao"] and len(form["uf_operacao"]) != 2:
         errors["uf_operacao"] = "UF deve ter 2 letras."
@@ -7014,6 +7069,8 @@ def register_routes(bp):
             filters={"q": q, "equipe_id": equipe_id, "total": len(contratos)},
             status_options=AGRO_CONTRATO_STATUS_OPTIONS,
             can_edit_payment_receipts=can_edit_agro_panel(current_user) or can_edit_agro_finance_panel(current_user),
+            areas_os={contrato.id: _build_agro_os_area_summary(contrato) for contrato in contratos},
+            can_enviar_os=_can_enviar_agro_os(),
         )
 
     @bp.route("/agro/contratos/<int:contrato_id>/template", methods=["POST"], endpoint="agro_contrato_template_salvar")
@@ -7190,7 +7247,8 @@ def register_routes(bp):
             q=q,
             status=status if status in AGRO_OS_STATUS_OPTIONS else "",
             equipe_id=equipe_id,
-        ).all()
+        ).options(joinedload(OrdemServicoAgro.contrato).selectinload(ContratoAgro.ordens_servico)).all()
+        contratos = {ordem.contrato_agro_id: ordem.contrato for ordem in ordens_servico}
 
         return render_template(
             "agro_os_listar.html",
@@ -7200,6 +7258,8 @@ def register_routes(bp):
             filters={"q": q, "status": status, "equipe_id": equipe_id, "total": len(ordens_servico)},
             is_editable=can_edit_agro_panel(current_user),
             is_admin_agro=is_admin_global_user(current_user) and can_access_agro_panel(current_user),
+            areas_os={contrato_id: _build_agro_os_area_summary(contrato) for contrato_id, contrato in contratos.items()},
+            can_enviar_os=_can_enviar_agro_os(),
         )
 
     @bp.route("/agro/logs-voo", methods=["GET"], endpoint="agro_logs_voo")
@@ -7357,67 +7417,103 @@ def register_routes(bp):
             mimetype="application/vnd.google-earth.kml+xml",
         )
 
+    @bp.route("/agro/contratos/<int:contrato_id>/os/enviar", methods=["GET", "POST"], endpoint="agro_os_enviar")
+    @login_required
+    def agro_os_enviar(contrato_id):
+        if not _can_enviar_agro_os(request.method):
+            abort(403)
+        contrato = _get_contrato_agro_or_404(contrato_id, bloquear=request.method == "POST")
+        area_os = _build_agro_os_area_summary(contrato)
+        lista_url = url_for("main.agro_os_listar", q=f"#{contrato.id}")
+        identificador = _build_os_agro_identificador()
+        data_informada = ""
+        erro_data = None
+
+        if request.method == "POST":
+            identificador = request.form.get("identificador_os", "")
+            if not re.fullmatch(r"AGRO-[0-9]{14}-[A-F0-9]{24}", identificador):
+                abort(400)
+            if any(ordem.identificador_os == identificador for ordem in contrato.ordens_servico):
+                return redirect(lista_url)
+
+        if not area_os["pode_enviar"]:
+            if area_os["saldo"] == "0,00":
+                flash("O contrato já atingiu a área contratada.", "info")
+            else:
+                flash("Aprove o contrato e defina uma equipe ativa para enviar uma OS.", "warning")
+            return redirect(lista_url)
+
+        if request.method == "POST":
+            data_informada = request.form.get("data_aplicacao", "")
+            data_aplicacao = _parse_iso_date(data_informada)
+            if data_aplicacao is None:
+                erro_data = "Informe a data prevista da aplicação."
+            else:
+                form = _build_os_agro_defaults(contrato)
+                form["identificador_os"] = identificador
+                ordem_servico = OrdemServicoAgro()
+                _apply_ordem_servico_agro_form(
+                    ordem_servico,
+                    contrato,
+                    form,
+                    data_aplicacao=data_aplicacao,
+                    equipe_id=contrato.equipe_agro_id,
+                    drone_pulverizacao_id=None,
+                    drone_pulverizacao=None,
+                    drone_mapeamento_id=None,
+                    drone_mapeamento=None,
+                    numeric_fields=dict.fromkeys(AGRO_OS_NUMERIC_FIELDS),
+                )
+                db.session.add(ordem_servico)
+                try:
+                    db.session.commit()
+                except IntegrityError:
+                    db.session.rollback()
+                    contrato = _get_contrato_agro_or_404(contrato_id)
+                    if any(ordem.identificador_os == identificador for ordem in contrato.ordens_servico):
+                        return redirect(lista_url)
+                    raise
+                flash("Nova OS disponível para os pilotos da equipe no painel Agro.", "success")
+                return redirect(lista_url)
+
+        return render_template(
+            "agro_os_enviar.html",
+            contrato=contrato,
+            area_os=area_os,
+            identificador=identificador,
+            data_informada=data_informada,
+            erro_data=erro_data,
+            lista_url=lista_url,
+        )
+
     @bp.route("/agro/contratos/<int:contrato_id>/os/cadastrar", methods=["GET", "POST"], endpoint="agro_os_nova")
     @login_required
     def agro_os_nova(contrato_id):
-        pilot_form_mode = getattr(current_user, "tipo_usuario", None) == "piloto_agro"
-        piloto_logado = None
-        if pilot_form_mode:
-            piloto_logado = _get_logged_piloto_agro()
-            if piloto_logado is None:
-                flash("Seu usuario nao esta vinculado a um piloto agro.", "danger")
-                return redirect(url_for("auth.logout"))
-        else:
+        if getattr(current_user, "tipo_usuario", None) != "piloto_agro":
             _require_agro_access()
-            flash("A criacao da OS Agro agora deve ser feita pelo piloto no painel Agro.", "info")
-            return redirect(url_for("main.agro_contratos_template"))
+            return redirect(url_for("main.agro_os_enviar", contrato_id=contrato_id))
 
-        if pilot_form_mode:
-            contrato = _get_contrato_agro_for_piloto_or_404(contrato_id, piloto_logado)
-        else:
-            contrato = _get_contrato_agro_or_404(contrato_id)
-        if contrato.status != ContratoAgro.STATUS_APROVADO:
-            flash("A OS Agro so pode ser criada a partir de um contrato aprovado.", "warning")
-            if pilot_form_mode:
-                return redirect(url_for("main.agro_piloto_os_listar"))
-            return redirect(url_for("main.agro_contrato_editar", orcamento_id=contrato.orcamento.id))
+        piloto_logado = _get_logged_piloto_agro()
+        if piloto_logado is None:
+            flash("Seu usuario nao esta vinculado a um piloto agro.", "danger")
+            return redirect(url_for("auth.logout"))
 
-        if not contrato.equipe_agro_id:
-            flash("Defina a equipe responsavel no template operacional antes de criar a OS Agro.", "warning")
-            return redirect(url_for("main.agro_piloto_dashboard" if not pilot_form_mode else "main.agro_piloto_os_listar"))
+        contrato = _get_contrato_agro_for_piloto_or_404(
+            contrato_id, piloto_logado, bloquear=request.method == "POST",
+        )
+        if contrato.ordens_servico:
+            flash("O contrato já tem OS cadastrada. Consulte as ordens da sua equipe.", "info")
+            return redirect(url_for("main.agro_piloto_os_listar", q=f"#{contrato.id}"))
 
-        if pilot_form_mode and piloto_logado.equipe_agro_id != contrato.equipe_agro_id:
-            flash("Este contrato aprovado esta vinculado a outra equipe.", "warning")
-            return redirect(url_for("main.agro_piloto_os_listar"))
-
-        if pilot_form_mode:
-            ordem_existente = (
-                _build_piloto_agro_ordens_servico_query(piloto_logado)
-                .filter(OrdemServicoAgro.contrato_agro_id == contrato.id)
-                .order_by(OrdemServicoAgro.criado_em.desc(), OrdemServicoAgro.id.desc())
-                .first()
-            )
-        else:
-            ordem_existente = (
-                apply_prefeitura_scope(OrdemServicoAgro.query, current_user, OrdemServicoAgro.prefeitura_id)
-                .filter(OrdemServicoAgro.contrato_agro_id == contrato.id)
-                .order_by(OrdemServicoAgro.criado_em.desc(), OrdemServicoAgro.id.desc())
-                .first()
-            )
-        if ordem_existente is not None:
-            flash("Este contrato ja possui OS cadastrada. Voce pode atualiza-la no formulario.", "info")
-            return redirect(url_for("main.agro_os_editar", os_id=ordem_existente.id))
-
-        equipes, pilotos, equipamentos = _build_os_agro_form_options(piloto_logado=piloto_logado if pilot_form_mode else None)
+        equipes, pilotos, equipamentos = _build_os_agro_form_options(piloto_logado=piloto_logado)
 
         errors = {}
         form = _normalize_os_agro_form(request.form if request.method == "POST" else _build_os_agro_defaults(contrato))
-        if pilot_form_mode:
-            form["equipe_agro_id"] = str(contrato.equipe_agro_id or "")
-        if not form.get("area_total_ha"):
-            form["area_total_ha"] = _build_os_agro_area_total_from_contrato(contrato)
+        form["equipe_agro_id"] = str(contrato.equipe_agro_id)
 
         if request.method == "POST":
+            if form["status"] == OrdemServicoAgro.STATUS_CONCLUIDA:
+                require_permission(current_user, "agro.os.concluir")
             (
                 errors,
                 data_aplicacao,
@@ -7445,7 +7541,7 @@ def register_routes(bp):
                         equipes=equipes,
                         pilotos=pilotos,
                         equipamentos=equipamentos,
-                        pilot_form_mode=pilot_form_mode,
+                        pilot_form_mode=True,
                         piloto_logado=piloto_logado,
                     ),
                 )
@@ -7462,7 +7558,7 @@ def register_routes(bp):
                 drone_mapeamento_id=drone_mapeamento_id,
                 drone_mapeamento=drone_mapeamento,
                 numeric_fields=numeric_fields,
-                piloto=piloto_logado if pilot_form_mode else None,
+                piloto=piloto_logado,
             )
             db.session.add(ordem_servico)
             db.session.flush()
@@ -7484,37 +7580,14 @@ def register_routes(bp):
                             equipes=equipes,
                             pilotos=pilotos,
                             equipamentos=equipamentos,
-                            pilot_form_mode=pilot_form_mode,
+                            pilot_form_mode=True,
                             piloto_logado=piloto_logado,
                         ),
                     )
 
-            if not pilot_form_mode:
-                uploaded_map = request.files.get("mapa_aplicacao")
-                if uploaded_map and uploaded_map.filename:
-                    try:
-                        _save_os_agro_map_image(ordem_servico, uploaded_map)
-                    except ValueError as exc:
-                        db.session.rollback()
-                        flash(str(exc), "warning")
-                        return render_template(
-                            "agro_os_form.html",
-                            **_build_os_agro_form_context(
-                                modo="novo",
-                                contrato=contrato,
-                                form=form,
-                                errors=errors,
-                                equipes=equipes,
-                                pilotos=pilotos,
-                                equipamentos=equipamentos,
-                                pilot_form_mode=pilot_form_mode,
-                                piloto_logado=piloto_logado,
-                            ),
-                        )
-
             db.session.commit()
             flash("OS Agro criada com sucesso.", "success")
-            return redirect(url_for("main.agro_piloto_os_listar" if pilot_form_mode else "main.agro_os_listar"))
+            return redirect(url_for("main.agro_piloto_os_listar"))
 
         return render_template(
             "agro_os_form.html",
@@ -7526,7 +7599,7 @@ def register_routes(bp):
                 equipes=equipes,
                 pilotos=pilotos,
                 equipamentos=equipamentos,
-                pilot_form_mode=pilot_form_mode,
+                pilot_form_mode=True,
                 piloto_logado=piloto_logado,
             ),
         )
@@ -7560,9 +7633,6 @@ def register_routes(bp):
                 require_permission(current_user, "agro.os.concluir")
             if pilot_form_mode:
                 form["equipe_agro_id"] = str(ordem_servico.equipe_agro_id or "")
-            if not form.get("area_total_ha"):
-                form["area_total_ha"] = _build_os_agro_area_total_from_contrato(contrato)
-
             (
                 errors,
                 data_aplicacao,
@@ -7662,8 +7732,6 @@ def register_routes(bp):
             return redirect(url_for("main.agro_piloto_os_listar" if pilot_form_mode else "main.agro_os_listar"))
 
         form = _serialize_os_agro_form(ordem_servico)
-        if not form.get("area_total_ha"):
-            form["area_total_ha"] = _build_os_agro_area_total_from_contrato(contrato)
         if pilot_form_mode:
             form["equipe_agro_id"] = str(ordem_servico.equipe_agro_id or "")
         return render_template(

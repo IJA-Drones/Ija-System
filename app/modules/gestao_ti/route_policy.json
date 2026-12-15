@@ -1403,6 +1403,10 @@
     "GET": "agro.os.criar",
     "POST": "agro.os.criar"
   },
+  "main.agro_os_enviar": {
+    "GET": "agro.os.editar",
+    "POST": "agro.os.editar"
+  },
   "main.agro_os_editar": {
     "GET": "agro.os.editar",
     "POST": "agro.os.editar"

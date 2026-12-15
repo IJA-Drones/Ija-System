@@ -655,6 +655,7 @@
             'main.agro_contratos_template',
             'main.agro_os_listar',
             'main.agro_os_nova',
+            'main.agro_os_enviar',
             'main.agro_os_editar',
             'main.agro_logs_voo',
             'main.agro_logs_voo_exportar',
@@ -802,7 +803,7 @@
                 {% endif %}
                 <li class="nav-item">
                   <a
-                    class="nav-link sub-link {% if request.endpoint in ['main.agro_os_listar', 'main.agro_os_nova', 'main.agro_os_editar'] %}active{% endif %}"
+                    class="nav-link sub-link {% if request.endpoint in ['main.agro_os_listar', 'main.agro_os_nova', 'main.agro_os_enviar', 'main.agro_os_editar'] %}active{% endif %}"
                     href="{{ url_for('main.agro_os_listar') }}"
                    data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_os_listar')) if central_ti_url_allowed is defined else true) else 'false' }}">
                     <i class="bi bi-clipboard2-data-fill me-2"></i><span>Ordens de Servico</span>

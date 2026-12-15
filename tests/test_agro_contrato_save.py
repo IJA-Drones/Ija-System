@@ -1,3 +1,4 @@
+import re
 import time
 from decimal import Decimal
 from io import BytesIO
@@ -11,10 +12,13 @@ from app import create_app
 from app.extensions import db
 from app.models import (
     AuditoriaUsuario,
+    CentralTiPerfilConfiguracao,
+    CentralTiSelecao,
     ContratoAgro,
     EquipeAgro,
     OrcamentoAgro,
     OrdemServicoAgro,
+    PilotoAgro,
     Prefeitura,
     RdMapeamentoAgro,
     Usuario,
@@ -209,6 +213,89 @@ def test_create_and_edit_contract(app, client, budget_id, team_id):
         assert contract.id == contract_id
         assert contract.equipe_agro_id == team_id
         assert contract.contratante_nome == "Nome atualizado"
+
+
+@pytest.mark.parametrize("central_ti", [False, True])
+def test_gestao_envia_nova_os_pelo_saldo_do_contrato(app, client, central_ti):
+    app.config.update(CENTRAL_TI_ENABLED=central_ti, CENTRAL_TI_ENFORCE_PERMISSIONS=central_ti)
+    with app.app_context():
+        if central_ti:
+            db.session.add(CentralTiPerfilConfiguracao(perfil_codigo="admin", versao=1, atualizado_por_id=1))
+            db.session.flush()
+            db.session.add_all(
+                CentralTiSelecao(perfil_codigo="admin", codigo=codigo)
+                for codigo in ("area:agro", "agro.contratos.consultar", "agro.os.consultar", "agro.os.editar")
+            )
+        contrato = agro_routes._build_contrato_agro_draft(db.session.get(OrcamentoAgro, 1))
+        contrato.status = ContratoAgro.STATUS_APROVADO
+        contrato.equipe_agro_id = 1
+        contrato.area_contratada = "50,00 ha"
+        equipe_externa = EquipeAgro(nome="Outra equipe", prefeitura_id=1)
+        db.session.add_all([contrato, equipe_externa])
+        for user_id, equipe in ((2, db.session.get(EquipeAgro, 1)), (3, equipe_externa)):
+            piloto = PilotoAgro(nome=f"Piloto {user_id}", equipe=equipe, prefeitura_id=1)
+            db.session.add(Usuario(
+                id=user_id, login=f"piloto-{user_id}", nome_uvis=piloto.nome, senha_hash="unused",
+                tipo_usuario="piloto_agro", piloto_agro=piloto, prefeitura_id=1,
+            ))
+        db.session.flush()
+        contrato_id = contrato.id
+        for identificador, status, area in (
+            ("OS-PRIMEIRA", "CONCLUIDA", 20),
+            ("OS-CANCELADA", "CANCELADA", 10),
+            ("OS-EM-CAMPO", "EM EXECUCAO", 5),
+        ):
+            db.session.add(OrdemServicoAgro(
+                contrato=contrato, orcamento_agro_id=1, equipe_agro_id=1, prefeitura_id=1,
+                identificador_os=identificador, status=status, area_total_ha=area,
+                cliente_nome="Cliente teste", propriedade_nome="Fazenda teste",
+            ))
+        db.session.commit()
+
+    lista = client.get("/agro/os?status=CONCLUIDA").get_data(as_text=True)
+    assert "20,00 de 50,00 ha concluídos" in lista and "Saldo de 30,00 ha" in lista
+    assert "Enviar nova OS" in lista
+    pagina_operacional = client.get("/agro/contratos/template").get_data(as_text=True)
+    assert "Enviar nova OS" in pagina_operacional and "Saldo de 30,00 ha" in pagina_operacional
+    url = f"/agro/contratos/{contrato_id}/os/enviar"
+    pagina_envio = client.get(url).get_data(as_text=True)
+    identificador = re.search(r'name="identificador_os" value="([^"]+)"', pagina_envio)[1]
+    dados = {"identificador_os": identificador, "data_aplicacao": "2026-12-17"}
+    assert "Informe a data prevista" in client.post(url, data={**dados, "data_aplicacao": ""}).get_data(as_text=True)
+    for _ in range(2):
+        assert client.post(url, data=dados).status_code == 302
+
+    with app.app_context():
+        nova_os = OrdemServicoAgro.query.filter_by(identificador_os=identificador).one()
+        assert nova_os.contrato_agro_id == contrato_id
+        assert nova_os.status == OrdemServicoAgro.STATUS_PLANEJADA and nova_os.area_total_ha is None
+        assert nova_os.data_aplicacao.isoformat() == dados["data_aplicacao"]
+        assert nova_os.equipe_agro_id == 1
+        assert OrdemServicoAgro.query.filter_by(contrato_agro_id=contrato_id).count() == 4
+        url_editar = f"/agro/os/{nova_os.id}/editar"
+
+    piloto_clientes = {user_id: app.test_client() for user_id in (2, 3)}
+    for user_id, piloto_client in piloto_clientes.items():
+        with piloto_client.session_transaction() as session:
+            now = time.time()
+            session.update(_user_id=str(user_id), _fresh=True)
+            session[SESSION_KEY] = {"csrf": "test-token", "created_at": now, "last_activity": now}
+
+    piloto, outra_equipe = piloto_clientes[2], piloto_clientes[3]
+    assert outra_equipe.get(url_editar).status_code == 404
+    assert piloto.get(url).status_code == 403
+    assert identificador in piloto.get("/agro/piloto/os").get_data(as_text=True)
+    pagina_piloto = piloto.get(url_editar).get_data(as_text=True)
+    assert "Saldo do contrato antes de contabilizar esta OS: 30,00 ha" in pagina_piloto
+    assert 'name="area_total_ha" inputmode="decimal" value=""' in pagina_piloto
+    conclusao = {**dados, "status": "CONCLUIDA", "cliente_nome": "Cliente teste", "propriedade_nome": "Fazenda teste"}
+    assert "Informe a área aplicada" in piloto.post(url_editar, data=conclusao).get_data(as_text=True)
+    assert piloto.post(url_editar, data={**conclusao, "area_total_ha": "30,00"}).status_code == 302
+
+    lista = client.get("/agro/os").get_data(as_text=True)
+    assert "50,00 de 50,00 ha concluídos" in lista and "Saldo de 0,00 ha" in lista
+    assert "Enviar nova OS" not in lista
+    assert client.get(url).status_code == 302
 
 
 @pytest.mark.parametrize("wrapped", [False, True])
