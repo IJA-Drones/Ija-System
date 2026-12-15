@@ -6,14 +6,21 @@ from requests.exceptions import RequestException
 from app.extensions import db
 from app.modules.equipamentos.exporters import XLSX_MIME, build_manutencao_pdf, build_manutencoes_excel, build_pecas_usadas_excel
 from app.shared.skybox import SkyboxError, SkyboxFileNotFoundError, stream_skybox_file
-from app.models import Baterias, BateriaAtualizacao, ControlesRemotos, Drones, ManutencaoEquipamento, Veiculos
+from app.models import (
+    Baterias, BateriaAtualizacao, ControlesRemotos, Drones, ManutencaoEquipamento, Veiculos,
+    STATUS_EQUIPAMENTO, STATUS_FINAL_MANUTENCAO, STATUS_INICIAL_MANUTENCAO,
+)
+from app.modules.equipamentos.status_manutencao import indicadores_manutencao, tempo_total_manutencao
 from app.modules.equipamentos.checklist_notificacoes import checklist_defects, visible_vehicle_checklists
-from app.modules.equipamentos.controles import CONTROL_NOTES_LIMIT, list_controles, list_maintenance_controls, maintenance_controls_query
+from app.modules.equipamentos.controles import (
+    CONTROL_NOTES_LIMIT, list_controles, list_maintenance_controls, maintenance_controls_query,
+)
 from app.modules.equipamentos.service import (
     MANUTENCAO_STATUS_ALIASES,
     build_bateria_edit_form,
     build_drone_edit_form,
     can_open_maintenance_os,
+    consulta_historico_manutencoes,
     create_bateria,
     create_drone,
     delete_bateria,
@@ -128,9 +135,11 @@ def _maintenance_vehicle_choices():
     return maintenance_vehicles_query(current_user).order_by(Veiculos.placa, Veiculos.id).all()
 
 
-def _maintenance_history(equipment):
-    filters = {maintenance_equipment_key(equipment): equipment.id} if equipment else {}
-    return list_historico_manutencoes(user=current_user, **filters)
+def _filtro_status_equipamento():
+    status = request.args.get("status_equipamento", "")
+    if status and status not in STATUS_EQUIPAMENTO:
+        abort(400, description="Status do equipamento inválido.")
+    return status
 
 
 def _get_scoped_bateria_or_404(bateria_id: int):
@@ -418,6 +427,7 @@ def register_routes(bp):
         _require_maintenance_access()
         data = request.form if request.method == "POST" else request.args
         form = data.to_dict()
+        form.setdefault("status_equipamento", STATUS_INICIAL_MANUTENCAO)
         equipment = _selected_maintenance_equipment(data)
         checklist = None
         checklist_id = _maintenance_id(data, "checklist_veiculo_id")
@@ -442,6 +452,8 @@ def register_routes(bp):
                 errors["equipamento_id"] = "Selecione o equipamento."
             if isinstance(equipment, ControlesRemotos) and len(form.get("observacoes_controle", "").strip()) > CONTROL_NOTES_LIMIT:
                 errors["observacoes_controle"] = f"Use até {CONTROL_NOTES_LIMIT} caracteres."
+            if form["status_equipamento"] not in STATUS_EQUIPAMENTO:
+                errors["status_equipamento"] = "Selecione um status do equipamento válido."
             report = form.get("avarias_identificadas", "").strip()
             if not report:
                 errors["avarias_identificadas"] = "Informe o motivo da manutenção."
@@ -484,6 +496,7 @@ def register_routes(bp):
             form=form,
             errors=errors,
             tipos_manutencao=TIPOS_MANUTENCAO,
+            status_equipamento_opcoes=STATUS_EQUIPAMENTO,
             limite_observacoes_controle=CONTROL_NOTES_LIMIT,
             alocacoes=equipment_team_assignments(drones + vehicles + controls, user=current_user),
             fotos_modelo={drone.id: _maintenance_model_image(drone.modelo) for drone in drones},
@@ -492,30 +505,42 @@ def register_routes(bp):
     @bp.route("/equipamentos/em-manutencao", methods=["GET"], endpoint="equipamentos_manutencao")
     @login_required
     def equipamentos_manutencao():
+        status = _filtro_status_equipamento()
         equipamentos = list_equipamentos_manutencao(user=current_user)
-        controle_alocacoes = equipment_team_assignments(
-            [equipment for equipment in equipamentos if isinstance(equipment, ControlesRemotos)], user=current_user,
-        )
-        equipes = {
-            equipment.id: controle_alocacoes.get(equipment.id, {}).get("equipe")
-            if isinstance(equipment, ControlesRemotos) else equipment.equipe for equipment in equipamentos
-        }
         total = len(equipamentos)
         busca = (request.args.get('q') or '').strip()
+        ordens = scope_maintenance_records(ManutencaoEquipamento.query, ManutencaoEquipamento, current_user)
+        incluir_encerradas = status == STATUS_FINAL_MANUTENCAO and can_access_endpoint(
+            current_user, "main.equipamentos_manutencoes_historico", legacy=maintenance_legacy_access(current_user),
+        )
+        if status:
+            ordens = ordens.filter_by(status_equipamento=status)
+        if incluir_encerradas:
+            ordens = ordens.order_by(ManutencaoEquipamento.status_equipamento_em.desc(), ManutencaoEquipamento.id.desc())
+            linhas = [(os.equipamento, os) for os in ordens]
+        else:
+            abertas = ordens.filter_by(status="aberta").order_by(ManutencaoEquipamento.aberta_em)
+            por_equipamento = {m.controle_id or m.veiculo_id or m.drone_id: m for m in abertas}
+            linhas = [(eq, por_equipamento.get(eq.id)) for eq in equipamentos if not status or eq.id in por_equipamento]
+        equipamentos_listados = {eq.id: eq for eq, _ in linhas}
+        controle_alocacoes = equipment_team_assignments(
+            [eq for eq in equipamentos_listados.values() if isinstance(eq, ControlesRemotos)], user=current_user,
+        )
+        equipes = {
+            eq.id: controle_alocacoes.get(eq.id, {}).get("equipe")
+            if isinstance(eq, ControlesRemotos) else eq.equipe for eq in equipamentos_listados.values()
+        }
         if busca:
             term = busca.casefold()
-            equipamentos = [eq for eq in equipamentos if term in ' '.join(str(value or '') for value in (
+            linhas = [(eq, os) for eq, os in linhas if term in ' '.join(str(value or '') for value in (
                 eq.renomacao, eq.modelo, eq.numero_serie, getattr(eq, "placa", None),
                 equipes[eq.id].nome_equipe if equipes[eq.id] else '',
             )).casefold()]
-        manutencoes = scope_maintenance_records(
-            ManutencaoEquipamento.query.filter_by(status="aberta"), ManutencaoEquipamento, current_user,
-        ).order_by(ManutencaoEquipamento.aberta_em.asc()).all()
         return render_template(
             "equipamentos_manutencao.html",
-            equipamentos=equipamentos,
+            linhas=linhas, incluir_encerradas=incluir_encerradas,
             total=total, busca=busca, resumo=maintenance_overview(current_user),
-            manutencoes_por_equipamento={(m.controle_id or m.veiculo_id or m.drone_id): m for m in manutencoes},
+            status_selecionado=status, status_equipamento_opcoes=STATUS_EQUIPAMENTO,
             equipes_por_equipamento=equipes,
             can_open_os=can_open_maintenance_os(current_user),
         )
@@ -525,13 +550,16 @@ def register_routes(bp):
     def equipamentos_manutencoes_historico():
         _require_maintenance_access()
         equipment = _selected_maintenance_equipment(request.args)
+        status = _filtro_status_equipamento()
+        ordens = consulta_historico_manutencoes(current_user, equipment, status)
         return render_template(
             "equipamentos_manutencoes_historico.html",
-            manutencoes=_maintenance_history(equipment),
+            manutencoes=ordens.all(), indicadores=indicadores_manutencao(ordens),
             drones=list_drones(user=current_user),
             veiculos=_maintenance_vehicle_choices(),
             controles=list_maintenance_controls(current_user),
             equipamento_selecionado=equipment,
+            status_selecionado=status, status_equipamento_opcoes=STATUS_EQUIPAMENTO,
         )
 
     @bp.route("/equipamentos/manutencoes/historico/excel", methods=["GET"], endpoint="equipamentos_manutencoes_historico_excel")
@@ -539,7 +567,8 @@ def register_routes(bp):
     def equipamentos_manutencoes_historico_excel():
         _require_maintenance_access()
         equipment = _selected_maintenance_equipment(request.args)
-        output, filename = build_manutencoes_excel(_maintenance_history(equipment))
+        ordens = list_historico_manutencoes(current_user, equipamento=equipment, status_equipamento=_filtro_status_equipamento())
+        output, filename = build_manutencoes_excel(ordens)
         return send_file(output, mimetype=XLSX_MIME, as_attachment=True, download_name=filename)
 
     @bp.route("/equipamentos/manutencoes/pecas/historico", methods=["GET"], endpoint="equipamentos_manutencoes_pecas_historico")
@@ -568,6 +597,8 @@ def register_routes(bp):
             manutencao=manutencao,
             indices_imagens=indices_imagens_disponiveis(manutencao),
             usos=manutencao.pecas_usadas,
+            status_equipamento_opcoes=STATUS_EQUIPAMENTO,
+            tempo_total=tempo_total_manutencao(manutencao),
             condicoes_chegada=CONDICOES_CHEGADA, condicoes_finais=CONDICOES_FINAIS, tipos_manutencao=TIPOS_MANUTENCAO,
         )
 
@@ -626,6 +657,7 @@ def register_routes(bp):
                                 saldo=p.quantidade, disponivel=p.status == "disponivel_manutencao") for p in catalog],
             form=form,
             condicoes_chegada=CONDICOES_CHEGADA, condicoes_finais=CONDICOES_FINAIS, tipos_manutencao=TIPOS_MANUTENCAO,
+            status_equipamento_opcoes=STATUS_EQUIPAMENTO,
             alocacao=equipment_team_assignments([equipment], user=current_user).get(equipment.id, {}),
             foto_modelo=_maintenance_model_image(equipment.modelo) if isinstance(equipment, Drones) else None,
             usos=list_pecas_usadas_manutencao(equipment, user=current_user),

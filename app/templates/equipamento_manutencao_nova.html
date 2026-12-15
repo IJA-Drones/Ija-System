@@ -1,9 +1,10 @@
 {% extends "base.html" %}
+{% from "_manutencao_status.html" import status_field with context %}
 
 {% block extra_styles %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/components/forms.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/components/buttons.css') }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/equipamento_manutencao_pecas.css', v='20261126-os-referencia-2') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/equipamento_manutencao_pecas.css', v='20261215-status') }}">
 {% endblock %}
 
 {% block content %}
@@ -119,6 +120,7 @@
               {% if errors.get('avarias_identificadas') %}<div class="invalid-feedback">{{ errors.avarias_identificadas }}</div>{% endif %}
             </div>
             <div class="d-grid gap-2">
+              {{ status_field(form, errors) }}
               <div class="os-field">
                 <label for="tipo_manutencao">Tipo de manutenção</label>
                 <select id="tipo_manutencao" name="tipo_manutencao" class="form-select {% if errors.get('tipo_manutencao') %}is-invalid{% endif %}">

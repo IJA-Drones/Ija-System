@@ -105,6 +105,10 @@
 .maintenance-search { display:flex; gap:9px; align-items:center; }
 .maintenance-search input { font-size:.76rem; min-width:250px; border-color:#e0e8f1; padding:11px 14px; }
 .maintenance-search .btn { font-size:.75rem; }
+.maintenance-search select { font-size: .8rem; width: auto; max-width: 100%; }
+@media (max-width: 575.98px) {
+  .maintenance-search input, .maintenance-search select { flex: 1 1 100%; }
+}
 .equipamentos-manutencao-table-wrap { border:1px solid #e5ecf4!important; box-shadow:0 4px 18px #263f5c04!important; }
 .equipamentos-manutencao-page .table thead th { background:#f4f7fb!important; color:#7a8da4!important; font-size:.64rem; letter-spacing:.4px; border:0; padding:17px 18px; }
 .equipamentos-manutencao-page .table tbody td { font-size:.8rem; padding:24px 18px; color:#354d68; border-bottom-color:#edf1f6; }

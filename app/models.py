@@ -2806,6 +2806,16 @@ class EstoqueImportacao(db.Model):
     )
 
 
+STATUS_INICIAL_MANUTENCAO = "aguardando_avaliacao"
+STATUS_FINAL_MANUTENCAO = "concluida"
+STATUS_EQUIPAMENTO = {
+    STATUS_INICIAL_MANUTENCAO: "Aguardando avaliação",
+    "aguardando_orcamento": "Aguardando orçamento",
+    "em_manutencao": "Em manutenção",
+    STATUS_FINAL_MANUTENCAO: "Manutenção concluída",
+}
+
+
 class ManutencaoPecaUso(db.Model):
     __tablename__ = "manutencao_pecas_usadas"
 
@@ -2883,6 +2893,8 @@ class ManutencaoEquipamento(db.Model):
     encerrada_por_id = db.Column(db.Integer, db.ForeignKey("usuarios.id"), nullable=True, index=True)
 
     status = db.Column(db.String(30), nullable=False, default="aberta", index=True)
+    status_equipamento = db.Column(db.String(32), index=True)
+    status_equipamento_em = db.Column(db.DateTime)
     aberta_em = db.Column(db.DateTime, default=datetime.now, nullable=False, index=True)
     encerrada_em = db.Column(db.DateTime, nullable=True, index=True)
     observacoes = db.Column(db.Text, nullable=True)
@@ -2914,6 +2926,11 @@ class ManutencaoEquipamento(db.Model):
     checklist_veiculo = db.relationship("ChecklistSemanalVeiculo", foreign_keys=[checklist_veiculo_id])
     aberta_por = db.relationship("Usuario", foreign_keys=[aberta_por_id], lazy="joined")
     encerrada_por = db.relationship("Usuario", foreign_keys=[encerrada_por_id], lazy="joined")
+    historico_status = db.relationship(
+        "ManutencaoStatusHistorico", back_populates="manutencao",
+        order_by="(ManutencaoStatusHistorico.alterado_em, ManutencaoStatusHistorico.id)",
+        cascade="all, delete-orphan", passive_deletes=True,
+    )
     pecas_usadas = db.relationship(
         "ManutencaoPecaUso",
         back_populates="manutencao",
@@ -2929,9 +2946,27 @@ class ManutencaoEquipamento(db.Model):
             "CASE WHEN controle_id IS NULL THEN 0 ELSE 1 END) = 1",
             name="ck_manutencao_equipamento",
         ),
+        db.CheckConstraint(status_equipamento.in_(tuple(STATUS_EQUIPAMENTO)), name="ck_manutencao_status_equipamento"),
         db.CheckConstraint("checklist_veiculo_id IS NULL OR veiculo_id IS NOT NULL", name="ck_manutencao_checklist_veiculo"),
         db.Index("ix_manutencoes_equipamentos_drone_status", "drone_id", "status"),
         db.Index("ix_manutencoes_equipamentos_periodo", "aberta_em", "encerrada_em"),
+    )
+
+
+class ManutencaoStatusHistorico(db.Model):
+    __tablename__ = "manutencao_status_historico"
+
+    id = db.Column(db.Integer, primary_key=True)
+    manutencao_id = db.Column(db.Integer, db.ForeignKey("manutencoes_equipamentos.id", ondelete="CASCADE"), nullable=False)
+    status_equipamento = db.Column(db.String(32), nullable=False)
+    alterado_em = db.Column(db.DateTime, nullable=False)
+    usuario_id = db.Column(db.Integer, db.ForeignKey("usuarios.id", ondelete="SET NULL"))
+    usuario_nome = db.Column(db.String(200))
+    manutencao = db.relationship("ManutencaoEquipamento", back_populates="historico_status")
+
+    __table_args__ = (
+        db.CheckConstraint(status_equipamento.in_(tuple(STATUS_EQUIPAMENTO)), name="ck_manutencao_historico_status"),
+        db.Index("ix_manutencao_status_cronologia", "manutencao_id", "alterado_em", "id"),
     )
 
 
