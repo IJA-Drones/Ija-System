@@ -102,11 +102,12 @@
               <th>Aplicacao</th>
               <th>Equipe / Pilotos</th>
               <th>Relatorio</th>
-              {% if is_editable %}<th class="col-actions">Acoes</th>{% endif %}
+              {% if is_editable or can_enviar_os %}<th class="col-actions">Acoes</th>{% endif %}
             </tr>
           </thead>
           <tbody>
             {% for os_agro in ordens_servico %}
+              {% set area_os = areas_os[os_agro.contrato_agro_id] %}
               <tr>
                 <td data-label="OS">
                   <div class="fw-bold">{{ os_agro.identificador_os }}</div>
@@ -128,11 +129,17 @@
                   <div class="fw-semibold">#{{ os_agro.contrato.id }} • {{ os_agro.cliente_nome }}</div>
                   <div class="text-muted small">{{ os_agro.propriedade_nome }}</div>
                   <div class="text-muted small">Protocolo: {{ os_agro.protocolo or "-" }}</div>
+                  {% if area_os.contratada %}
+                    <div class="text-muted small">{{ area_os.concluida }} de {{ area_os.contratada }} ha concluídos</div>
+                    <div class="fw-semibold small">Saldo de {{ area_os.saldo }} ha</div>
+                  {% endif %}
                 </td>
                 <td data-label="Aplicacao">
                   <div>{{ os_agro.data_aplicacao.strftime('%d/%m/%Y') if os_agro.data_aplicacao else '-' }}</div>
                   <div class="text-muted small">{{ os_agro.periodo_aplicacao or 'Periodo nao informado' }}</div>
-                  <div class="text-muted small">Area: {{ os_agro.area_total_ha or '-' }} ha</div>
+                  {% if os_agro.area_total_ha is not none %}
+                    <div class="text-muted small">Área aplicada: {{ os_agro.area_total_ha }} ha</div>
+                  {% endif %}
                 </td>
                 <td data-label="Equipe / Pilotos">
                   <div class="fw-semibold">{{ os_agro.equipe.nome if os_agro.equipe else '-' }}</div>
@@ -157,25 +164,30 @@
                     <span class="text-muted">Sem anexos do relatorio</span>
                   {% endif %}
                 </td>
-                {% if is_editable %}
+                {% if is_editable or (can_enviar_os and area_os.pode_enviar) %}
                   <td data-label="Acoes" class="listing-cell-actions">
                     <div class="dropup agro-actions-dropdown">
                       <button class="btn btn-outline-secondary agro-actions-trigger" type="button" data-bs-toggle="dropdown" data-bs-offset="0,8" aria-expanded="false" title="Acoes">
                         <i class="bi bi-three-dots-vertical"></i>
                       </button>
                       <ul class="dropdown-menu dropdown-menu-end shadow border-0">
-                        {% if os_agro.status == 'CONCLUIDA' %}
+                        {% if can_enviar_os and area_os.pode_enviar %}
+                          <li><a href="{{ url_for('main.agro_os_enviar', contrato_id=os_agro.contrato_agro_id) }}" class="dropdown-item py-2">
+                            <i class="bi bi-send text-success me-2"></i> Enviar nova OS
+                          </a></li>
+                        {% endif %}
+                        {% if is_editable and os_agro.status == 'CONCLUIDA' %}
                           <li>
                             <a href="{{ url_for('main.agro_os_relatorio_pdf', os_id=os_agro.id) }}" class="dropdown-item py-2" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_os_relatorio_pdf', os_id=os_agro.id)) if central_ti_url_allowed is defined else true) else 'false' }}">
                               <i class="bi bi-file-earmark-pdf text-danger me-2"></i> Relatorio
                             </a>
                           </li>
                         {% endif %}
-                        <li>
+                        {% if is_editable %}<li>
                           <a href="{{ url_for('main.agro_os_editar', os_id=os_agro.id) }}" class="dropdown-item py-2" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_os_editar', os_id=os_agro.id)) if central_ti_url_allowed is defined else true) else 'false' }}">
                             <i class="bi bi-pencil-square text-success me-2"></i> Editar
                           </a>
-                        </li>
+                        </li>{% endif %}
                         {% if (central_ti_ui_guard(['main.agro_os_deletar'], (is_admin_agro)) if central_ti_ui_guard is defined else (is_admin_agro)) %}
                           <li><hr class="dropdown-divider"></li>
                           <li>
@@ -189,11 +201,13 @@
                       </ul>
                     </div>
                   </td>
+                {% elif can_enviar_os %}
+                  <td data-label="Acoes"></td>
                 {% endif %}
               </tr>
             {% else %}
               <tr>
-                <td colspan="{{ 6 if is_editable else 5 }}" class="text-center py-5">
+                <td colspan="{{ 6 if is_editable or can_enviar_os else 5 }}" class="text-center py-5">
                   <p class="text-muted mb-0">Nenhuma ordem de servico do Agro foi encontrada com os filtros aplicados.</p>
                 </td>
               </tr>

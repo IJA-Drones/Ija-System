@@ -241,10 +241,12 @@
 
         <div class="row g-3 mb-4">
           <div class="col-md-3">
-            <label class="form-label fw-bold small text-muted">Area total de aplicacao (ha)</label>
-            <input type="text" name="area_total_ha" value="{{ form.get('area_total_ha', '') }}" class="form-control {% if errors.get('area_total_ha') %}is-invalid{% endif %}" placeholder="Ex.: 4,12">
+            <label for="area_total_ha" class="form-label fw-bold small text-muted">Área aplicada nesta OS (ha)</label>
+            <input type="text" id="area_total_ha" name="area_total_ha" inputmode="decimal" value="{{ form.get('area_total_ha', '') }}" class="form-control {% if errors.get('area_total_ha') %}is-invalid{% endif %}" placeholder="Ex.: 4,12">
             {% if errors.get('area_total_ha') %}<div class="invalid-feedback">{{ errors.get('area_total_ha') }}</div>{% endif %}
-            <div class="form-text">Esse valor sai no PDF como "Area total de aplicacao: 4,12 hectares".</div>
+            {% if area_os.contratada %}
+              <div class="form-text">Saldo do contrato antes de contabilizar esta OS: {{ area_os.saldo }} ha.</div>
+            {% endif %}
           </div>
           <div class="col-md-3">
             <label class="form-label fw-bold small text-muted">Total de calda (l)</label>

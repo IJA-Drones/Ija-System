@@ -156,7 +156,9 @@
                 <td data-label="Aplicacao">
                   <div>{{ os_agro.data_aplicacao.strftime('%d/%m/%Y') if os_agro.data_aplicacao else '-' }}</div>
                   <div class="text-muted small">{{ os_agro.periodo_aplicacao or 'Periodo nao informado' }}</div>
-                  <div class="text-muted small">Area: {{ os_agro.area_total_ha or '-' }} ha</div>
+                  {% if os_agro.area_total_ha is not none %}
+                    <div class="text-muted small">Área aplicada: {{ os_agro.area_total_ha }} ha</div>
+                  {% endif %}
                 </td>
                 <td data-label="Equipe / Pilotos">
                   <div class="fw-semibold">{{ os_agro.equipe.nome if os_agro.equipe else '-' }}</div>

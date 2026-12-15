@@ -123,6 +123,7 @@
           <tbody>
             {% for contrato in contratos %}
               {% set os_count = contrato.ordens_servico|length %}
+              {% set area_os = areas_os[contrato.id] %}
               <tr>
                 <td data-label="Contrato">
                   <div class="fw-bold">#{{ contrato.id }} - {{ contrato.orcamento.cliente_nome }}</div>
@@ -169,6 +170,9 @@
                       </div>
                     </div>
 
+                    {% if area_os.contratada %}
+                      <div class="text-muted small">{{ area_os.concluida }} de {{ area_os.contratada }} ha concluídos · Saldo de {{ area_os.saldo }} ha</div>
+                    {% endif %}
                     <form method="POST" action="{{ url_for('main.agro_contrato_template_salvar', contrato_id=contrato.id) }}" class="agro-template-form" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_contrato_template_salvar', contrato_id=contrato.id), 'POST') if central_ti_url_allowed is defined else true) else 'false' }}">
                       <div class="agro-template-field agro-template-field-equipe">
                         <label class="small text-muted mb-1">Equipe</label>
@@ -207,6 +211,11 @@
                       <i class="bi bi-three-dots-vertical"></i>
                     </button>
                     <ul class="dropdown-menu dropdown-menu-end shadow border-0 rounded-3">
+                      {% if can_enviar_os and area_os.pode_enviar %}
+                        <li><a href="{{ url_for('main.agro_os_enviar', contrato_id=contrato.id) }}" class="dropdown-item py-2">
+                          <i class="bi bi-send text-success me-2"></i> {{ 'Enviar nova OS' if os_count else 'Enviar OS' }}
+                        </a></li>
+                      {% endif %}
                       <li>
                         <a href="{{ url_for('main.agro_contrato_editar', orcamento_id=contrato.orcamento.id) }}" class="dropdown-item py-2" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_contrato_editar', orcamento_id=contrato.orcamento.id)) if central_ti_url_allowed is defined else true) else 'false' }}">
                           <i class="bi bi-pencil-square text-success me-2"></i> Editar contrato
