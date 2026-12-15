@@ -1,9 +1,10 @@
 {% extends "base.html" %}
+{% from "_manutencao_status.html" import status_field with context %}
 
 {% block extra_styles %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/components/forms.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/components/buttons.css') }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/equipamento_manutencao_pecas.css', v='20261126-os-referencia-2') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/equipamento_manutencao_pecas.css', v='20261215-status') }}">
 {% endblock %}
 
 {% block content %}
@@ -39,7 +40,7 @@
             <label for="equipamento_id" class="form-label">Equipamento *</label>
             <select id="equipamento_id" name="equipamento_id" class="form-select {% if errors.get('equipamento_id') %}is-invalid{% endif %}" required>
               {% if not checklist %}<option value="">Selecione o equipamento</option>{% endif %}
-              {% for group, items in [('Drones', drones), ('Veículos', veiculos)] if items %}
+              {% for group, items in [('Drones', drones), ('Controles remotos', controles), ('Veículos', veiculos)] if items %}
               <optgroup label="{{ group }}">
                 {% for equipment in items %}
                 {% set is_vehicle = equipment.tipo_equipamento == 'veiculos' %}
@@ -49,13 +50,13 @@
                 {% set photo = fotos_modelo.get(equipment.id) %}
                 {% set responsible = equipment.responsavel_exibicao if is_vehicle else none %}
                 <option value="{{ equipment.id }}" data-model="{{ equipment.modelo }}"
-                        data-vehicle="{{ 'true' if is_vehicle else 'false' }}"
+                        data-type="{{ equipment.tipo_equipamento }}"
                         data-serial="{{ equipment.placa if is_vehicle else (equipment.numero_serie or 'Não informado') }}"
                         data-identification="{{ equipment.renomacao }}"
                         data-responsible="{{ responsible or (pilot.nome_piloto if pilot else team.nome_equipe if team else 'Sem responsável vinculado') }}"
                         data-photo="{{ url_for('static', filename=photo) if photo else '' }}"
                         {% if form.get('equipamento_id')|string == equipment.id|string %}selected{% endif %}>
-                  {% if is_vehicle %}{{ equipment.placa }} — {{ equipment.modelo }}{% else %}{{ equipment.renomacao }} — {{ equipment.modelo }} — S/N {{ equipment.numero_serie or 'Não informado' }}{% endif %}
+                  {% if is_vehicle %}{{ equipment.placa }} — {{ equipment.modelo }}{% else %}{{ equipment.renomacao }} — {{ equipment.modelo }}{% if equipment.tipo_equipamento == 'controles_remotos' %} · {{ equipment.drone_vinculado.renomacao }}{% endif %} — S/N {{ equipment.numero_serie or 'Não informado' }}{% endif %}
                   ({{ equipment.status }})
                 </option>
                 {% endfor %}
@@ -102,6 +103,7 @@
               {% if errors.get('avarias_identificadas') %}<div class="invalid-feedback">{{ errors.avarias_identificadas }}</div>{% endif %}
             </div>
             <div class="d-grid gap-2">
+              {{ status_field(form, errors) }}
               <div class="os-field">
                 <label for="tipo_manutencao">Tipo de manutenção</label>
                 <select id="tipo_manutencao" name="tipo_manutencao" class="form-select {% if errors.get('tipo_manutencao') %}is-invalid{% endif %}">
@@ -133,5 +135,5 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ url_for('static', filename='js/manutencao-nova.js', v='20261127-veiculos') }}" defer></script>
+<script src="{{ url_for('static', filename='js/manutencao-nova.js', v='20261215-status') }}" defer></script>
 {% endblock %}

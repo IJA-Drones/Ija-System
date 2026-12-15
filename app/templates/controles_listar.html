@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_manutencao_status.html" import status_badge with context %}
 {% block extra_styles %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/components/tables.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/components/forms.css') }}">
@@ -34,9 +35,19 @@
                         {% else %}<div class="small text-warning mb-2">Vínculo do drone a revisar</div>{% endif %}
                         {% include "_equipamento_equipe.html" %}
                     </td>
-                    <td><span class="badge {{ 'bg-success' if controle.status == 'Ativo' else 'bg-secondary' }}">{{ controle.status }}</span></td>
+                    <td>
+                        <span class="badge {{ 'bg-success' if controle.status == 'Ativo' else 'bg-secondary' }}">{{ controle.status }}</span>
+                        {% if controle.id in etapas %}<div class="mt-1">{{ status_badge(etapas[controle.id]) }}</div>{% endif %}
+                    </td>
                     <td><div class="d-flex flex-wrap gap-2">
                         <a href="{{ url_for('main.historico_controle', controle_id=controle.id) }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-clock-history me-1" aria-hidden="true"></i>Histórico</a>
+                        {% if can_open_os %}
+                        {% if controle.status in status_manutencao %}
+                        <a href="{{ url_for('main.equipamento_manutencao_pecas', drone_id=controle.id) }}" class="btn btn-outline-primary btn-sm">Atender OS</a>
+                        {% else %}
+                        <a href="{{ url_for('main.equipamento_manutencao_nova', equipamento_id=controle.id) }}" class="btn btn-outline-primary btn-sm">Abrir OS</a>
+                        {% endif %}
+                        {% endif %}
                         {% if can_edit %}<a href="{{ url_for('main.editar_controle', controle_id=controle.id) }}" class="btn btn-outline-primary btn-sm">Editar</a>{% else %}<span class="small text-muted align-self-center">Somente leitura</span>{% endif %}
                     </div></td>
                 </tr>

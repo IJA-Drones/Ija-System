@@ -17,6 +17,20 @@ Os dados do drone e a responsabilidade atual são consultados no cadastro e na e
 - Consumos já feitos por versões anteriores permanecem no histórico e não são descontados outra vez. Novos consumos guardam nome, código e série como eram no momento do reparo.
 - Histórico, PDF e Excel incluem as novas informações. O formulário avisa sobre gravação em andamento e confirma quando o rascunho foi salvo.
 
+## Status do equipamento e indicadores
+
+Em **Manutenção → Ordens de serviço**, a OS pode ser aberta para um drone, veículo ou controle remoto. Também há um atalho na lista de controles. A OS de um controle acompanha o reparo do próprio controle, inclusive as peças utilizadas. O drone vinculado mantém sua disponibilidade.
+
+O campo **Status do equipamento** fica no relato de entrada. A abertura sugere **Aguardando avaliação** e permite escolher qualquer uma das quatro etapas. Durante o atendimento, use **Salvar rascunho** para registrar uma mudança para **Aguardando avaliação**, **Aguardando orçamento**, **Em manutenção** ou **Manutenção concluída**. Cada mudança guarda o nome do usuário autenticado e o instante da gravação. A ficha exibe o histórico em horário de São Paulo.
+
+**Manutenção concluída** aparece em verde e indica o fim do serviço técnico. **Concluir Ordem de Serviço** também registra essa etapa, valida a ficha e atualiza a disponibilidade conforme a condição final. Um equipamento inapto fica inativo. Se o reparo voltar à oficina antes do encerramento da OS, o técnico pode selecionar novamente uma etapa anterior.
+
+A fila permite combinar a busca de equipamento com o status. O filtro de conclusão também traz OS encerradas para quem pode consultar o histórico. Em **Histórico de OS**, os filtros de equipamento e status se aplicam à lista, aos indicadores e ao Excel. A segunda aba do Excel traz uma linha por mudança de status.
+
+Os três indicadores de etapa medem o tempo corrido entre registros consecutivos. Cada OS tem o mesmo peso na média. As passagens repetidas pela mesma etapa são somadas e uma etapa retomada volta a contar quando termina. O tempo total vai do recebimento à última conclusão técnica vigente e usa a abertura da OS quando falta o recebimento. A ficha mostra o total individual e os indicadores exibem a média e a quantidade de OS com medição.
+
+A revisão Alembic `ab73e9c2105f` acrescenta as etapas e o vínculo de controle remoto. Nas OS antigas, a migração recupera a conclusão, a data e o autor conforme os registros existentes. As OS antigas abertas ficam com **Sem status registrado** até a primeira atualização. As médias por etapa começam com as transições efetivamente registradas.
+
 ## Compatibilidade de peças
 
 O formulário do estoque usa somente modelos compatíveis. Não há mais a lista lateral de equipamentos específicos. Selecionar um modelo permite uso em todos os equipamentos desse modelo **da mesma prefeitura**, com um saldo compartilhado.

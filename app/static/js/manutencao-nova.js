@@ -17,10 +17,16 @@
     card.querySelectorAll('[data-os-equipment-field]').forEach(field => {
       field.textContent = option.dataset[field.dataset.osEquipmentField];
     });
-    const isVehicle = option.dataset.vehicle === 'true';
-    card.querySelector('#os-selected-title').textContent = isVehicle ? 'Dados do veículo' : 'Dados do drone';
+    const isVehicle = option.dataset.type === 'veiculos';
+    const types = {
+      drones: ['Dados do drone', 'bi-airplane-engines'],
+      veiculos: ['Dados do veículo', 'bi-truck'],
+      controles_remotos: ['Dados do controle remoto', 'bi-controller'],
+    };
+    const [title, iconClass] = types[option.dataset.type];
+    card.querySelector('#os-selected-title').textContent = title;
     card.querySelector('[data-os-serial-label]').textContent = isVehicle ? 'Placa' : 'Nº de série';
-    icon.querySelector('i').className = isVehicle ? 'bi bi-truck' : 'bi bi-airplane-engines';
+    icon.querySelector('i').className = 'bi ' + iconClass;
     const photoUrl = option.dataset.photo;
     photo.hidden = !photoUrl;
     icon.hidden = Boolean(photoUrl);

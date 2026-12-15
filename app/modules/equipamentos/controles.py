@@ -7,7 +7,7 @@ from sqlalchemy.orm import selectinload
 from app.extensions import db
 from app.models import ControleRemotoAtualizacao, ControlesRemotos, Drones, Equipamentos
 from app.shared.access import apply_prefeitura_scope, get_user_prefeitura_id
-from app.modules.equipamentos.service import _search_equipment
+from app.modules.equipamentos.service import MANUTENCAO_STATUS_ALIASES, _search_equipment, controle_query
 
 
 CONTROL_FIELDS = {
@@ -27,13 +27,6 @@ def drone_prefeitura(drone):
     return tenant
 
 
-def controle_query(user):
-    drones = apply_prefeitura_scope(Drones.query, user, Drones.prefeitura_id).with_entities(Drones.id)
-    return apply_prefeitura_scope(ControlesRemotos.query, user, ControlesRemotos.prefeitura_id).filter(
-        ControlesRemotos.drone_id.in_(drones)
-    )
-
-
 def list_controles(user, q=None):
     return _search_equipment(controle_query(user), ControlesRemotos, q).options(
         selectinload(ControlesRemotos.drone_vinculado).selectinload(Drones.equipe),
@@ -43,14 +36,17 @@ def list_controles(user, q=None):
 def validate_controle_form(data, *, user, existing=None):
     fields = ('modelo', 'renomacao', 'numero_serie', 'drone_id', 'status')
     form = {key: (data.get(key) or '').strip() for key in fields}
-    form['status'] = form['status'] or 'Ativo'
+    em_manutencao = existing is not None and existing.status in MANUTENCAO_STATUS_ALIASES
+    form['status'] = form['status'] or (existing.status if existing is not None else 'Ativo')
     errors = {}
     for key, label in [('modelo', 'modelo'), ('renomacao', 'identificação'), ('numero_serie', 'número de série')]:
         if not form[key]:
             errors[key] = f'Informe o {label}.' if key != 'renomacao' else 'Informe a identificação.'
         elif len(form[key]) > 100:
             errors[key] = 'Use no máximo 100 caracteres.'
-    if form['status'] not in ('Ativo', 'Inativo'):
+    if em_manutencao and form['status'] != existing.status:
+        errors['status'] = 'A disponibilidade deste controle é atualizada ao concluir a OS.'
+    elif not em_manutencao and form['status'] not in ('Ativo', 'Inativo'):
         errors['status'] = 'Selecione Ativo ou Inativo.'
     if form['numero_serie']:
         query = Equipamentos.query.filter(func.lower(Equipamentos.numero_serie) == form['numero_serie'].lower())
@@ -92,8 +88,11 @@ def save_controle(cleaned, *, user, existing=None):
         db.session.refresh(existing)
     controle = existing if existing is not None else ControlesRemotos()
     before = _controle_snapshot(controle) if existing is not None else {}
-    for key in ('modelo', 'renomacao', 'numero_serie', 'status'):
+    for key in ('modelo', 'renomacao', 'numero_serie'):
         setattr(controle, key, cleaned[key])
+    # An OS can open or close while the cadastro is being edited.
+    if controle.status not in MANUTENCAO_STATUS_ALIASES and cleaned['status'] not in MANUTENCAO_STATUS_ALIASES:
+        controle.status = cleaned['status']
     controle.drone_vinculado = cleaned['drone']
     controle.prefeitura_id = cleaned['prefeitura_id']
     # Only the drone owns the allocation; do not copy equipe_id to this row.

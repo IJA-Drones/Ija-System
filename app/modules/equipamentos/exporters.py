@@ -10,6 +10,7 @@ from flask import current_app
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill, Side, Border
 from openpyxl.utils import get_column_letter
+from app.models import STATUS_EQUIPAMENTO
 from app.shared.pdf_watermark import municipal_canvas
 from app.shared.maintenance_time import to_sao_paulo
 
@@ -27,6 +28,7 @@ TEXT_DARK = colors.HexColor("#263247")
 TEXT_MUTED = colors.HexColor("#6b778d")
 BORDER = colors.HexColor("#d9e2ef")
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+TIPOS_EQUIPAMENTO_OS = {"drones": "Drone", "veiculos": "Veículo", "controles_remotos": "Controle remoto"}
 
 
 def _fmt_dt(value):
@@ -100,6 +102,8 @@ def _style_worksheet(ws, *, title, freeze_cell="A3"):
 
     for row in ws.iter_rows(min_row=3):
         for cell in row:
+            if isinstance(cell.value, str):
+                cell.data_type = "s"
             cell.alignment = Alignment(vertical="top", wrap_text=True)
             cell.border = border
 
@@ -277,8 +281,8 @@ def build_manutencao_pdf(equipment, usos, manutencao=None):
     encerrada_em = _fmt_dt(getattr(manutencao, "encerrada_em", None)) if manutencao else "-"
     status_manutencao = _safe(getattr(manutencao, "status", None)).capitalize() if manutencao else "Aberta"
     identity_rows = [
-        ["Veículo" if is_vehicle else "Drone", _safe(name), "Modelo", _safe(equipment.modelo)],
-        ["Nº de série", _safe(equipment.numero_serie), "Status atual", _safe(equipment.status)],
+        [TIPOS_EQUIPAMENTO_OS[equipment.tipo_equipamento], _safe(name), "Modelo", _safe(equipment.modelo)],
+        ["Nº de série", _safe(equipment.numero_serie), "Situação na frota", _safe(equipment.status)],
     ]
     if is_vehicle:
         km = getattr(manutencao, "km_recebimento", None)
@@ -293,6 +297,8 @@ def build_manutencao_pdf(equipment, usos, manutencao=None):
             *identity_rows,
             ["Equipe", _safe(getattr(getattr(equipment, "equipe", None), "nome_equipe", None)), "Status manutenção", status_manutencao],
             ["Abertura", aberta_em, "Encerramento", encerrada_em],
+            ["Status do equipamento", STATUS_EQUIPAMENTO.get(getattr(manutencao, "status_equipamento", None), "Sem status registrado"),
+             "Última alteração", _fmt_dt(getattr(manutencao, "status_equipamento_em", None))],
             ["Resp. técnico", _safe(getattr(manutencao, "responsavel_manutencao", None)), "Resp. avaria", _safe(getattr(manutencao, "responsavel_avaria", None))],
             ["Condutor responsável" if is_vehicle else "Piloto responsável", _safe(getattr(manutencao, "piloto_responsavel_avaria", None)), "Equipamento testado", "Sim" if getattr(manutencao, "drone_testado", False) else "Não"],
             ["Recebimento", _fmt_dt(getattr(manutencao, "recebido_em", None)), "Tipo", _safe(getattr(manutencao, "tipo_manutencao", None))],
@@ -313,6 +319,11 @@ def build_manutencao_pdf(equipment, usos, manutencao=None):
         ("Observações", getattr(manutencao, "observacoes", None)),
     ):
         story.extend([Paragraph(title, section_style), _pdf_cell(_safe(value), 9)])
+    if manutencao and manutencao.historico_status:
+        story.append(Paragraph("Histórico de status", section_style))
+        for evento in manutencao.historico_status:
+            story.append(_pdf_cell(f"{_fmt_dt(evento.alterado_em)} · {STATUS_EQUIPAMENTO[evento.status_equipamento]} · "
+                                   f"{evento.usuario_nome or 'Responsável não registrado'}", 9))
     damaged = getattr(manutencao, "pecas_avariadas", None) or []
     if damaged:
         story.append(Paragraph("Peças avariadas (sem baixa de estoque)", section_style))
@@ -373,8 +384,11 @@ def build_manutencoes_excel(manutencoes):
         "Registros de peças",
         "Observações", "Recebimento", "Condição de chegada", "Relato de entrada", "Diagnóstico técnico",
         "Tipo de manutenção", "Serviços realizados", "Testes após reparo", "Condição final", "Peças avariadas",
-        "Tipo de equipamento", "Placa", "Km no recebimento",
+        "Tipo de equipamento", "Placa", "Km no recebimento", "Status do equipamento", "Última alteração de status",
     ])
+    historico = workbook.create_sheet("Histórico de status")
+    historico.append([""])
+    historico.append(["OS de manutenção", "Equipamento", "Status do equipamento", "Data e hora (São Paulo)", "Responsável"])
 
     for manutencao in manutencoes:
         equipment = manutencao.equipamento
@@ -398,12 +412,18 @@ def build_manutencoes_excel(manutencoes):
             _excel_safe(manutencao.servicos_realizados), _excel_safe(manutencao.observacoes_teste),
             _excel_safe(manutencao.condicao_final),
             "; ".join(f"{row['nome']}: {row['descricao']}" for row in (manutencao.pecas_avariadas or [])),
-            "Veículo" if manutencao.veiculo_id else "Drone",
+            TIPOS_EQUIPAMENTO_OS[equipment.tipo_equipamento],
             _excel_safe(getattr(equipment, "placa", None)),
             manutencao.km_recebimento,
+            STATUS_EQUIPAMENTO.get(manutencao.status_equipamento, "Sem status registrado"),
+            _fmt_dt(manutencao.status_equipamento_em),
         ])
+        for evento in manutencao.historico_status:
+            historico.append([manutencao.numero_os, _excel_safe(equipment.renomacao), STATUS_EQUIPAMENTO[evento.status_equipamento],
+                              _fmt_dt(evento.alterado_em), _excel_safe(evento.usuario_nome or "Responsável não registrado")])
 
     _style_worksheet(ws, title="Histórico de OS de manutenção")
+    _style_worksheet(historico, title="Alterações de status do equipamento")
     filename = f"historico_manutencoes_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
     return _workbook_output(workbook), filename
 

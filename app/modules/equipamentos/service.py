@@ -10,9 +10,11 @@ from sqlalchemy.orm import selectinload
 
 from app.extensions import db
 from app.models import Baterias, ControlesRemotos, Drones, Equipamentos, Equipe, EquipePiloto, EstoquePeca, ManutencaoEquipamento, ManutencaoPecaUso, Veiculos
+from app.models import STATUS_EQUIPAMENTO, STATUS_INICIAL_MANUTENCAO
+from app.modules.equipamentos.status_manutencao import registrar_status_equipamento
 from app.modules.gestao_ti.permissions import can_access_endpoint
 from app.modules.veiculos.service import VEICULOS_ALLOWED_TYPES, vehicle_listing_scope
-from app.shared.access import apply_prefeitura_scope, is_veiculos_supervisor, normalize_role, resolve_linked_prefeitura
+from app.shared.access import apply_prefeitura_scope, central_ti_team_ids, is_veiculos_supervisor, normalize_role, resolve_linked_prefeitura
 from app.shared.maintenance_time import to_sao_paulo
 from app.shared.equipment_models import part_matches_equipment
 from app.shared.skybox import (
@@ -52,18 +54,36 @@ def can_open_maintenance_os(user):
     )
 
 
+def controle_query(user):
+    drones = apply_prefeitura_scope(Drones.query, user, Drones.prefeitura_id).with_entities(Drones.id)
+    return apply_prefeitura_scope(ControlesRemotos.query, user, ControlesRemotos.prefeitura_id).filter(
+        ControlesRemotos.drone_id.in_(drones)
+    )
+
+
 def scope_maintenance_records(query, model, user):
     scoped = apply_prefeitura_scope(query, user, model.prefeitura_id)
     vehicle_ids = maintenance_vehicles_query(user).with_entities(Veiculos.id)
-    return scoped.filter(db.or_(model.veiculo_id.is_(None), model.veiculo_id.in_(vehicle_ids)))
+    control_ids = controle_query(user).with_entities(ControlesRemotos.id)
+    if central_ti_team_ids(user) is not None:
+        drone_ids = apply_prefeitura_scope(Drones.query, user, Drones.prefeitura_id).with_entities(Drones.id)
+        scoped = scoped.filter(db.or_(model.drone_id.is_(None), model.drone_id.in_(drone_ids)))
+    return scoped.filter(
+        db.or_(model.veiculo_id.is_(None), model.veiculo_id.in_(vehicle_ids)),
+        db.or_(model.controle_id.is_(None), model.controle_id.in_(control_ids)),
+    )
 
 
 def maintenance_equipment_key(equipment):
+    if isinstance(equipment, ControlesRemotos):
+        return "controle_id"
     return "veiculo_id" if isinstance(equipment, Veiculos) else "drone_id"
 
 
 def maintenance_prefeitura_id(equipment):
-    if isinstance(equipment, Veiculos) and equipment.prefeitura_id is None and equipment.equipe:
+    if isinstance(equipment, ControlesRemotos) and equipment.prefeitura_id is None:
+        equipment = equipment.drone_vinculado
+    if equipment.prefeitura_id is None and equipment.equipe:
         return equipment.equipe.prefeitura_id
     return equipment.prefeitura_id
 
@@ -199,8 +219,11 @@ def list_equipamentos_manutencao(user=None):
     query = Equipamentos.query
     if user is not None:
         vehicle_ids = maintenance_vehicles_query(user).with_entities(Veiculos.id)
+        control_ids = controle_query(user).with_entities(ControlesRemotos.id)
         query = apply_prefeitura_scope(query, user, Equipamentos.prefeitura_id).filter(db.or_(
             Equipamentos.tipo_equipamento != "veiculos", Equipamentos.id.in_(vehicle_ids),
+        ), db.or_(
+            Equipamentos.tipo_equipamento != "controles_remotos", Equipamentos.id.in_(control_ids),
         ))
     return (
         query
@@ -311,7 +334,7 @@ def get_manutencao_aberta(equipment, user=None):
     return query.order_by(ManutencaoEquipamento.aberta_em.desc()).first()
 
 
-def get_or_create_manutencao_aberta(equipment, user=None):
+def get_or_create_manutencao_aberta(equipment, user=None, *, status_equipamento=STATUS_INICIAL_MANUTENCAO):
     manutencao = get_manutencao_aberta(equipment, user=user)
     if manutencao:
         return manutencao
@@ -325,6 +348,7 @@ def get_or_create_manutencao_aberta(equipment, user=None):
         **{maintenance_equipment_key(equipment): equipment.id},
     )
     db.session.add(manutencao)
+    registrar_status_equipamento(manutencao, status_equipamento, user, manutencao.aberta_em)
     return manutencao
 
 
@@ -336,15 +360,26 @@ def lock_maintenance_equipment(equipment):
     db.session.refresh(equipment, attribute_names=["status"])
 
 
-def list_historico_manutencoes(user=None, *, drone_id=None, veiculo_id=None):
+def consulta_historico_manutencoes(user, equipamento=None, status_equipamento=None):
     query = ManutencaoEquipamento.query
     if user is not None:
         query = scope_maintenance_records(query, ManutencaoEquipamento, user)
+    if equipamento:
+        query = query.filter_by(**{maintenance_equipment_key(equipamento): equipamento.id})
+    if status_equipamento:
+        query = query.filter_by(status_equipamento=status_equipamento)
+    return query.options(selectinload(ManutencaoEquipamento.pecas_usadas)).order_by(
+        ManutencaoEquipamento.aberta_em.desc(), ManutencaoEquipamento.id.desc(),
+    )
+
+
+def list_historico_manutencoes(user=None, *, drone_id=None, veiculo_id=None, equipamento=None, status_equipamento=None):
+    query = consulta_historico_manutencoes(user, equipamento, status_equipamento)
     if drone_id is not None:
-        query = query.filter(ManutencaoEquipamento.drone_id == drone_id)
+        query = query.filter_by(drone_id=drone_id)
     if veiculo_id is not None:
-        query = query.filter(ManutencaoEquipamento.veiculo_id == veiculo_id)
-    return query.order_by(ManutencaoEquipamento.aberta_em.desc(), ManutencaoEquipamento.id.desc()).all()
+        query = query.filter_by(veiculo_id=veiculo_id)
+    return query.options(selectinload(ManutencaoEquipamento.historico_status)).all()
 
 
 def get_manutencao_scoped_or_404(manutencao_id, user=None):
@@ -635,11 +670,14 @@ def open_equipment_maintenance(equipment, *, user, form_data=None, checklist=Non
         if existing:
             return existing, False
     existing = get_manutencao_aberta(equipment, user=user)
-    if existing or (isinstance(equipment, Drones) and (equipment.status or "").strip() in MANUTENCAO_STATUS_ALIASES):
+    if existing or (form_data is None and isinstance(equipment, Drones) and (equipment.status or "").strip() in MANUTENCAO_STATUS_ALIASES):
         return existing, False
 
+    status = form_data.get("status_equipamento", STATUS_INICIAL_MANUTENCAO) if form_data else STATUS_INICIAL_MANUTENCAO
+    if status not in STATUS_EQUIPAMENTO:
+        raise ValueError("Selecione um status do equipamento válido.")
     equipment.status = MANUTENCAO_STATUS
-    manutencao = get_or_create_manutencao_aberta(equipment, user=user)
+    manutencao = get_or_create_manutencao_aberta(equipment, user=user, status_equipamento=status)
     if form_data is not None:
         manutencao.avarias_identificadas = (form_data.get("avarias_identificadas") or "").strip() or None
         manutencao.responsavel_manutencao = (form_data.get("responsavel_manutencao") or "").strip() or None

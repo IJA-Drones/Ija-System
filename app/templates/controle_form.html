@@ -20,9 +20,12 @@
             {% endfor %}
             <div class="col-md-6">
                 <label for="status" class="form-label fw-semibold">Status *</label>
-                <select id="status" name="status" required class="form-select {{ 'is-invalid' if errors.get('status') else '' }}">
+                <select id="status" name="status" required class="form-select {{ 'is-invalid' if errors.get('status') else '' }}" {% if em_manutencao %}disabled{% endif %}>
+                    {% if em_manutencao %}<option selected>{{ controle.status }}</option>{% else %}
                     {% for status in ['Ativo', 'Inativo'] %}<option value="{{ status }}" {{ 'selected' if form.get('status', 'Ativo') == status else '' }}>{{ status }}</option>{% endfor %}
+                    {% endif %}
                 </select>
+                {% if em_manutencao %}<div class="form-text">A disponibilidade do controle é definida na conclusão da OS.</div>{% endif %}
                 {% if errors.get('status') %}<div class="invalid-feedback">{{ errors.status }}</div>{% endif %}
             </div>
             <div class="col-12">

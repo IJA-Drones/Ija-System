@@ -3,12 +3,15 @@ from flask_login import current_user, login_required
 from sqlalchemy.exc import IntegrityError
 
 from app.extensions import db
-from app.models import ControleRemotoAtualizacao
+from app.models import ControleRemotoAtualizacao, ManutencaoEquipamento, STATUS_EQUIPAMENTO
 from app.modules.gestao_ti.permissions import can_access_endpoint, route_access
 from app.modules.equipamentos.controles import (
     CONTROL_FIELDS, controle_form, controle_query, list_controles, save_controle, validate_controle_form,
 )
-from app.modules.equipamentos.service import equipment_team_assignments, list_drones_for_baterias
+from app.modules.equipamentos.service import (
+    MANUTENCAO_STATUS_ALIASES, can_open_maintenance_os, equipment_team_assignments, list_drones_for_baterias,
+    scope_maintenance_records,
+)
 from app.shared.access import is_veiculos_supervisor, normalize_role
 
 
@@ -24,8 +27,16 @@ def register_controle_routes(bp):
     def listar():
         q = request.args.get('q', '').strip()
         controles = list_controles(current_user, q)
+        etapas = {}
+        em_oficina = [c.id for c in controles if c.status in MANUTENCAO_STATUS_ALIASES]
+        if em_oficina and can_access_endpoint(current_user, 'main.equipamentos_manutencao', legacy=_legacy()):
+            ordens = scope_maintenance_records(ManutencaoEquipamento.query, ManutencaoEquipamento, current_user)
+            etapas = dict(ordens.filter_by(status='aberta').filter(ManutencaoEquipamento.controle_id.in_(em_oficina))
+                          .with_entities(ManutencaoEquipamento.controle_id, ManutencaoEquipamento.status_equipamento).all())
         return render_template('controles_listar.html', controles=controles, q=q,
             responsabilidades=equipment_team_assignments(controles, user=current_user),
+            can_open_os=can_open_maintenance_os(current_user), status_manutencao=MANUTENCAO_STATUS_ALIASES,
+            etapas=etapas, status_equipamento_opcoes=STATUS_EQUIPAMENTO,
             can_create=can_access_endpoint(current_user, 'main.cadastrar_controle', legacy=_legacy()),
             can_edit=can_access_endpoint(current_user, 'main.editar_controle', legacy=_legacy()))
 
@@ -51,7 +62,8 @@ def register_controle_routes(bp):
                     flash('Não foi possível salvar o controle. Tente novamente.', 'danger')
             if errors:
                 flash('Revise os campos destacados.', 'warning')
-        return render_template('controle_form.html', controle=controle, form=form, errors=errors, drones=drones)
+        return render_template('controle_form.html', controle=controle, form=form, errors=errors, drones=drones,
+            em_manutencao=controle is not None and controle.status in MANUTENCAO_STATUS_ALIASES)
 
     @bp.route('/controles/cadastrar', methods=['GET', 'POST'], endpoint='cadastrar_controle')
     @login_required
@@ -73,4 +85,5 @@ def register_controle_routes(bp):
         registros = ControleRemotoAtualizacao.query.filter_by(
             controle_id=controle.id, prefeitura_id=controle.prefeitura_id,
         ).order_by(ControleRemotoAtualizacao.id.desc()).paginate(per_page=25)
-        return render_template('controle_historico.html', controle=controle, registros=registros, campos=CONTROL_FIELDS)
+        return render_template('controle_historico.html', controle=controle, registros=registros, campos=CONTROL_FIELDS,
+            can_view_os=can_access_endpoint(current_user, 'main.equipamentos_manutencoes_historico', legacy=_legacy()))
