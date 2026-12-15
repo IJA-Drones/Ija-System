@@ -23,15 +23,16 @@
   const chatInput = chatForm.querySelector('[data-chat-input]');
   const chatSend = chatForm.querySelector('[data-chat-send]');
   const chatAnswer = root.querySelector('[data-chat-answer]');
+  const chatStatus = root.querySelector('[data-chat-status]');
   chatSend.disabled = chatForm.dataset.tiAllowed === 'false';
 
   chatForm.addEventListener('submit', async event => {
     event.preventDefault();
     const question = chatInput.value.trim();
     if (!question || chatSend.disabled) return;
-    chatInput.focus();
     chatSend.disabled = true;
-    chatAnswer.textContent = 'A Azul está respondendo…';
+    chatSend.setAttribute('aria-busy', 'true');
+    chatStatus.textContent = 'A Azul está respondendo…';
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 45000);
     try {
@@ -53,6 +54,8 @@
       chatAnswer.textContent = 'A Azul não conseguiu responder agora. Tente novamente em instantes.';
     } finally {
       clearTimeout(timeout);
+      chatSend.removeAttribute('aria-busy');
+      chatStatus.textContent = '';
       chatSend.disabled = chatForm.dataset.tiAllowed === 'false';
     }
   });

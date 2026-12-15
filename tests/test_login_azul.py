@@ -50,6 +50,14 @@ def send(client, token, payload):
     return client.post('/login/azul', json=payload, headers={'X-CSRFToken': token})
 
 
+def test_chat_uses_its_own_loading_indicator(client):
+    page = client.get('/login').get_data(as_text=True)
+    form = re.search(r'<form\b[^>]*\bdata-chat-form\b[^>]*>', page)
+    # O loading global insere “Aguarde...” dentro de botões de formulários comuns.
+    assert form and 'form-no-loading' in form[0]
+    assert 'data-chat-status' in page
+
+
 @pytest.fixture
 def provider():
     with patch.object(login_azul, 'OpenAI') as sdk:

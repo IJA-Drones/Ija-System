@@ -144,26 +144,34 @@ body.dark-mode #oceano-azul-login :is(h1, h2, h3) { color: inherit !important; }
   line-height: 1.55;
 }
 #oceano-azul-login .oa-about {
-  min-height: 42px;
+  min-height: 52px;
+  max-width: 100%;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 6px 11px 6px 7px;
-  border-radius: 99px;
-  border: 1px solid #ffdfa77d;
+  gap: 10px;
+  padding: 7px 12px 7px 8px;
+  border-radius: 14px;
+  border: 1px solid #96e5ec59;
   color: #edf7fd;
-  background: #d1fbff0b;
+  background: linear-gradient(115deg, #83e9e919, #bceaff09);
+  text-align: start;
   font-weight: 690;
 }
-#oceano-azul-login .oa-about .bi {
-  padding: 4px;
-  width: 25px;
-  height: 25px;
-  border-radius: 50%;
-  color: #192738;
-  background: #ffe1a2;
+#oceano-azul-login .oa-about .bi-lightbulb-fill {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  color: #ffe1a2;
+  background: #ffe1a21a;
 }
-#oceano-azul-login .oa-about:hover { background: #d1fbff1b; }
+#oceano-azul-login .oa-about .bi-chevron-right {
+  color: #9be4eb;
+  font-size: 13px;
+}
+#oceano-azul-login .oa-about:hover {
+  border-color: #96e5eca6;
+  background: #d1fbff1b;
+}
 #oceano-azul-login .oa-about:focus-visible,
 #oceano-azul-login .oa-aura-card button:focus-visible { outline-color: #96eeff; }
 #oceano-azul-login .oa-aura-card {
@@ -276,8 +284,11 @@ body.dark-mode #oceano-azul-login :is(h1, h2, h3) { color: inherit !important; }
 }
 #oceano-azul-login .oa-chat-form input::placeholder { color: #cee8f0; }
 #oceano-azul-login .oa-chat-send {
-  flex: 0 0 34px;
-  aspect-ratio: 1;
+  --oa-send-size: 34px;
+  flex: 0 0 var(--oa-send-size);
+  width: var(--oa-send-size);
+  height: var(--oa-send-size);
+  padding: 0;
   display: grid;
   place-items: center;
   border: 0;
@@ -286,6 +297,24 @@ body.dark-mode #oceano-azul-login :is(h1, h2, h3) { color: inherit !important; }
   color: #082638;
 }
 #oceano-azul-login .oa-chat-send:hover { background: #b8faff; }
+#oceano-azul-login .oa-chat-send[aria-busy="true"] { cursor: progress; }
+#oceano-azul-login .oa-chat-send[aria-busy="true"] > .bi { display: none; }
+#oceano-azul-login .oa-chat-send[aria-busy="true"]::after {
+  content: "";
+  width: 16px;
+  height: 16px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: oa-login-spin .8s linear infinite;
+}
+@keyframes oa-login-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) {
+  #oceano-azul-login .oa-chat-send[aria-busy="true"]::after { animation: none; }
+}
+@media (pointer: coarse) {
+  #oceano-azul-login .oa-chat-form input { font-size: 16px; }
+}
 #oceano-azul-login .oa-side {
   grid-area: entrada;
   display: grid;
@@ -467,24 +496,84 @@ body.dark-mode #oceano-azul-login :is(h1, h2, h3) { color: inherit !important; }
   border-color: var(--oa-accent);
 }
 #oceano-azul-login .oa-dialog {
-  padding: 20px;
-  width: min(430px, calc(100% - 28px));
+  padding: 0;
+  width: min(606px, calc(100% - 28px));
+  max-height: calc(100vh - 32px);
   max-height: calc(100dvh - 32px);
-  overflow-y: auto;
   margin: auto;
-  border-radius: 15px;
+  border-radius: 18px;
   border: 1px solid var(--oa-line);
   background: var(--oa-sheet);
   color: var(--oa-ink);
   box-shadow: 0 12px 45px #00142972;
 }
+#oceano-azul-login .oa-dialog[open] { display: flex; flex-direction: column; }
 #oceano-azul-login .oa-dialog::backdrop { background: #041b3094; }
-#oceano-azul-login .oa-dialog h2 { color: var(--oa-ink); font-size: 21px; }
-#oceano-azul-login .oa-dialog p { color: var(--oa-muted); margin: 8px 0 12px; }
-#oceano-azul-login .oa-dialog p:empty { display: none; }
-#oceano-azul-login .oa-overview { margin: 14px 0 16px; }
-#oceano-azul-login .oa-overview dt { font-weight: 650; }
-#oceano-azul-login .oa-overview dd { margin: 2px 0 10px; color: var(--oa-muted); }
+#oceano-azul-login .oa-overview-head {
+  display: flex;
+  flex: none;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--oa-line);
+}
+#oceano-azul-login .oa-dialog h2 {
+  font-size: clamp(18px, 2vw, 22px);
+  letter-spacing: -.035em;
+  line-height: 1.2;
+}
+#oceano-azul-login .oa-dialog-close {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--oa-line);
+  border-radius: 10px;
+  color: var(--oa-muted);
+  background: var(--oa-sheet);
+}
+#oceano-azul-login .oa-dialog-close .bi { font-size: 12px; }
+#oceano-azul-login .oa-dialog-close:hover { color: var(--oa-accent); background: var(--oa-subtle); }
+#oceano-azul-login .oa-overview {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 225px), 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--oa-side);
+}
+#oceano-azul-login .oa-overview-card {
+  padding: 13px;
+  border: 1px solid var(--oa-line);
+  border-radius: 13px;
+  background: var(--oa-sheet);
+}
+#oceano-azul-login .oa-overview-card:last-child { grid-column: 1 / -1; }
+#oceano-azul-login .oa-overview dt {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--oa-ink);
+  font-size: 14px;
+  font-weight: 700;
+}
+#oceano-azul-login .oa-overview dt .bi {
+  width: 29px;
+  height: 29px;
+  border-radius: 8px;
+  color: var(--oa-accent);
+  background: var(--oa-subtle);
+}
+#oceano-azul-login .oa-overview dd {
+  margin: 8px 0 0;
+  color: var(--oa-muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
 @media (forced-colors: active) {
   #oceano-azul-login .oa-input .form-control:focus,
   #oceano-azul-login .oa-chat-form:focus-within { outline: 2px solid Highlight; }
@@ -510,6 +599,6 @@ body.dark-mode #oceano-azul-login :is(h1, h2, h3) { color: inherit !important; }
   #oceano-azul-login .oa-about { margin-top: 3px; }
   #oceano-azul-login .oa-aura-card { min-width: 0; }
   #oceano-azul-login .oa-chat-form input { font-size: 16px; }
-  #oceano-azul-login .oa-chat-send { flex-basis: 44px; }
+  #oceano-azul-login .oa-chat-send { --oa-send-size: 44px; }
   #oceano-azul-login :is(.oa-route, .oa-chat-form input, .oa-eye) { min-height: 44px; }
 }

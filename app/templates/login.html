@@ -3,9 +3,9 @@
 {% block auth_container_class %}login-page-container{% endblock %}
 
 {% block extra_styles %}
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/login.css', v='20261215-campos') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/login.css', v='20261215-azul-2') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/components/login-blocked.css') }}">
-  <script src="{{ url_for('static', filename='js/login-reformulada.js', v='20261215-azul') }}" defer></script>
+  <script src="{{ url_for('static', filename='js/login-reformulada.js', v='20261215-azul-2') }}" defer></script>
 {% endblock %}
 
 {% block navbar_account %}
@@ -97,8 +97,9 @@
         </div>
         <section class="oa-chat" aria-label="Chat com a Azul">
           <output class="oa-chat-answer" data-chat-answer aria-label="Resposta da Azul" aria-live="polite" aria-atomic="true"></output>
+          <span class="oa-sr" role="status" data-chat-status></span>
           {% set chat_url = url_for('auth.login_azul_reply') %}
-          <form class="oa-chat-form" data-chat-form action="{{ chat_url }}" method="post"
+          <form class="oa-chat-form form-no-loading" data-chat-form action="{{ chat_url }}" method="post"
                 data-csrf-token="{{ login_azul_token }}"
                 data-ti-allowed="{{ 'true' if central_ti_url_allowed is not defined or central_ti_url_allowed(chat_url, 'POST') else 'false' }}">
             <i class="bi bi-chat" aria-hidden="true"></i>
@@ -117,27 +118,35 @@
         <h1 id="oa-welcome">Gestão de demandas <span>em campo.</span></h1>
         <p>Planeje visitas, acompanhe as equipes de Saúde e Agro e consulte os resultados de cada operação.</p>
         <button type="button" class="oa-about" data-info="sobre" aria-haspopup="dialog" aria-controls="systemInfoModal">
-          <i class="bi bi-lightbulb-fill" aria-hidden="true"></i>Conheça o sistema
+          <i class="bi bi-lightbulb-fill" aria-hidden="true"></i>
+          <span>Conheça o sistema</span>
+          <i class="bi bi-chevron-right" aria-hidden="true"></i>
         </button>
       </div>
     </section>
   </main>
 
   <dialog id="systemInfoModal" class="oa-dialog" aria-labelledby="oa-dialog-title">
-    <h2 id="oa-dialog-title">Conheça o sistema</h2>
+    <header class="oa-overview-head">
+      <h2 id="oa-dialog-title">Conheça o sistema</h2>
+      <button class="oa-dialog-close" type="button" data-close-dialog>
+        Fechar <i class="bi bi-x-lg" aria-hidden="true"></i>
+      </button>
+    </header>
     <dl class="oa-overview">
-      <dt>Solicitações e agenda</dt>
-      <dd>Registre o endereço e as imagens do local, agende a visita e consulte a rota.</dd>
-      <dt>Vigilância em saúde</dt>
-      <dd>A UVIS recebe as solicitações aprovadas e registra na ordem de serviço se é preciso voltar para monitorar larvas.</dd>
-      <dt>Operações do Agro</dt>
-      <dd>As equipes acompanham mapeamentos e ordens de serviço e preenchem o checklist semanal.</dd>
-      <dt>Histórico e relatórios</dt>
-      <dd>Consulte atendimentos anteriores, gere relatórios em PDF e exporte os dados para Excel.</dd>
-      <dt>Treinamentos</dt>
-      <dd>Encontre manuais e vídeos para o seu perfil de acesso.</dd>
+      {% for icon, title, summary in [
+        ('bi-calendar-check', 'Solicitações e agenda', 'Registre locais com fotos, agende visitas e consulte a rota.'),
+        ('bi-activity', 'Vigilância em saúde', 'A UVIS acompanha visitas e registra quando voltar para monitorar larvas.'),
+        ('bi-tree', 'Operações do Agro', 'As equipes acompanham mapeamentos, ordens de serviço e checklists semanais.'),
+        ('bi-file-earmark-bar-graph', 'Histórico e relatórios', 'Consulte atendimentos anteriores e exporte relatórios em PDF ou dados para Excel.'),
+        ('bi-collection-play', 'Treinamentos', 'Encontre os manuais e vídeos disponíveis para o seu perfil.')
+      ] %}
+        <div class="oa-overview-card">
+          <dt><i class="bi {{ icon }}" aria-hidden="true"></i>{{ title }}</dt>
+          <dd>{{ summary }}</dd>
+        </div>
+      {% endfor %}
     </dl>
-    <button class="oa-enter" type="button" data-close-dialog>Fechar</button>
   </dialog>
 </div>
 {% endblock %}
