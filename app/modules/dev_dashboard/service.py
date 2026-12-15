@@ -6,14 +6,19 @@ from zoneinfo import ZoneInfo
 from flask import current_app
 from flask_login import current_user
 from sqlalchemy import and_, case, func, or_, select, text
+from sqlalchemy.orm import joinedload, lazyload
 
 from app.extensions import db
 from app.models import AuditoriaUsuario, Usuario, UsuarioPresenca, WatchdogDeployEvent
+from app.modules.dev_dashboard.presence_activity import recent_activity
+from app.modules.dev_dashboard.presence_rooms import presence_avatar, presence_room, screen_room
+from app.modules.gestao_ti.permissions import profile_code
 from app.shared.skybox import test_skybox_roundtrip
 
 
 PRESENCE_ONLINE_WINDOW = timedelta(minutes=5)
 PRESENCE_AWAY_WINDOW = timedelta(minutes=30)
+PRESENCE_HISTORY_LIMIT = 40
 UTC_TZ = ZoneInfo("UTC")
 BRAZIL_TZ = ZoneInfo("America/Sao_Paulo")
 
@@ -237,26 +242,25 @@ def _serialize_watchdog_event(event):
     }
 
 
-def _presence_status(presence, now):
+def _presence_status(last_seen, login, logout, now):
     logged_out = (
-        presence.logout_em
-        and (not presence.login_em or presence.logout_em >= presence.login_em)
-        and presence.logout_em >= (presence.ultimo_acesso_em - timedelta(seconds=1))
+        last_seen and logout and (not login or logout >= login)
+        and logout >= (last_seen - timedelta(seconds=1))
     )
-    if logged_out:
+    if not last_seen or logged_out:
         return {
             "key": "offline",
             "label": "Offline",
             "severity": "secondary",
         }
 
-    if presence.ultimo_acesso_em >= now - PRESENCE_ONLINE_WINDOW:
+    if last_seen >= now - PRESENCE_ONLINE_WINDOW:
         return {
             "key": "online",
             "label": "Online",
             "severity": "success",
         }
-    if presence.ultimo_acesso_em >= now - PRESENCE_AWAY_WINDOW:
+    if last_seen >= now - PRESENCE_AWAY_WINDOW:
         return {
             "key": "away",
             "label": "Ausente",
@@ -269,9 +273,21 @@ def _presence_status(presence, now):
     }
 
 
-def _serialize_presence(presence, now):
+def _serialize_presence(presence, now, activity=None):
     user = presence.usuario
-    status = _presence_status(presence, now)
+    profile = profile_code(user)
+    last_seen, login, logout = presence.ultimo_acesso_em, presence.login_em, presence.logout_em
+    endpoint, path, method = presence.ultimo_endpoint, presence.ultimo_path, presence.ultimo_metodo
+    # The sampled presence may be a heartbeat. Keep its timestamp, but use the
+    # most recent actual page in this session for the room. Never edit the ORM row.
+    if activity and (not login or activity.at >= login) and (not logout or activity.at > logout):
+        if activity.departure:
+            logout = activity.at
+        elif (not last_seen or activity.at >= last_seen or method not in (None, "GET")
+              or not screen_room(endpoint, path or "")):
+            endpoint, path, method = activity.endpoint, activity.path, "GET"
+            last_seen = max(last_seen, activity.at) if last_seen else activity.at
+    status = _presence_status(last_seen, login, logout, now)
     return {
         "user_id": presence.usuario_id,
         "name": _display_name(user),
@@ -283,15 +299,17 @@ def _serialize_presence(presence, now):
         "status_label": status["label"],
         "status_severity": status["severity"],
         "first_seen_at": _serialize_datetime(presence.primeiro_acesso_em),
-        "last_seen_at": _serialize_datetime(presence.ultimo_acesso_em),
-        "last_seen_label": _format_brazil_datetime(presence.ultimo_acesso_em),
+        "last_seen_at": _serialize_datetime(last_seen),
+        "last_seen_label": _format_brazil_datetime(last_seen),
         "login_at": _serialize_datetime(presence.login_em),
         "login_label": _format_brazil_datetime(presence.login_em),
-        "logout_at": _serialize_datetime(presence.logout_em),
-        "logout_label": _format_brazil_datetime(presence.logout_em),
-        "method": presence.ultimo_metodo,
-        "endpoint": presence.ultimo_endpoint,
-        "path": presence.ultimo_path,
+        "logout_at": _serialize_datetime(logout),
+        "logout_label": _format_brazil_datetime(logout),
+        "method": method,
+        "room": presence_room(endpoint, path, presence.referrer, profile),
+        "avatar": presence_avatar(profile),
+        "endpoint": endpoint,
+        "path": path,
         "query_string": presence.ultimo_query_string,
         "ip": presence.ip,
         "user_agent": presence.user_agent,
@@ -300,23 +318,48 @@ def _serialize_presence(presence, now):
 
 
 def _user_presence_summary(now):
+    # Never let historical entries displace people still present in the office.
+    cutoff = now - PRESENCE_AWAY_WINDOW
+    activity = recent_activity(db.session, cutoff)
+    recency = (UsuarioPresenca.ultimo_acesso_em.desc(), UsuarioPresenca.id.desc())
+    history = (
+        select(UsuarioPresenca.id)
+        .where(UsuarioPresenca.ultimo_acesso_em < cutoff)
+        .order_by(*recency)
+        .limit(PRESENCE_HISTORY_LIMIT)
+    )
     presences = (
         UsuarioPresenca.query
-        .order_by(UsuarioPresenca.ultimo_acesso_em.desc(), UsuarioPresenca.id.desc())
-        .limit(40)
+        .options(lazyload("*"), joinedload(UsuarioPresenca.usuario).joinedload(Usuario.prefeitura))
+        .filter(or_(UsuarioPresenca.ultimo_acesso_em >= cutoff, UsuarioPresenca.id.in_(history),
+                    UsuarioPresenca.usuario_id.in_(activity.keys())))
+        .order_by(*recency)
         .all()
     )
-    users = [_serialize_presence(presence, now) for presence in presences]
+    return summarize_presences(presences, activity, now)
+
+
+def summarize_presences(presences, activity, now):
+    users = [_serialize_presence(row, now, activity.get(row.usuario_id)) for row in presences]
+    users.sort(key=lambda item: item["last_seen_at"] or "", reverse=True)
     online_count = sum(1 for item in users if item["status"] == "online")
     away_count = sum(1 for item in users if item["status"] == "away")
     offline_count = sum(1 for item in users if item["status"] == "offline")
     return {
+        "observed_at": _serialize_datetime(now),
         "users": users,
         "online_count": online_count,
         "away_count": away_count,
         "offline_count": offline_count,
         "tracked_count": len(users),
     }
+
+
+def build_presence_payload():
+    summary = _user_presence_summary(datetime.utcnow())
+    fields = ("user_id", "name", "type", "region", "login", "status", "status_label",
+              "status_severity", "last_seen_at", "last_seen_label", "room", "avatar", "endpoint", "path", "ip")
+    return {**summary, "users": [{key: user[key] for key in fields} for user in summary["users"]]}
 
 
 def _watchdog_deploy_metrics(since_24h, since_7d):

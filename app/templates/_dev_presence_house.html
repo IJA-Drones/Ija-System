@@ -1,0 +1,54 @@
+<section class="presence-house" id="devHouse" aria-label="Escritório Oceano Azul"
+         data-presence-url="{{ url_for('main.dev_dashboard_data', section='presence') }}" hidden>
+  <div class="house-navigation">
+    <div class="house-title"><i class="bi bi-buildings" aria-hidden="true"></i> Escritório Oceano Azul</div>
+    <span id="devHouseSync" class="house-sync" title="Horário de Brasília"></span>
+    <div class="house-tools" role="group" aria-label="Visualização do escritório">
+      <div class="house-zoom">
+        <button type="button" id="devHouseMinus" aria-label="Diminuir zoom"><i class="bi bi-dash" aria-hidden="true"></i></button>
+        <button type="button" id="devHouseReset" title="Ver o escritório inteiro" aria-label="Restaurar zoom">100%</button>
+        <button type="button" id="devHousePlus" aria-label="Aumentar zoom"><i class="bi bi-plus" aria-hidden="true"></i></button>
+      </div>
+      <button type="button" id="devHouseLive" aria-pressed="false" title="Atualizar as presenças a cada 15 segundos"><i class="bi bi-broadcast" aria-hidden="true"></i> Ao vivo · 15 s</button>
+      <button type="button" id="devHouseMotion" aria-label="Pausar animações" title="Pausar animações"><i class="bi bi-pause-fill" aria-hidden="true"></i></button>
+    </div>
+  </div>
+  <div class="house-layout">
+    <div class="house-view" id="devHouseView" tabindex="0" role="region" aria-label="Planta do escritório, fazenda e pátio de voos">
+      <div class="house-stage" id="devHouseStage">
+        <canvas id="devHousePlan" aria-hidden="true"></canvas>
+        <canvas id="devHouseFlights" aria-hidden="true"></canvas>
+        <div class="house-door" aria-hidden="true"></div>
+        <span class="house-farm-sign">Fazenda Agro</span>
+        <div class="house-rooms" id="devHouseRooms"></div>
+        <div id="devHouseGuests"></div>
+      </div>
+    </div>
+    <aside class="house-details" aria-label="Pessoa selecionada">
+      <div class="house-profile" id="devHouseProfile">
+        <div class="house-portrait">
+          <canvas width="32" height="36" aria-hidden="true"></canvas>
+          <div>
+            <strong id="devHouseName"></strong>
+            <span id="devHouseStatus"></span>
+          </div>
+        </div>
+        <dl>
+          <div><dt>Ambiente</dt><dd id="devHouseRoom"></dd></div>
+          <div><dt>Última rota</dt><dd><code id="devHouseRoute"></code></dd></div>
+          <div><dt>Perfil</dt><dd id="devHouseRole"></dd></div>
+          <div><dt>Último acesso</dt><dd id="devHouseAccess"></dd></div>
+        </dl>
+        <div class="house-stepper">
+          <button type="button" aria-label="Pessoa anterior" id="devHousePrevious"><i class="bi bi-chevron-left" aria-hidden="true"></i></button>
+          <span id="devHousePosition"></span>
+          <button type="button" aria-label="Próxima pessoa" id="devHouseNext"><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+        </div>
+      </div>
+      <p class="house-empty" id="devHouseEmpty" hidden></p>
+    </aside>
+  </div>
+  <div class="house-foot">
+    <span><i class="bi bi-info-circle" aria-hidden="true"></i> Cada pessoa aparece na última tela registrada. Sem uma tela identificada, aparece na área do perfil. Pessoas offline ficam na lista.</span>
+  </div>
+</section>

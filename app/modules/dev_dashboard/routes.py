@@ -11,6 +11,7 @@ from app.modules.auditoria.releases import release_sha
 from app.modules.dev_dashboard.service import (
     build_dev_dashboard_context,
     build_dev_dashboard_payload,
+    build_presence_payload,
     get_dev_error_detail,
     record_watchdog_deploy_event,
     run_manual_check,
@@ -80,6 +81,15 @@ def register_routes(bp):
     @login_required
     def dev_dashboard_data():
         require_dev_user()
+        if request.args.get("section") == "presence":
+            try:
+                response = jsonify(build_presence_payload())
+            except SQLAlchemyError:
+                db.session.rollback()
+                response = jsonify(error="Não foi possível atualizar as presenças.")
+                response.status_code = 503
+            response.headers["Cache-Control"] = "private, no-store"
+            return response
         return jsonify(build_dev_dashboard_payload())
 
     @bp.route("/dev/errors/<int:log_id>", methods=["GET"], endpoint="dev_dashboard_error_detail")
