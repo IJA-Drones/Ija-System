@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 160" fill="none">
+  <defs>
+    <linearGradient id="contour" x2="1" y2="0">
+      <stop stop-color="#84f3ee" stop-opacity="0"/>
+      <stop offset=".4" stop-color="#84f3ee" stop-opacity=".25"/>
+      <stop offset="1" stop-color="#84f3ee" stop-opacity=".1"/>
+    </linearGradient>
+    <linearGradient id="land" x2="1" y2="1">
+      <stop stop-color="#b5ffea"/>
+      <stop offset="1" stop-color="#4cd3bf"/>
+    </linearGradient>
+    <linearGradient id="pin" x2=".35" y2="1">
+      <stop stop-color="#ffeb9e"/>
+      <stop offset=".5" stop-color="#ffcd61"/>
+      <stop offset="1" stop-color="#ff9238"/>
+    </linearGradient>
+    <clipPath id="tile"><rect width="100" height="100" rx="5"/></clipPath>
+    <path id="curve" d="M0 100C85 100 34 4 160 19S298 126 390 26"/>
+    <path id="spark" d="M-5 0Q0 0 0-5Q0 0 5 0Q0 0 0 5Q0 0-5 0" stroke="#bffff9" stroke-linejoin="round"/>
+  </defs>
+
+  <g stroke="url(#contour)" stroke-width=".8">
+    <use href="#curve" y="-32"/>
+    <use href="#curve" y="-24"/>
+    <use href="#curve" y="-16"/>
+    <use href="#curve" y="-8"/>
+    <use href="#curve"/>
+    <use href="#curve" transform="rotate(180 180 80)"/>
+    <use href="#curve" transform="rotate(180 180 84)"/>
+    <use href="#curve" transform="rotate(180 180 88)"/>
+    <use href="#curve" transform="rotate(180 180 92)"/>
+    <use href="#curve" transform="rotate(180 180 96)"/>
+  </g>
+  <use href="#spark" x="147" y="46"/>
+  <use href="#spark" x="284" y="61"/>
+  <circle cx="116" cy="74" r="2" fill="#73e5e1"/>
+  <circle cx="265" cy="30" r="1.5" fill="#73e5e1"/>
+
+  <!-- The map is a square projected onto a tilted plane. -->
+  <g transform="matrix(.98 -.45 .98 .45 109 98)">
+    <rect x="-13" y="13" width="100" height="100" rx="5" fill="#002b49" opacity=".45"/>
+    <rect x="-8" y="8" width="100" height="100" rx="5" fill="#148aa1" stroke="#80e2eb"/>
+    <rect x="-4" y="4" width="100" height="100" rx="5" fill="#b5f8fb"/>
+    <g clip-path="url(#tile)">
+      <rect width="100" height="100" fill="url(#land)"/>
+      <path fill="#35b895" d="M0 0H32V39H0zM62 38H102V91H62z"/>
+      <path fill="#9fe49b" d="M0 62H32V100H0zM64 0H100V14H64z"/>
+      <path stroke="#148e78" stroke-width="2" opacity=".5" d="M0 8H24M0 14H24M0 20H24M0 26H24M80 46V84M86 46V84M92 46V84M98 46V84"/>
+      <path stroke="#f2fff4" stroke-width="3" d="M0 37H103M0 61H76V100M31 0V100M63 0V61M31 15H102M13 37V61M0 88H103"/>
+      <path stroke="#36b7e1" stroke-width="13" d="M12 109C18 75 52 99 54 61S24 42 47-8"/>
+      <path stroke="#fff" stroke-width="5" d="M0 61H76M0 37H105"/>
+    </g>
+    <rect width="100" height="100" rx="5" stroke="#c4fff6" stroke-width="2"/>
+  </g>
+  <path d="M161 96C178 80 182 113 205 106S200 90 231 89" stroke="#065773" stroke-width="3" stroke-dasharray="3 5" stroke-linecap="round"/>
+  <circle cx="161" cy="96" r="5" fill="#08718c" stroke="white" stroke-width="2.5"/>
+  <ellipse cx="231" cy="89" rx="16" ry="7" fill="#035462" opacity=".46"/>
+  <ellipse cx="231" cy="89" rx="11" ry="4.5" stroke="white" stroke-width="2"/>
+  <path d="M231 87C224 78 205 57 205 43a26 26 0 1 1 52 0c0 14-19 35-26 44Z" fill="url(#pin)" stroke="#fff0ba" stroke-width="1.5"/>
+  <circle cx="231" cy="43" r="12" fill="#e88c25"/>
+  <circle cx="231" cy="44.5" r="11.5" fill="#fffcf0"/>
+</svg>
