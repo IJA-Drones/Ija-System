@@ -8,7 +8,7 @@ from unittest.mock import patch
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from alembic.script import ScriptDirectory
-from flask import Flask
+from flask import Flask, render_template_string
 from flask_login import LoginManager
 import pytest
 from sqlalchemy import create_engine, inspect, text
@@ -81,6 +81,8 @@ def test_three_routes_block_and_persist_without_authenticating(app,path,login):
     assert response.headers['Cache-Control']=='private, no-store'
     html = response.get_data(as_text=True)
     assert 'Acesso temporariamente bloqueado' in html
+    assert 'login-blocked.css' in html
+    assert 'data-login-arrival' not in html
     assert 'data-retry-after="900"' in html
     assert 'role="alert" tabindex="-1"' in html
     assert 'Aguarde cerca de 15 minutos' in html
@@ -275,9 +277,28 @@ def test_valid_credentials_still_start_session_in_each_portal(app,path,login):
     client=app.test_client()
     response=client.post(path,data={'login':login,'senha':PASSWORD})
     assert response.status_code==302
-    with client.session_transaction() as state: assert state.get('_user_id')
+    with client.session_transaction() as state:
+        assert state.get('_user_id')
+        assert any(category == 'login_success' for category, _ in state['_flashes']) == (path == '/login')
     with app.app_context():
         assert LoginEvento.query.one().resultado=='sucesso'
+
+
+def test_only_first_authenticated_page_shows_the_arrival(app):
+    def destination():
+        return render_template_string('{% extends "base.html" %}')
+
+    # Use the real dashboard URL and its context processors without querying its reports.
+    app.view_functions['main.dashboard'] = destination
+    client = app.test_client()
+    response = client.post('/login', data={'login': 'unidade', 'senha': PASSWORD})
+    assert response.status_code == 302
+    first = client.get(response.location).get_data(as_text=True)
+    assert 'data-login-arrival' in first and 'login-aura.js' in first
+    assert 'Login realizado com sucesso' in first
+    following = client.get(response.location).get_data(as_text=True)
+    assert 'data-login-arrival' not in following and 'login-aura.js' not in following
+    assert 'bootstrap.bundle.min.js' in following and 'maps.googleapis.com' in following
 
 
 def test_dev_permissions_from_central_ti_are_respected(app):

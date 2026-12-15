@@ -3,9 +3,12 @@
 {% block auth_container_class %}login-page-container{% endblock %}
 
 {% block extra_styles %}
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/login.css', v='20261215-login') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/login.css', v='20261215-aura-1') }}">
+  {% if login_retry_after %}
   <link rel="stylesheet" href="{{ url_for('static', filename='css/components/login-blocked.css') }}">
-  <script src="{{ url_for('static', filename='js/login-reformulada.js') }}" defer></script>
+  {% endif %}
+  <script src="{{ url_for('static', filename='js/login-reformulada.js', v='20261215-aura-1') }}" defer></script>
+  <script src="{{ url_for('static', filename='js/login-aura.js', v='20261215-aura-1') }}" defer></script>
 {% endblock %}
 
 {% block navbar_account %}
@@ -19,7 +22,7 @@
 {% endblock %}
 
 {% block auth_content %}
-<div id="oceano-azul-login">
+<div id="oceano-azul-login"{% if request.method == 'GET' and not login_retry_after %} data-intro{% endif %}>
   <main class="oa-layout">
     <section class="oa-side" aria-labelledby="oa-login-title">
       <div class="oa-login-card">
@@ -39,13 +42,13 @@
           <div class="oa-input">
             <i class="bi bi-person" aria-hidden="true"></i>
             <label for="loginInput" class="oa-sr">Usuário</label>
-            <input id="loginInput" type="text" name="login" value="{{ login_value|default('') }}" required
+            <input id="loginInput" class="form-control" type="text" name="login" value="{{ login_value|default('') }}" required
                    placeholder="Usuário" autocomplete="username" spellcheck="false" autocapitalize="none">
           </div>
           <div class="oa-input">
             <i class="bi bi-lock" aria-hidden="true"></i>
             <label for="senhaInput" class="oa-sr">Senha</label>
-            <input id="senhaInput" data-password name="senha" type="password" required
+            <input id="senhaInput" class="form-control" data-password name="senha" type="password" required
                    placeholder="Senha" autocomplete="current-password">
             <button type="button" class="oa-eye" data-toggle-password aria-label="Mostrar senha" aria-controls="senhaInput">
               <i class="bi bi-eye" aria-hidden="true"></i>
@@ -93,18 +96,27 @@
         </div>
         <div class="oa-aura-brand">
           <h2>AZUL</h2>
-          <p>Agente de IA</p>
+          <p>Sobre a Oceano Azul, o login e o Portal do Cidadão</p>
         </div>
         <section class="oa-chat" aria-label="Chat com a Azul">
-          <output class="oa-chat-answer" data-chat-answer aria-label="Resposta da Azul"></output>
-          <form class="oa-chat-form" data-chat-form>
+          <output class="oa-chat-answer" data-chat-answer aria-label="Resposta da Azul" aria-live="polite" aria-atomic="true"></output>
+          <div class="oa-chat-tools">
+            <span role="status" data-chat-status></span>
+            <button type="button" class="oa-text-button" data-chat-clear hidden>Limpar conversa</button>
+          </div>
+          {% set chat_url = url_for('auth.login_azul_reply') %}
+          <form class="oa-chat-form form-no-loading" data-chat-form action="{{ chat_url }}" method="post"
+                data-csrf-token="{{ login_azul_token }}"
+                data-ti-allowed="{{ 'true' if central_ti_url_allowed is not defined or central_ti_url_allowed(chat_url, 'POST') else 'false' }}">
             <i class="bi bi-chat" aria-hidden="true"></i>
-            <input type="text" data-chat-input aria-label="Mensagem para a Azul" placeholder="Pergunte à Azul"
+            <input type="text" data-chat-input aria-label="Mensagem para a Azul" aria-describedby="oa-chat-privacy" placeholder="Pergunte à Azul"
                    maxlength="500" autocomplete="off" enterkeyhint="send" required>
-            <button type="submit" class="oa-chat-send" data-chat-send aria-label="Enviar mensagem">
+            <button type="submit" class="oa-chat-send" data-chat-send aria-label="Enviar mensagem" disabled>
               <i class="bi bi-arrow-up" aria-hidden="true"></i>
             </button>
           </form>
+          <p id="oa-chat-privacy" class="oa-chat-privacy">Use o chat para dúvidas gerais. Preencha dados pessoais apenas nos formulários.</p>
+          <noscript><p class="oa-chat-answer">Ative o JavaScript para conversar com a Azul.</p></noscript>
         </section>
       </section>
 
@@ -113,27 +125,35 @@
         <h1 id="oa-welcome">Gestão de demandas <span>em campo.</span></h1>
         <p>Planeje visitas, acompanhe as equipes de Saúde e Agro e consulte os resultados de cada operação.</p>
         <button type="button" class="oa-about" data-info="sobre" aria-haspopup="dialog" aria-controls="systemInfoModal">
-          <i class="bi bi-lightbulb-fill" aria-hidden="true"></i>Conheça o sistema
+          <i class="bi bi-lightbulb-fill" aria-hidden="true"></i>
+          <span>Conheça o sistema</span>
+          <i class="bi bi-chevron-right" aria-hidden="true"></i>
         </button>
       </div>
     </section>
   </main>
 
   <dialog id="systemInfoModal" class="oa-dialog" aria-labelledby="oa-dialog-title">
-    <h2 id="oa-dialog-title">Conheça o sistema</h2>
+    <header class="oa-overview-head">
+      <h2 id="oa-dialog-title">Conheça o sistema</h2>
+      <button class="oa-dialog-close" type="button" data-close-dialog>
+        Fechar <i class="bi bi-x-lg" aria-hidden="true"></i>
+      </button>
+    </header>
     <dl class="oa-overview">
-      <dt>Solicitações e agenda</dt>
-      <dd>Registre o endereço e as imagens do local, agende a visita e consulte a rota.</dd>
-      <dt>Vigilância em saúde</dt>
-      <dd>A UVIS recebe as solicitações aprovadas e registra na ordem de serviço se é preciso voltar para monitorar larvas.</dd>
-      <dt>Operações do Agro</dt>
-      <dd>As equipes acompanham mapeamentos e ordens de serviço e preenchem o checklist semanal.</dd>
-      <dt>Histórico e relatórios</dt>
-      <dd>Consulte atendimentos anteriores, gere relatórios em PDF e exporte os dados para Excel.</dd>
-      <dt>Treinamentos</dt>
-      <dd>Encontre manuais e vídeos para o seu perfil de acesso.</dd>
+      {% for icon, title, summary in [
+        ('bi-calendar-check', 'Solicitações e agenda', 'Registre locais com fotos, agende visitas e consulte a rota.'),
+        ('bi-activity', 'Vigilância em saúde', 'A UVIS acompanha visitas e registra quando voltar para monitorar larvas.'),
+        ('bi-tree', 'Operações do Agro', 'As equipes acompanham mapeamentos, ordens de serviço e checklists semanais.'),
+        ('bi-file-earmark-bar-graph', 'Histórico e relatórios', 'Consulte atendimentos anteriores e exporte relatórios em PDF ou dados para Excel.'),
+        ('bi-collection-play', 'Treinamentos', 'Encontre os manuais e vídeos disponíveis para o seu perfil.')
+      ] %}
+        <div class="oa-overview-card">
+          <dt><i class="bi {{ icon }}" aria-hidden="true"></i>{{ title }}</dt>
+          <dd>{{ summary }}</dd>
+        </div>
+      {% endfor %}
     </dl>
-    <button class="oa-enter" type="button" data-close-dialog>Fechar</button>
   </dialog>
 </div>
 {% endblock %}

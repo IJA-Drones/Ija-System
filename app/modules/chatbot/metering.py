@@ -35,7 +35,8 @@ def number(value):
 
 def identity():
     endpoint = request.endpoint or ''
-    public = (endpoint.startswith(('main.portal_','main.mobile_','main.whatsapp_','main.telegram_'))
+    public = (endpoint == 'auth.login_azul_reply'
+              or endpoint.startswith(('main.portal_','main.mobile_','main.whatsapp_','main.telegram_'))
               or (endpoint=='main.azul_audio_event' and bool(request.headers.get('X-Portal-Chat-Token')))
               or not hasattr(current_app,'login_manager') or not current_user.is_authenticated)
     actor = 'public' if public else 'user:'+str(current_user.get_id())
