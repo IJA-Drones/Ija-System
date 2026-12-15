@@ -5,7 +5,7 @@
 {% block extra_styles %}
   <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/login.css', v='20261215-campos') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/components/login-blocked.css') }}">
-  <script src="{{ url_for('static', filename='js/login-reformulada.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='js/login-reformulada.js', v='20261215-azul') }}" defer></script>
 {% endblock %}
 
 {% block navbar_account %}
@@ -93,18 +93,22 @@
         </div>
         <div class="oa-aura-brand">
           <h2>AZUL</h2>
-          <p>Agente de IA</p>
+          <p>Sobre o sistema e a Oceano Azul</p>
         </div>
         <section class="oa-chat" aria-label="Chat com a Azul">
-          <output class="oa-chat-answer" data-chat-answer aria-label="Resposta da Azul"></output>
-          <form class="oa-chat-form" data-chat-form>
+          <output class="oa-chat-answer" data-chat-answer aria-label="Resposta da Azul" aria-live="polite" aria-atomic="true"></output>
+          {% set chat_url = url_for('auth.login_azul_reply') %}
+          <form class="oa-chat-form" data-chat-form action="{{ chat_url }}" method="post"
+                data-csrf-token="{{ login_azul_token }}"
+                data-ti-allowed="{{ 'true' if central_ti_url_allowed is not defined or central_ti_url_allowed(chat_url, 'POST') else 'false' }}">
             <i class="bi bi-chat" aria-hidden="true"></i>
             <input type="text" data-chat-input aria-label="Mensagem para a Azul" placeholder="Pergunte à Azul"
                    maxlength="500" autocomplete="off" enterkeyhint="send" required>
-            <button type="submit" class="oa-chat-send" data-chat-send aria-label="Enviar mensagem">
+            <button type="submit" class="oa-chat-send" data-chat-send aria-label="Enviar mensagem" disabled>
               <i class="bi bi-arrow-up" aria-hidden="true"></i>
             </button>
           </form>
+          <noscript><p class="oa-chat-answer">Ative o JavaScript para conversar com a Azul.</p></noscript>
         </section>
       </section>
 

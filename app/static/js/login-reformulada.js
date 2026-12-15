@@ -21,26 +21,40 @@
 
   const chatForm = root.querySelector('[data-chat-form]');
   const chatInput = chatForm.querySelector('[data-chat-input]');
+  const chatSend = chatForm.querySelector('[data-chat-send]');
   const chatAnswer = root.querySelector('[data-chat-answer]');
-  const topics = [
-    [/\b(?:ordem|ordens)\b/, 'Após entrar, abra Ordens de Serviço e selecione a ordem que deseja acompanhar.'],
-    [/\buvis\b/, 'Selecione Acesso operacional UVIS para consultar a fila da unidade e preencher as ordens de serviço.'],
-    [/\b(?:agro|piloto)\b/, 'Selecione Piloto do Agro para acessar as operações e o checklist da sua equipe.'],
-    [/aplicativo|android|iphone/, 'Escolha Baixar o aplicativo para ver as instruções de instalação do IJA Vigilância.'],
-    [/cidadao|criadouro|denuncia/, 'Abra o Portal do Cidadão para relatar focos, criadouros ou situações que precisam de atenção.'],
-    [/privacidade/, 'Clique em Política de privacidade, abaixo do botão Entrar.'],
-    [/entrar|login|acess[oa]|senha/, 'Informe seu usuário e senha no formulário de login. Para UVIS ou Agro, escolha o acesso da sua equipe.'],
-  ];
+  chatSend.disabled = chatForm.dataset.tiAllowed === 'false';
 
-  chatForm.addEventListener('submit', event => {
+  chatForm.addEventListener('submit', async event => {
     event.preventDefault();
-    chatInput.focus();
     const question = chatInput.value.trim();
-    if (!question) return;
-    const normalized = question.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
-    const topic = topics.find(([pattern]) => pattern.test(normalized));
-    chatAnswer.textContent = topic ? topic[1] : 'Posso orientar sobre o login, as ordens de serviço, o Portal do Cidadão e o aplicativo.';
-    chatForm.reset();
+    if (!question || chatSend.disabled) return;
+    chatInput.focus();
+    chatSend.disabled = true;
+    chatAnswer.textContent = 'A Azul está respondendo…';
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 45000);
+    try {
+      const response = await fetch(chatForm.action, {
+        method: 'POST',
+        mode: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': chatForm.dataset.csrfToken },
+        body: JSON.stringify({ message: question }),
+        signal: controller.signal,
+      });
+      const data = await response.json().catch(() => null);
+      if (response.ok && typeof data?.answer === 'string' && data.answer.trim()) {
+        chatAnswer.textContent = data.answer;
+        if (chatInput.value.trim() === question) chatInput.value = '';
+      } else {
+        chatAnswer.textContent = data?.error || 'A Azul está indisponível no momento. Tente novamente em instantes.';
+      }
+    } catch {
+      chatAnswer.textContent = 'A Azul não conseguiu responder agora. Tente novamente em instantes.';
+    } finally {
+      clearTimeout(timeout);
+      chatSend.disabled = chatForm.dataset.tiAllowed === 'false';
+    }
   });
 
   const canvas = root.querySelector('[data-aura]');
