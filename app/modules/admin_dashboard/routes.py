@@ -274,6 +274,9 @@ def register_routes(bp):
             flash("Acesso restrito.", "danger")
             return redirect(url_for("main.dashboard"))
 
+        from app.modules.chatbot import dev_briefing
+
+        attention_selection = attention.parse(request.args, current_user)
         filtro_status = (request.args.get("status") or "").strip()
         filtro_unidade = get_multi_values(request.args, "unidade")
         filtro_regiao = (request.args.get("regiao") or "").strip()
@@ -328,10 +331,13 @@ def register_routes(bp):
             filtro_data_criacao_fim=filtro_data_criacao_fim,
             filtro_retorno_automatico=filtro_retorno_automatico,
         )
-        attention_selection = attention.parse(request.args)
         query = attention.apply(query, attention_selection)
+        if attention_selection and attention_selection.get("chronological"):
+            query = query.order_by(Solicitacao.data_agendamento, Solicitacao.hora_agendamento, Solicitacao.id)
+        else:
+            query = query.order_by(build_status_order(), Solicitacao.data_criacao.desc())
         paginacao = paginate_available_page(
-            query.order_by(build_status_order(), Solicitacao.data_criacao.desc()),
+            query,
             page=page,
             per_page=per_page,
         )
@@ -344,6 +350,8 @@ def register_routes(bp):
             "admin.html",
             pedidos=paginacao.items,
             attention_selection=attention_selection,
+            azul_priorities=attention.management_priorities(current_user),
+            azul_dev_priorities=dev_briefing.priorities(current_user),
             paginacao=paginacao,
             is_editable=can_edit_admin_panel(current_user),
             now=datetime.now(),
@@ -367,6 +375,7 @@ def register_routes(bp):
             flash("Permissao negada para exportar.", "danger")
             return redirect(url_for("main.admin_dashboard"))
 
+        attention_selection = attention.parse(request.args, current_user)
         try:
             filtro_status = (request.args.get("status") or "").strip()
             filtro_unidade = get_multi_values(request.args, "unidade")
@@ -385,7 +394,7 @@ def register_routes(bp):
 
             output = build_admin_dashboard_export(
                 user=current_user,
-                attention_selection=attention.parse(request.args),
+                attention_selection=attention_selection,
                 filtro_status=filtro_status,
                 filtro_bairro=(request.args.get("bairro") or "").strip()[:120],
                 filtro_unidade=filtro_unidade,

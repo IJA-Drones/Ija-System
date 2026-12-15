@@ -46,16 +46,20 @@ def get_os_history_filters(args, *, status_key="status"):
     return filters
 
 
+def retorno_automatico_condition():
+    return or_(
+        Solicitacao.gerada_automaticamente.is_(True),
+        Solicitacao.origem_retorno_id.isnot(None),
+    )
+
+
 def apply_retorno_automatico_filter(query, value):
     value = (value or "").strip().upper()
     if value not in RETORNO_AUTOMATICO_FILTER_VALUES:
         return query
 
     retorno_child = aliased(Solicitacao)
-    is_retorno = or_(
-        Solicitacao.gerada_automaticamente.is_(True),
-        Solicitacao.origem_retorno_id.isnot(None),
-    )
+    is_retorno = retorno_automatico_condition()
     gerou_retorno = Solicitacao.id.in_(
         select(retorno_child.origem_retorno_id).where(
             retorno_child.origem_retorno_id.isnot(None),

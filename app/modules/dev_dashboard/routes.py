@@ -55,6 +55,7 @@ def register_routes(bp):
         require_dev_user()
         from app.modules.chatbot import dev_briefing, recordings
         context = build_dev_dashboard_context()
+        context['azul_dev_priorities'] = dev_briefing.priorities(current_user)
         context['dev_briefing_enabled'] = dev_briefing.allowed(current_user)
         context['dev_briefing_invite'] = bool(session.pop('dev_briefing_pending', False) and context['dev_briefing_enabled'])
         recorded = recordings.find(dev_briefing.INVITATION) if context['dev_briefing_enabled'] else None

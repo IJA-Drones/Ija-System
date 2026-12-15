@@ -1,0 +1,73 @@
+{% macro topic(icon, title, summary, endpoint=none, link=none) %}
+  <details name="oa-overview">
+    <summary>
+      <i class="oa-topic-icon bi {{ icon }}" aria-hidden="true"></i>
+      <span><strong>{{ title }}</strong>{{ summary }}</span>
+      <i class="bi bi-chevron-down" aria-hidden="true"></i>
+    </summary>
+    <div class="oa-topic-body">
+      <p>{{ caller() }}</p>
+      {% if endpoint %}
+        {% set href = url_for(endpoint) %}
+        <a href="{{ href }}" data-ti-allowed="{{ 'true' if central_ti_url_allowed is not defined or central_ti_url_allowed(href) else 'false' }}">
+          {{ link }} <i class="bi bi-arrow-right" aria-hidden="true"></i>
+        </a>
+      {% endif %}
+    </div>
+  </details>
+{% endmacro %}
+
+<dialog id="systemInfoModal" class="oa-dialog" aria-labelledby="oa-dialog-title" closedby="any">
+  <header class="oa-overview-head">
+    <h2 id="oa-dialog-title">Conheça o sistema</h2>
+    <p>O IJA System organiza as operações com drones da Oceano Azul na Saúde e no Agro.</p>
+    <button class="oa-dialog-close" type="button" data-close-dialog aria-label="Fechar">
+      <i class="bi bi-x-lg" aria-hidden="true"></i>
+    </button>
+  </header>
+  <div class="oa-overview">
+    {% call topic('bi-calendar-check', 'Solicitações e agenda', 'Acompanhe a aprovação do pedido e a rota do dia.') %}
+      A equipe informa o endereço e marca a área de atendimento no mapa.
+      Depois da aprovação, a agenda mostra as visitas por data, com os locais e as equipes responsáveis.
+    {% endcall %}
+
+    {% call topic('bi-heart-pulse', 'Vigilância em saúde', 'Veja as visitas e os retornos para monitorar focos de dengue.',
+                  'auth.login_uvis_operacional', 'Acesso operacional UVIS') %}
+      As Unidades de Vigilância em Saúde (UVIS) usam imagens de drones para localizar possíveis criadouros.
+      A linha do tempo reúne a primeira vistoria, os registros de larvas e os retornos ao local.
+    {% endcall %}
+
+    {% call topic('bi-tree', 'Operações do Agro', 'Acompanhe mapeamentos e serviços de pulverização.',
+                  'auth.login_piloto_agro', 'Piloto do Agro') %}
+      A equipe organiza orçamentos e contratos. A partir de um contrato aprovado, o piloto cria a ordem
+      de serviço, registra a área atendida em hectares e consulta a rota do voo no mapa.
+    {% endcall %}
+
+    {% call topic('bi-clipboard-check', 'Equipes e equipamentos', 'Registre o serviço em campo e as inspeções semanais.') %}
+      Pilotos e equipes anexam fotos e vídeos à ordem de serviço. Nos checklists, registram as condições
+      dos drones e veículos. O histórico da frota também reúne a quilometragem e os abastecimentos.
+    {% endcall %}
+
+    {% call topic('bi-file-earmark-bar-graph', 'Histórico e relatórios', 'Consulte atendimentos e exporte dados em PDF ou Excel.') %}
+      Filtre as ordens de serviço por período, região ou equipe. Para conferir o que aconteceu em um
+      endereço, consulte as datas das visitas, os resultados e as imagens de cada etapa.
+    {% endcall %}
+
+    {% call topic('bi-people', 'Portal do Cidadão', 'Relate um possível foco de mosquito sem precisar de login.',
+                  'main.portal_cidadao', 'Abrir o Portal do Cidadão') %}
+      Informe o endereço, anexe até cinco fotos ou vídeos se quiser e guarde o protocolo após o envio.
+      O portal também permite consultar boletins de saúde por município, doença e ano.
+    {% endcall %}
+
+    {% call topic('bi-phone', 'Aplicativo IJA Vigilância', 'Envie relatos com localização e receba alertas no celular.',
+                  'main.app_download', 'Baixar o aplicativo') %}
+      No Android e no iPhone, use a localização do celular para preencher o endereço do relato.
+      Sem internet, o aplicativo guarda o registro e faz o envio quando a conexão volta.
+    {% endcall %}
+
+    {% call topic('bi-collection-play', 'Treinamentos e ajuda', 'Encontre manuais, vídeos e orientações da Azul.') %}
+      Após entrar, abra Treinamentos para consultar os manuais em PDF e os vídeos disponíveis para o seu perfil.
+      Nesta tela, a assistente Azul tira dúvidas sobre os acessos e o Portal do Cidadão.
+    {% endcall %}
+  </div>
+</dialog>

@@ -25,6 +25,9 @@
   const dialog = root.querySelector('.oa-dialog');
   root.querySelector('[data-info="sobre"]').addEventListener('click', () => dialog.showModal());
   dialog.querySelector('[data-close-dialog]').addEventListener('click', () => dialog.close());
+  dialog.addEventListener('toggle', ({ target }) => {
+    if (target.matches('details[open]')) target.scrollIntoView({ block: 'nearest' });
+  }, true);
 
   const chatForm = root.querySelector('[data-chat-form]');
   const chatInput = chatForm.querySelector('[data-chat-input]');

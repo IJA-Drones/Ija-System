@@ -3,11 +3,11 @@
 {% block auth_container_class %}login-page-container{% endblock %}
 
 {% block extra_styles %}
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/login.css', v='20261215-aura-1') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/login.css', v='20261215-overview-1') }}">
   {% if login_retry_after %}
   <link rel="stylesheet" href="{{ url_for('static', filename='css/components/login-blocked.css') }}">
   {% endif %}
-  <script src="{{ url_for('static', filename='js/login-reformulada.js', v='20261215-aura-1') }}" defer></script>
+  <script src="{{ url_for('static', filename='js/login-reformulada.js', v='20261215-overview-1') }}" defer></script>
   <script src="{{ url_for('static', filename='js/login-aura.js', v='20261215-aura-1') }}" defer></script>
 {% endblock %}
 
@@ -133,27 +133,6 @@
     </section>
   </main>
 
-  <dialog id="systemInfoModal" class="oa-dialog" aria-labelledby="oa-dialog-title">
-    <header class="oa-overview-head">
-      <h2 id="oa-dialog-title">Conheça o sistema</h2>
-      <button class="oa-dialog-close" type="button" data-close-dialog>
-        Fechar <i class="bi bi-x-lg" aria-hidden="true"></i>
-      </button>
-    </header>
-    <dl class="oa-overview">
-      {% for icon, title, summary in [
-        ('bi-calendar-check', 'Solicitações e agenda', 'Registre locais com fotos, agende visitas e consulte a rota.'),
-        ('bi-activity', 'Vigilância em saúde', 'A UVIS acompanha visitas e registra quando voltar para monitorar larvas.'),
-        ('bi-tree', 'Operações do Agro', 'As equipes acompanham mapeamentos, ordens de serviço e checklists semanais.'),
-        ('bi-file-earmark-bar-graph', 'Histórico e relatórios', 'Consulte atendimentos anteriores e exporte relatórios em PDF ou dados para Excel.'),
-        ('bi-collection-play', 'Treinamentos', 'Encontre os manuais e vídeos disponíveis para o seu perfil.')
-      ] %}
-        <div class="oa-overview-card">
-          <dt><i class="bi {{ icon }}" aria-hidden="true"></i>{{ title }}</dt>
-          <dd>{{ summary }}</dd>
-        </div>
-      {% endfor %}
-    </dl>
-  </dialog>
+  {% include "_login_overview.html" %}
 </div>
 {% endblock %}

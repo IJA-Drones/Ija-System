@@ -78,6 +78,51 @@ class CentralTiPermissionsTests(unittest.TestCase):
             self.app.update_template_context(context)
             self.assertIsNone(context['azul_page_url'])
 
+    def test_azul_queue_is_limited_to_admin_diretor_and_dev_even_with_dashboard_grants(self):
+        selection = '?atencao=decisao_hoje&referencia=2026-12-15&tipo_usuario=admin'
+        for role in ('admin', 'diretor', 'dev', 'operario', 'prefeitura_admin'):
+            with self.subTest(role=role):
+                self.configure(role, ['prefeitura.solicitacoes.consultar', 'prefeitura.solicitacoes.exportar'])
+                self.users[role].trabalha_oceano_azul = True
+                db.session.commit()
+                self.login(role)
+                page = self.client.get('/admin')
+                self.assertEqual(page.status_code, 200)
+                allowed = role in ('admin', 'diretor', 'dev')
+                self.assertEqual('id="azulPriorityQueue"' in page.text, allowed)
+                self.assertNotIn('Prioridades de desenvolvimento', page.text)
+                self.assertEqual(self.client.get('/admin' + selection).status_code, 200 if allowed else 403)
+                if not allowed:
+                    self.assertEqual(self.client.get('/admin/exportar_excel' + selection).status_code, 403)
+
+    def test_azul_management_queue_requires_current_membership_and_dashboard_access(self):
+        self.configure('admin', ['prefeitura.solicitacoes.consultar', 'prefeitura.solicitacoes.exportar'])
+        self.login('admin')
+        user = self.users['admin']
+        user.trabalha_oceano_azul = True
+        db.session.commit()
+        page = self.client.get('/admin')
+        self.assertIn('id="azulPriorityQueue"', page.text)
+        self.assertIn('A fila está em dia!', page.text)
+        selection = '?atencao=decisao_hoje&referencia=2026-12-15&trabalha_oceano_azul=1'
+        self.assertEqual(self.client.get('/admin' + selection).status_code, 200)
+
+        user.trabalha_oceano_azul = False
+        db.session.commit()
+        with patch('app.modules.admin_dashboard.attention._priority_query') as query:
+            self.assertNotIn('azulPriorityQueue', self.client.get('/admin?trabalha_oceano_azul=1').text)
+            for path in ('/admin', '/admin/exportar_excel'):
+                for group in ('decisao_hoje', 'agenda_dia', 'abertas_dia', 'concluidas_dia', 'retornos_semana',
+                              'decisoes_semana', 'historico_pendencias'):
+                    self.assertEqual(self.client.get(path + selection.replace('decisao_hoje', group)).status_code, 403)
+            query.assert_not_called()
+
+        user.trabalha_oceano_azul = True
+        db.session.commit()
+        self.configure('admin', areas=['prefeitura'])
+        self.assertEqual(self.client.get('/admin' + selection).status_code, 403)
+        self.assertEqual(self.client.get('/admin/exportar_excel' + selection).status_code, 403)
+
     def test_a_new_unmapped_route_is_detected_before_activation(self):
         from app.modules.gestao_ti.permissions import validate_route_policy
         from werkzeug.routing import Rule
