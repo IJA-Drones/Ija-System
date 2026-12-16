@@ -189,3 +189,35 @@ def test_logout_and_new_login_do_not_reuse_the_previous_screen(app, now):
         visit(now - timedelta(seconds=5), "main.relatorios_dji_logs", "/relatorios/dji-logs")
         db.session.commit()
     assert client.get(LIVE).json["users"][0]["room"] == "flights"
+
+
+@pytest.mark.parametrize(("login", "role", "appearance", "avatar"), [
+    ("enzo.piloto", "piloto_agro", "country", "pilot"),
+    ("enzo.carvalho", "diretor", "country", "default"),
+    ("admin.pedro", "diretor", "woman", "default"),
+    (" DEV.PEDRO ", "dev", "hacker", "default"),
+    ("dev.ph", "dev", "hacker", "default"),
+    ("dev.joao", "dev", "hacker_violet", "default"),
+    ("deimar.faria", "diretor", "airforce", "default"),
+    ("ronaldo.souza", "diretor", "army", "default"),
+    ("outro.ronaldo", "diretor", "", "default"),
+    ("outro.pedro", "dev", "", "default"),
+    ("enzo.piloto.extra", "piloto_agro", "", "pilot"),
+])
+def test_costume_follows_the_account_and_keeps_the_role_and_room(app, now, login, role, appearance, avatar):
+    with app.app_context():
+        user = db.session.get(Usuario, 2)
+        user.login = login
+        user.nome_uvis = "Pedro"
+        user.tipo_usuario = role
+        visit(now - timedelta(seconds=20), "main.relatorios_dji_logs", "/relatorios/dji-logs")
+        db.session.commit()
+    client = client_for(app, 1)
+    first = client.get(LIVE).get_json()["users"][0]
+    assert (first["appearance"], first["avatar"], first["room"]) == (appearance, avatar, "flights")
+    with app.app_context():
+        visit(now - timedelta(seconds=3), "main.agenda", "/agenda")
+        db.session.commit()
+    moved = client.get(LIVE).get_json()["users"][0]
+    assert (moved["appearance"], moved["avatar"], moved["room"]) == (appearance, avatar, "agenda")
+    assert (moved["name"], moved["type"]) == ("Pedro", role)

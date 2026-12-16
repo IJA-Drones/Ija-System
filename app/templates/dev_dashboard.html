@@ -3,7 +3,7 @@
 {% block title %}Painel Dev | Oceano Azul{% endblock %}
 
 {% block extra_styles %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/dev_presence.css', v='20261215-live') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/dev_presence.css', v='20261216-full') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/dev_dashboard.css', v='20261215-relevo') }}">
 {% endblock %}
 
@@ -227,7 +227,7 @@
                 {% for item in presence.users %}
                 <tr data-filter-text="{{ item.name ~ ' ' ~ (item.login or '') ~ ' ' ~ (item.type or '') ~ ' ' ~ (item.endpoint or '') ~ ' ' ~ (item.path or '') ~ ' ' ~ (item.ip or '') }}" data-presence-status="{{ item.status }}"
                     data-user-id="{{ item.user_id }}" data-room="{{ item.room }}"
-                    data-avatar="{{ item.avatar }}" data-path="{{ item.path or '' }}">
+                    data-avatar="{{ item.avatar }}" data-appearance="{{ item.appearance or '' }}" data-path="{{ item.path or '' }}">
                   <td><span class="badge text-bg-{{ item.status_severity }}"><span class="dev-status-dot is-{{ item.status }}" aria-hidden="true"></span>{{ item.status_label }}</span></td>
                   <td><button type="button" class="dev-person-name fw-semibold">{{ item.name }}</button><div class="small text-muted">{{ item.login or '-' }}</div></td>
                   <td>{{ item.type or '-' }}{% if item.region %}<div class="small text-muted">{{ item.region }}</div>{% endif %}</td>
@@ -482,7 +482,7 @@
 
 {% block scripts %}
 {{ super() }}
-<script type="module" src="{{ url_for('static', filename='js/dev-presence-house.js', v='20261215-live') }}"></script>
+<script type="module" src="{{ url_for('static', filename='js/dev-presence-house.js', v='20261216-full') }}"></script>
 <script src="{{ url_for('static', filename='js/dev-timeline.js', v='20261215') }}" defer></script>
 <script src="{{ url_for('static', filename='js/dev-briefing.js', v='20261209') }}" defer></script>
 <script>
@@ -590,7 +590,7 @@
         return `
           <tr data-filter-text="${escapeHtml(filterText)}" data-presence-status="${escapeHtml(item.status || "")}"
               data-user-id="${escapeHtml(item.user_id)}" data-room="${escapeHtml(item.room)}"
-              data-avatar="${escapeHtml(item.avatar || "")}" data-path="${escapeHtml(item.path)}">
+              data-avatar="${escapeHtml(item.avatar || "")}" data-appearance="${escapeHtml(item.appearance)}" data-path="${escapeHtml(item.path)}">
             <td><span class="badge text-bg-${escapeHtml(item.status_severity || "secondary")}"><span class="dev-status-dot is-${escapeHtml(item.status || "offline")}" aria-hidden="true"></span>${escapeHtml(item.status_label || "Offline")}</span></td>
             <td><button type="button" class="dev-person-name fw-semibold">${escapeHtml(item.name || "-")}</button><div class="small text-muted">${escapeHtml(item.login || "-")}</div></td>
             <td>${escapeHtml(item.type || "-")}${item.region ? `<div class="small text-muted">${escapeHtml(item.region)}</div>` : ""}</td>

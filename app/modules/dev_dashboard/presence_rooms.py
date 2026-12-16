@@ -45,6 +45,18 @@ _AVATARS = {
     "equipe_uvis": "team",
 }
 
+# A costume is cosmetic. Keep the role separate for flight access and room placement.
+_APPEARANCES = {
+    "enzo.piloto": "country",
+    "enzo.carvalho": "country",
+    "admin.pedro": "woman",
+    "dev.pedro": "hacker",
+    "dev.ph": "hacker",
+    "dev.joao": "hacker_violet",
+    "deimar.faria": "airforce",
+    "ronaldo.souza": "army",
+}
+
 
 _MODULE_ROOMS = {
     "prefeitura.solicitacoes": "orders",
@@ -177,6 +189,10 @@ _RESOURCES = {
 
 def presence_avatar(profile):
     return _AVATARS.get(profile, "default")
+
+
+def presence_appearance(login):
+    return _APPEARANCES.get((login or "").strip().casefold(), "")
 
 
 def screen_room(endpoint, path):
