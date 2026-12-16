@@ -4,8 +4,8 @@ const { matches, searchIndex, shortcuts, resultKeys, defaultLayout, orderedKeys,
   require('../app/static/js/sidebar.js');
 
 test('busca combina palavras do grupo e do item em qualquer ordem e sem acentos', () => {
-  const index = searchIndex('Manutenção · Histórico de OS', 'Frota e materiais');
-  for (const query of ['historico', 'FROTA manutenção', 'os  MANUT', 'servico', '']) {
+  const index = searchIndex('Manutenção · Histórico de OS', 'Manutenção');
+  for (const query of ['historico', 'MANUTENÇÃO histórico', 'os  MANUT', 'servico', '']) {
     assert.ok(matches(index, query), query);
   }
   assert.equal(matches(index, 'histórico de agenda'), false);
@@ -45,13 +45,13 @@ test('Enter prioriza o nome exato e o editor inicia pelos favoritos na ordem esc
   assert.deepEqual(resultKeys(items, '', selected), ['Mapas', 'Agenda', 'Histórico OS', 'Manutenção · Histórico de OS']);
 });
 
-test('cada perfil começa na sua própria sequência, sem agrupamento ou atalhos automáticos', () => {
+test('cada perfil começa com os grupos disponíveis, sem impor ordem ou atalhos automáticos', () => {
   const initial = defaultLayout();
-  assert.deepEqual(initial, { agrupar: false, mostrar_frequentes: false, ordem: [] });
+  assert.deepEqual(initial, { agrupar: true, mostrar_frequentes: false, ordem: [] });
   for (const keys of [
-    ['guia-pratico', 'treinamentos', 'dashboard', 'menuManutencao', 'agenda'],
-    ['guia-pratico', 'treinamentos', 'ortomosaicos'],
-    ['treinamentos', 'dashboard', 'menuComercialAgro'],
+    ['grupo.operacao', 'grupo.territorio', 'grupo.equipes', 'grupo.frota'],
+    ['grupo.territorio'],
+    ['grupo.menuComercialAgro', 'grupo.menuOperacionalAgro'],
   ]) {
     assert.deepEqual(orderedKeys(new Set(keys), initial.ordem), keys);
   }

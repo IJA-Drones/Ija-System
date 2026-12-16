@@ -68,7 +68,7 @@ def _resposta(preferencias, agora):
     acessos = preferencias.acessos if preferencias else {}
     organizacao = preferencias.organizacao if preferencias else None
     if not _organizacao_valida(organizacao):
-        organizacao = {"agrupar": False, "mostrar_frequentes": False, "ordem": []}
+        organizacao = {"agrupar": True, "mostrar_frequentes": False, "ordem": []}
     # Na primeira visita o total salvo é exatamente 1. O menu pode filtrar
     # atalhos indisponíveis sem expor datas, contagens ou dados do usuário.
     frequentes = [

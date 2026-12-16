@@ -40,6 +40,7 @@ class Menu(HTMLParser):
                 assert group is None
             else:
                 assert group in {'inicio', 'operacao', 'territorio', 'equipes', 'frota', 'administracao',
+                                 'tecnologia', 'materiais', 'manutencao', 'usuarios',
                                  'ajuda', 'campo', 'vigilancia', 'financeiro', 'original'}
             self.groups.append(group)
         elif tag == 'a':
@@ -57,10 +58,15 @@ class Menu(HTMLParser):
 
 
 @pytest.mark.parametrize('role, path, context, expected', [
+    ('dev', '/treinamentos', 'prefeitura', {
+        'dev_dashboard': 'tecnologia', 'admin_logs_usuarios': 'tecnologia', 'backups_list_page': 'tecnologia',
+        'dev_video_uploads': 'tecnologia', 'central_ti': 'tecnologia', 'admin_usuarios_listar': 'usuarios',
+        'listar_equipamentos': 'materiais', 'estoque_listar': 'materiais', 'veiculos_menu': 'frota',
+        'configuracoes': 'administracao', 'equipamentos_manutencao': 'manutencao'}),
     ('diretor', '/treinamentos', 'prefeitura', {
         'mapa_relatorio': 'territorio', 'suporte_interno': 'ajuda', 'azul_chat': 'ajuda',
         'configuracoes': 'administracao', 'listar_pilotos': 'equipes',
-        'equipamentos_manutencao': 'frota', 'admin_historico_os': 'operacao'}),
+        'equipamentos_manutencao': 'manutencao', 'admin_historico_os': 'operacao'}),
     ('piloto', '/treinamentos', 'prefeitura', {
         'piloto_veiculos': 'frota', 'piloto_veiculos_abrir_turno': 'campo'}),
     ('uvis', '/treinamentos', 'prefeitura', {'uvis_acesso_operacional': 'equipes'}),

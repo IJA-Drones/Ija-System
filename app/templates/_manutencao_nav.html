@@ -16,7 +16,7 @@
   {% endfor %}
   {% if maintenance.entries %}
   {% set maintenance_expanded = maintenance.active or current_user.tipo_usuario == 'manutencao' %}
-  <li class="nav-item" data-menu-group="frota">
+  <li class="nav-item" data-menu-group="manutencao">
     <button type="button" class="nav-link nav-link-toggle {% if maintenance.active %}active{% endif %}"
             data-bs-toggle="collapse" data-bs-target="#menuManutencao"
             aria-controls="menuManutencao" aria-expanded="{{ 'true' if maintenance_expanded else 'false' }}">

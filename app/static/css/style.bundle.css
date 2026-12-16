@@ -8832,6 +8832,14 @@ body:has(.sidebar-settings[open]) { overflow: hidden; }
   pointer-events: none;
 }
 
+/* Leave room for the expanded module on shorter desktop displays. */
+@media (min-width: 992px) and (max-height: 880px) and (pointer: fine) {
+  #appSidebar.sidebar-ready .sidebar-modules-title:not([hidden]) + .sidebar-modules > li > .nav-link {
+    min-height: 36px;
+    padding-block: .45rem;
+  }
+}
+
 /* Only the desktop rail collapses. Tapping a group expands it with its labels. */
 @media (min-width: 992px) {
   body.sidebar-collapsed #appSidebar.sidebar-ready { --menu-inset: .5rem; }

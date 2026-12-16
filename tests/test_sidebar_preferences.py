@@ -20,7 +20,7 @@ from config import Config
 
 URL = "/api/sidebar/preferencias"
 HEADERS = {"X-CSRFToken": "sidebar-test-token", "Accept": "application/json"}
-PADRAO = {"agrupar": False, "mostrar_frequentes": False, "ordem": []}
+PADRAO = {"agrupar": True, "mostrar_frequentes": False, "ordem": []}
 VAZIO = {"favoritos": [], "frequentes": [], "limite_favoritos": 8, "organizacao": PADRAO}
 
 
@@ -99,20 +99,21 @@ def test_organization_preserves_existing_favorites_and_usage_per_user_and_centra
     with app.app_context():
         assert db.session.get(PreferenciasMenu, (1, "prefeitura")).organizacao is None
 
-    chosen = {"agrupar": True, "mostrar_frequentes": True, "ordem": ["mapas", "historico-os", "agenda"]}
+    chosen = {"agrupar": True, "mostrar_frequentes": True, "ordem": ["grupo.territorio", "grupo.operacao"]}
     assert update(c, organizacao=chosen).json == {**original, "organizacao": chosen}
     assert read(client(app))["organizacao"] == chosen
     assert read(client(app, 2)) == read(c, "agro") == read(c, "financeiro") == VAZIO
     assert update(c, acesso="mapas").json["organizacao"] == chosen
     assert update(c, favorito="historico-os", ativo=True).json["organizacao"] == chosen
-    assert update(c, "agro", organizacao={**PADRAO, "agrupar": True}).status_code == 200
+    lista = {**PADRAO, "agrupar": False}
+    assert update(c, "agro", organizacao=lista).status_code == 200
     assert read(c)["organizacao"] == chosen
 
     reset_order = {**chosen, "ordem": []}
     assert update(c, organizacao=reset_order).json["organizacao"] == reset_order
     assert read(c)["organizacao"] == reset_order
     assert update(c, organizacao=PADRAO).json == {**original, "favoritos": ["agenda", "historico-os"]}
-    assert read(c, "agro")["organizacao"] == {**PADRAO, "agrupar": True}
+    assert read(client(app), "agro")["organizacao"] == lista
 
 
 def test_organization_accepts_full_order_and_rejects_invalid_updates(app):

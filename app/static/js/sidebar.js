@@ -8,9 +8,13 @@
     territorio: ['Território', 'globe'],
     vigilancia: ['Vigilância', 'shield-check'],
     equipes: ['Equipes', 'people'],
-    frota: ['Frota e materiais', 'car-front'],
+    frota: ['Frota', 'car-front'],
+    materiais: ['Materiais', 'box-seam'],
+    manutencao: ['Manutenção', 'tools'],
     financeiro: ['Financeiro', 'bank'],
+    usuarios: ['Usuários', 'person-gear'],
     administracao: ['Administração', 'shield-check'],
+    tecnologia: ['Tecnologia', 'terminal'],
     ajuda: ['Ajuda e suporte', 'question-circle'],
   };
   const outline = {
@@ -32,7 +36,7 @@
     return { favorites, frequent };
   }
 
-  const defaultLayout = () => ({ agrupar: false, mostrar_frequentes: false, ordem: [] });
+  const defaultLayout = () => ({ agrupar: true, mostrar_frequentes: false, ordem: [] });
 
   function orderedKeys(menu, order) {
     // The profile defines membership and the initial order. New destinations keep their relative order.
@@ -112,7 +116,7 @@
     const toggle = document.getElementById('sidebarToggle');
     if (!list || !tools || !toggle || root.classList.contains('sidebar-ready')) return;
     const { sidebarContext: contexto, sidebarUser: user, sidebarUrl: endpoint, sidebarCsrf: csrf } = root.dataset;
-    const cacheKey = 'ija.sidebar.v2:' + user + ':' + contexto;
+    const cacheKey = 'ija.sidebar.v3:' + user + ':' + contexto;
     const all = new Map();
     const eligible = new Set();
     const byGroup = new Map();
@@ -134,7 +138,8 @@
 
     // Discover before moving anything, including links inside closed Bootstrap submenus.
     for (const item of entries) {
-      const name = item.dataset.menuGroup || 'original';
+      const groupName = item.dataset.menuGroup;
+      const name = groupName === 'inicio' || Object.hasOwn(groups, groupName) ? groupName : 'original';
       const parent = item.querySelector(':scope > .nav-link-toggle');
       const parentLabel = parent ? caption(parent) : '';
       for (const link of item.querySelectorAll('a[data-menu-key],button[data-screen-guide-open]')) {
@@ -254,6 +259,11 @@
     for (const [name, [label, glyph]] of Object.entries(groups)) {
       const items = byGroup.get(name);
       if (!items) continue;
+      // A single link or existing submenu needs no extra disclosure.
+      if (items.length === 1 && name !== 'ajuda') {
+        grouped.set('grupo.' + name, items[0]);
+        continue;
+      }
       const li = element('li', 'nav-item sidebar-group');
       const button = control('nav-link nav-link-toggle', label);
       button.append(icon(glyph), element('span', 'sidebar-label', label));
