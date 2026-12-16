@@ -16,7 +16,7 @@ from sqlalchemy.orm import joinedload
 from werkzeug.utils import secure_filename
 
 from app.extensions import db
-from app.models import Equipe, OrdemServico, OrdemServicoEquipeUvis, Solicitacao, Usuario
+from app.models import Equipe, OrdemServico, OrdemServicoEquipeUvis, Prefeitura, Solicitacao, Usuario
 from app.modules.piloto_os.exporters import build_admin_os_excel_v2_export, build_admin_os_pdf_v2_export
 from app.shared.file_recovery import save_file
 from app.shared.access import (
@@ -25,6 +25,9 @@ from app.shared.access import (
     apply_prefeitura_scope,
     apply_regiao_scope,
     apply_solicitacao_prefeitura_scope,
+    can_access_prefeitura,
+    central_ti_team_ids,
+    equipe_atende_cioest,
 )
 from app.shared.os_history_filters import apply_os_larva_filter, apply_retorno_automatico_filter
 from app.shared.query_filters import LARVA_FILTER_LABELS, id_search_clause, normalize_multi_values
@@ -187,6 +190,38 @@ def build_active_teams(user=None):
         query = apply_prefeitura_scope(query, user, Equipe.prefeitura_id)
         query = apply_regiao_scope(query, user, Equipe.regiao)
     return query.order_by(Equipe.regiao.asc(), Equipe.nome_equipe.asc()).all()
+
+
+def _equipe_atende(prefeitura_id):
+    return (Equipe.prefeitura_id == prefeitura_id) | equipe_atende_cioest(Equipe.id, prefeitura_id)
+
+
+def _scope_assignment_teams(query, user):
+    if user is None:
+        return query
+    operational_teams = central_ti_team_ids(user)
+    if operational_teams is not None:
+        query = query.filter(Equipe.id.in_(operational_teams))
+    return apply_regiao_scope(query, user, Equipe.regiao)
+
+
+def build_assignment_teams(user, pedidos):
+    destinations = {pedido.prefeitura_id for pedido in pedidos if can_access_prefeitura(user, pedido.prefeitura_id)}
+    if not destinations:
+        return {}
+    query = (
+        db.session.query(Equipe, Prefeitura.id)
+        .outerjoin(Prefeitura, _equipe_atende(Prefeitura.id))
+        .filter(Equipe.ativa.is_(True))
+    )
+    eligible = Prefeitura.id.in_(destinations - {None})
+    if None in destinations:
+        eligible |= Prefeitura.id.is_(None) & Equipe.prefeitura_id.is_(None)
+    teams = _scope_assignment_teams(query.filter(eligible), user).order_by(Equipe.regiao, Equipe.nome_equipe)
+    result = {prefeitura_id: [] for prefeitura_id in destinations}
+    for team, prefeitura_id in teams:
+        result[prefeitura_id].append(team)
+    return result
 
 
 def build_status_order():
@@ -1076,15 +1111,15 @@ def apply_admin_update_fields(pedido, form, *, user=None):
         except (TypeError, ValueError) as exc:
             raise ValueError("Equipe invalida.") from exc
 
-        equipe_query = Equipe.query.filter(Equipe.id == equipe_id_int)
-        if user is not None:
-            equipe_query = apply_prefeitura_scope(equipe_query, user, Equipe.prefeitura_id)
-            equipe_query = apply_regiao_scope(equipe_query, user, Equipe.regiao)
-        equipe = equipe_query.first()
+        if user is not None and not can_access_prefeitura(user, pedido.prefeitura_id):
+            raise ValueError("Você não pode atribuir equipes a esta prefeitura.")
+        equipe_query = Equipe.query.filter(Equipe.id == equipe_id_int, _equipe_atende(pedido.prefeitura_id))
+        # Histórico pode conter uma equipe que já foi desativada.
+        if equipe_id_int != pedido.equipe_id:
+            equipe_query = equipe_query.filter(Equipe.ativa.is_(True))
+        equipe = _scope_assignment_teams(equipe_query, user).first()
         if not equipe:
-            raise ValueError("Equipe selecionada nao existe.")
-        if equipe.prefeitura_id != pedido.prefeitura_id:
-            raise ValueError("A equipe deve pertencer à mesma prefeitura da solicitação.")
+            raise ValueError("A equipe selecionada não está autorizada a atender a prefeitura desta solicitação.")
 
         pedido.equipe_id = equipe_id_int
         equipe_nome = equipe.nome_equipe

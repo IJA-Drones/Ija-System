@@ -479,7 +479,11 @@
                                         <label class="form-label mt-2">Equipe responsável</label>
                                         <select class="form-select form-select-sm" name="equipe_id">
                                             <option value="" {% if not p.equipe_id %}selected{% endif %}>- Sem equipe -</option>
-                                            {% for e in equipes %}
+                                            {% set equipes_disponiveis = equipes_por_prefeitura.get(p.prefeitura_id, []) %}
+                                            {% if p.equipe and p.equipe not in equipes_disponiveis %}
+                                                <option value="{{ p.equipe_id }}" selected>{{ p.equipe.nome_equipe }} (atribuição atual)</option>
+                                            {% endif %}
+                                            {% for e in equipes_disponiveis %}
                                                 <option value="{{ e.id }}" {% if p.equipe_id == e.id %}selected{% endif %}>
                                                     {{ e.nome_equipe }}{% if e.regiao %} ({{ e.regiao }}){% endif %}
                                                 </option>
@@ -676,7 +680,11 @@
                                             <option value="" {% if not p.equipe_id %}selected{% endif %}>- Sem equipe (remover atribuição) —</option>
                                             <option value="" disabled>────────────────</option>
 
-                                            {% for e in equipes %}
+                                            {% set equipes_disponiveis = equipes_por_prefeitura.get(p.prefeitura_id, []) %}
+                                            {% if p.equipe and p.equipe not in equipes_disponiveis %}
+                                                <option value="{{ p.equipe_id }}" selected>{{ p.equipe.nome_equipe }} (atribuição atual)</option>
+                                            {% endif %}
+                                            {% for e in equipes_disponiveis %}
                                                 <option value="{{ e.id }}" {% if p.equipe_id == e.id %}selected{% endif %}>
                                                 {{ e.nome_equipe }}{% if e.regiao %} ({{ e.regiao }}){% endif %}
                                                 </option>

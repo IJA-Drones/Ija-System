@@ -20,6 +20,7 @@ from app.models import Solicitacao, Usuario
 from app.modules.admin_dashboard.service import (
     apply_admin_update_fields,
     build_active_teams,
+    build_assignment_teams,
     build_admin_canceladas_query,
     build_admin_dashboard_export,
     build_admin_dashboard_query,
@@ -355,7 +356,7 @@ def register_routes(bp):
             paginacao=paginacao,
             is_editable=can_edit_admin_panel(current_user),
             now=datetime.now(),
-            equipes=build_active_teams(current_user),
+            equipes_por_prefeitura=build_assignment_teams(current_user, paginacao.items),
             unidades_select=build_uvis_select(current_user),
             google_maps_key=get_google_maps_key(),
             pagination_args=_query_args_without_page(),

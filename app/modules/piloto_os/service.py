@@ -596,11 +596,14 @@ def build_piloto_os_historico_context(user, args):
     query = apply_os_history_filters(query, filtros)
 
     from app.shared.municipality_visibility import visible_prefeitura_links
-    unidades_select = (
-        visible_prefeitura_links(apply_prefeitura_scope(Usuario.query, user, Usuario.prefeitura_id), Usuario.prefeitura_id)
-        .join(Solicitacao, Solicitacao.usuario_id == Usuario.id)
+    completed_units = (
+        apply_solicitacao_prefeitura_scope(db.session.query(Solicitacao.usuario_id), user)
         .filter(equipes_filter, Solicitacao.status.in_(STATUS_OS_CONCLUIDAS))
-        .distinct()
+        .statement
+    )
+    unidades_select = (
+        visible_prefeitura_links(Usuario.query, Usuario.prefeitura_id)
+        .filter(Usuario.id.in_(completed_units))
         .order_by(Usuario.nome_uvis.asc())
         .all()
     )
