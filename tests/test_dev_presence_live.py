@@ -12,11 +12,13 @@ from app.modules.dev_dashboard import routes
 
 
 LIVE = "/dev/data?section=presence"
+LIVE_3D = LIVE + "&view=3d"
+PAGE_3D = "/dev?aba=presenca&casa=3d"
 
 
 @pytest.fixture
 def app():
-    app = Flask(__name__)
+    app = Flask(__name__, template_folder="../app/templates")
     app.config.update(TESTING=True, SECRET_KEY="isolated-presence-test", SQLALCHEMY_DATABASE_URI="sqlite://")
     db.init_app(app)
     login = LoginManager(app)
@@ -72,23 +74,73 @@ def visit(at, endpoint, path, *, method="GET", status=200, event="CONSULTA"):
     ))
 
 
-def test_live_presence_requires_dev(app):
-    anonymous = app.test_client().get(LIVE)
+@pytest.mark.parametrize("url", [LIVE, LIVE_3D, PAGE_3D])
+def test_live_presence_requires_dev(app, url):
+    anonymous = app.test_client().get(url)
     assert anonymous.status_code == 302 and "/login" in anonymous.location
     for uid in (2, 3, 4):
-        assert client_for(app, uid).get(LIVE).status_code == 403
+        assert client_for(app, uid).get(url).status_code == 403
 
 
-def test_presence_query_failure_is_private_and_does_not_report_an_empty_office(app, monkeypatch):
+def test_3d_page_is_private_and_does_not_build_the_full_dashboard(app):
+    response = client_for(app, 1).get(PAGE_3D)
+    assert response.status_code == 200
+    assert response.cache_control.private and response.cache_control.no_store
+    html = response.get_data(as_text=True)
+    assert 'data-presence-url="/dev/data?section=presence&amp;view=3d"' in html
+    assert 'href="/dev?aba=presenca"' in html
+
+
+@pytest.mark.parametrize("url", [LIVE, LIVE_3D])
+def test_presence_query_failure_is_private_and_does_not_report_an_empty_office(app, monkeypatch, url):
     def unavailable():
         raise SQLAlchemyError("private-database-details")
 
     monkeypatch.setattr(routes, "build_presence_payload", unavailable)
-    response = client_for(app, 1).get(LIVE)
+    response = client_for(app, 1).get(url)
     assert response.status_code == 503
     assert response.cache_control.private and response.cache_control.no_store
     assert response.json["error"] and "users" not in response.json
     assert b"private-database-details" not in response.data
+
+
+def test_3d_presence_only_exposes_online_people_and_their_scene_fields(app, now):
+    with app.app_context():
+        db.session.get(Usuario, 2).login = "enzo.piloto"
+        UsuarioPresenca.query.one().ip = "192.0.2.99"
+        visit(now - timedelta(seconds=10), "main.relatorios_dji_logs", "/relatorios/dji-logs")
+        for uid, age in [(3, 12), (4, 45)]:
+            db.session.add(UsuarioPresenca(usuario_id=uid, ultimo_acesso_em=now - timedelta(minutes=age)))
+        db.session.commit()
+
+    client = client_for(app, 1)
+    response = client.get(LIVE_3D)
+    assert response.status_code == 200
+    assert response.cache_control.private and response.cache_control.no_store
+    data = response.get_json()
+    assert set(data) == {"users", "observed_at", "tracked_count", "online_count", "away_count", "offline_count"}
+    assert datetime.fromisoformat(data["observed_at"]).utcoffset() == timedelta(0)
+    assert data["online_count"] == data["tracked_count"] == len(data["users"]) == 1
+    assert data["away_count"] == data["offline_count"] == 0
+    assert data["users"] == [{
+        "user_id": 2, "name": "Pessoa 2", "type": "piloto", "room": "flights",
+        "avatar": "pilot", "appearance": "country", "status": "online",
+    }]
+    roster = client.get(LIVE).get_json()
+    assert roster["tracked_count"] == 3
+    assert roster["users"][0]["login"] == "enzo.piloto"
+    assert roster["users"][0]["ip"] == "192.0.2.99"
+
+
+def test_3d_presence_never_exposes_a_login_as_a_fallback_name(app, now):
+    with app.app_context():
+        user = db.session.get(Usuario, 2)
+        user.nome_uvis = ""
+        user.login = "private-login"
+        db.session.commit()
+    response = client_for(app, 1).get(LIVE_3D)
+    assert response.get_json()["users"][0]["name"] == "Conta 2"
+    assert b"private-" not in response.data
 
 
 def test_live_presence_is_private_and_only_returns_the_roster(app, now):
@@ -161,6 +213,9 @@ def test_audited_departure_supersedes_the_last_screen_and_sampled_presence(app, 
     data = client_for(app, 1).get(LIVE).json
     assert data["offline_count"] == 1 and data["online_count"] == 0
     assert data["users"][0]["status"] == "offline"
+    scene = client_for(app, 1).get(LIVE_3D).get_json()
+    assert scene["users"] == []
+    assert scene["online_count"] == scene["tracked_count"] == scene["away_count"] == scene["offline_count"] == 0
 
 
 def test_logout_and_new_login_do_not_reuse_the_previous_screen(app, now):

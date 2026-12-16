@@ -216,6 +216,9 @@
             <button type="button" id="devHouseToggle" class="btn btn-primary btn-sm" aria-controls="devHouse" aria-expanded="false" hidden>
               <i class="bi bi-buildings" aria-hidden="true"></i> <span>Ver escritório</span>
             </button>
+            <a class="btn btn-outline-primary btn-sm text-nowrap" href="{{ url_for('main.dev_dashboard', aba='presenca', casa='3d') }}">
+              <i class="bi bi-box me-1" aria-hidden="true"></i>Presença 3D
+            </a>
           </div>
 
           {% include "_dev_presence_house.html" %}
