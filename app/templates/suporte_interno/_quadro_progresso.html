@@ -1,0 +1,6 @@
+{% set total = colunas.values()|map('length')|sum %}
+{% set concluidas = colunas.concluido|length %}
+{% if total %}
+<label for="quadro-progresso">{{ concluidas }} de {{ total }} {{ 'concluída' if total == 1 else 'concluídas' }}</label>
+<progress id="quadro-progresso" value="{{ concluidas }}" max="{{ total }}"></progress>
+{% endif %}

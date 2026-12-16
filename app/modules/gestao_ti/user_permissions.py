@@ -44,7 +44,7 @@ def target_user(user_id, actor):
 def _identity(user, actor):
     role = profile_code(user)
     labels = {item["id"]: item["name"] for item in CATALOG["profiles"]}
-    labels['dev'] = 'Desenvolvedor'
+    labels['dev'] = Usuario.ESTAGIARIO_DEV_LABEL if user.estagiario_dev else 'Desenvolvedor'
     cities = user.prefeituras_cioest if role == CIOEST_USER_TYPE else [user.prefeitura] if user.prefeitura else []
     return {"id": user.id, "name": user.nome_uvis or user.login, "login": user.login,
             "role": role, "role_label": labels.get(role, role),
@@ -53,7 +53,7 @@ def _identity(user, actor):
 
 
 def _search_profile():
-    role = func.lower(func.trim(Usuario.tipo_usuario))
+    role = func.lower(func.trim(Usuario.tipo_perfil))
     return case((and_(role == 'visualizar',
                       func.upper(func.trim(func.coalesce(Usuario.regiao, ''))) == 'COVISA'), 'covisa'),
                 else_=role)
@@ -71,6 +71,7 @@ def search_filters(actor):
     require_editor(actor)
     labels = {item['id']: item['name'] for item in CATALOG['profiles']}
     labels['dev'] = 'Desenvolvedor'
+    labels[Usuario.PERFIL_ESTAGIARIO_DEV] = Usuario.ESTAGIARIO_DEV_LABEL
     rows = _visible_users(actor)
     roles = rows.with_entities(_search_profile()).filter(Usuario.tipo_usuario.isnot(None)).distinct().all()
     single = rows.join(Usuario.prefeitura).with_entities(Prefeitura.id, Prefeitura.nome)

@@ -85,6 +85,9 @@ def create_app():
     from app.models import Usuario
     from app.shared.presence import record_user_presence
 
+    app.jinja_env.globals["estagiario_dev_label"] = Usuario.ESTAGIARIO_DEV_LABEL
+    app.jinja_env.globals["estagiario_dev_descricao"] = Usuario.ESTAGIARIO_DEV_DESCRICAO
+
     @app.get("/healthz")
     def healthz():
         return Response("ok\n", mimetype="text/plain")

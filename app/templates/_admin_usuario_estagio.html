@@ -1,0 +1,24 @@
+{% if pode_atribuir_estagio %}
+<small id="aviso-estagiario-dev" class="form-text" {% if not estagiario %}hidden{% endif %}>
+  Acesso administrativo de dev. No quadro, acompanha as próprias tarefas e as disponíveis e envia entregas para revisão.
+</small>
+<script>
+  document.addEventListener('DOMContentLoaded', () => {
+    const tipo = document.getElementById('tipo-usuario');
+    const aviso = document.getElementById('aviso-estagiario-dev');
+    const oceano = tipo.form.elements.trabalha_oceano_azul;
+    let escolha = oceano.checked;
+
+    function atualizarEstagio() {
+      const estagio = tipo.value === 'estagiario_dev';
+      aviso.hidden = !estagio;
+      if (!oceano.disabled) escolha = oceano.checked;
+      oceano.checked = estagio || escolha;
+      oceano.disabled = estagio;
+    }
+
+    tipo.addEventListener('change', atualizarEstagio);
+    atualizarEstagio();
+  });
+</script>
+{% endif %}

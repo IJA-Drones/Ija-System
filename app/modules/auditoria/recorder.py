@@ -22,7 +22,7 @@ INTERNAL_TABLES = {
 # Field names are recorded for other columns, but their contents are not copied.
 # No generic serialization of free text, URLs, files, JSON, tokens or passwords.
 VISIBLE_FIELDS = {
-    'status', 'tipo_usuario', 'regiao', 'ativa', 'ativo', 'quantidade', 'tipo_evento',
+    'status', 'tipo_usuario', 'estagiario_dev', 'regiao', 'ativa', 'ativo', 'quantidade', 'tipo_evento',
     'validade_dias', 'versao', 'perfil_codigo', 'codigo', 'tipo_visita', 'foco',
     'data_agendamento', 'hora_agendamento', 'data_aplicacao', 'categoria',
     'gerada_automaticamente', 'uvis_visualizado', 'trabalha_agro',
@@ -34,6 +34,7 @@ LOGIN_ENDPOINTS = {'auth.login', 'auth.login_piloto_agro', 'auth.login_uvis_oper
 QUIET_ENDPOINTS = {
     'static', 'healthz', 'healthz_full', 'main.site_icon',
     'main.larvascan_asset', 'main.larvascan_status', 'main.sidebar_preferences',
+    'suporte_interno.atualizacoes_quadro', 'suporte_interno.avisos_quadro',
 }
 
 
@@ -53,7 +54,7 @@ def actor_snapshot(user=None):
         return dict(usuario_id=None, usuario_nome='Não autenticado' if has_request_context() else 'Sistema',
                     usuario_login=None, tipo_usuario=None, prefeitura_usuario_id=None)
     return dict(usuario_id=user.id, usuario_nome=(user.nome_uvis or user.login or 'Usuário')[:100],
-                usuario_login=(user.login or '')[:50], tipo_usuario=(user.tipo_usuario or '')[:20],
+                usuario_login=(user.login or '')[:50], tipo_usuario=(getattr(user, 'tipo_perfil', user.tipo_usuario) or '')[:20],
                 prefeitura_usuario_id=get_user_prefeitura_id(user))
 
 

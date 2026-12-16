@@ -7,6 +7,44 @@ from app.extensions import db
 from app.shared.timezone import now_brazil_naive
 
 
+class TarefaEquipe(db.Model):
+    __tablename__ = 'tarefas_equipe'
+
+    id = db.Column(db.Integer, primary_key=True)
+    chamado_id = db.Column(db.Integer, db.ForeignKey('chamados_internos.id', ondelete='SET NULL'))
+    criado_por_id = db.Column(db.Integer, db.ForeignKey('usuarios.id', ondelete='SET NULL'))
+    responsavel_id = db.Column(db.Integer, db.ForeignKey('usuarios.id', ondelete='SET NULL'))
+    revisado_por_id = db.Column(db.Integer, db.ForeignKey('usuarios.id', ondelete='SET NULL'))
+    titulo = db.Column(db.String(160), nullable=False)
+    descricao = db.Column(db.Text, nullable=False)
+    canal_origem = db.Column(db.String(12))
+    criterios = db.Column(db.Text, nullable=False, default='')
+    entrega = db.Column(db.Text, nullable=False, default='')
+    link_pr = db.Column(db.String(2048), nullable=False, default='')
+    status = db.Column(db.String(16), nullable=False, default='a_fazer')
+    prioridade = db.Column(db.String(8), nullable=False, default='medium')
+    versao = db.Column(db.Integer, nullable=False, default=1)
+    criado_em = db.Column(db.DateTime, nullable=False, default=now_brazil_naive)
+    atualizado_em = db.Column(db.DateTime, nullable=False, default=now_brazil_naive, onupdate=now_brazil_naive)
+    revisado_em = db.Column(db.DateTime)
+
+    criador = db.relationship('Usuario', foreign_keys=[criado_por_id])
+    responsavel = db.relationship('Usuario', foreign_keys=[responsavel_id])
+    revisor = db.relationship('Usuario', foreign_keys=[revisado_por_id])
+
+    __mapper_args__ = {'version_id_col': versao}
+    __table_args__ = (
+        db.UniqueConstraint('chamado_id', name='uq_tarefas_equipe_chamado'),
+        db.CheckConstraint("status IN ('a_fazer','em_andamento','em_revisao','concluido')", name='ck_tarefas_equipe_status'),
+        db.CheckConstraint("prioridade IN ('high','medium','low')", name='ck_tarefas_equipe_prioridade'),
+        db.CheckConstraint(
+            "canal_origem IS NULL OR (chamado_id IS NULL AND canal_origem IN ('whatsapp','email','ligacao','outro'))",
+            name='ck_tarefas_equipe_canal_origem',
+        ),
+        db.Index('ix_tarefas_equipe_responsavel', 'responsavel_id'),
+    )
+
+
 class ChamadoInterno(db.Model):
     __tablename__ = 'chamados_internos'
 

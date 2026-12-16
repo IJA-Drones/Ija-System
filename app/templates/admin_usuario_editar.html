@@ -9,7 +9,7 @@
 <div class="container-fluid py-4" style="max-width: 1200px">
   <div class="d-flex align-items-center mb-4">
     <h2 class="text-dark m-0">
-      <i class="bi bi-pencil-square me-2 text-primary"></i> Editar Usuario
+      <i class="bi bi-pencil-square me-2 text-primary"></i> Editar usuário
     </h2>
   </div>
 
@@ -18,11 +18,11 @@
       <form method="POST" action="{{ url_for('main.admin_usuario_editar', id=usuario.id) }}" novalidate data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.admin_usuario_editar', id=usuario.id), 'POST') if central_ti_url_allowed is defined else true) else 'false' }}">
         <div class="d-flex align-items-center mb-3">
           <i class="bi bi-card-heading text-primary me-2 fs-5"></i>
-          <h5 class="m-0 text-primary fw-bold">Identificacao</h5>
+          <h5 class="m-0 text-primary fw-bold">Identificação</h5>
         </div>
 
         <div class="row g-3 mb-4">
-          <div class="col-md-8">
+          <div class="col-xl-6">
             <label class="form-label fw-bold small text-muted">
               <i class="bi bi-person me-1 text-primary"></i> Nome *
             </label>
@@ -39,13 +39,15 @@
             {% endif %}
           </div>
 
-          <div class="col-md-4">
-            <label class="form-label fw-bold small text-muted">
-              <i class="bi bi-shield-lock-fill me-1 text-primary"></i> Tipo de Usuario *
+          <div class="col-xl-6">
+            <label class="form-label fw-bold small text-muted" for="tipo-usuario">
+              <i class="bi bi-shield-lock-fill me-1 text-primary"></i> Tipo de usuário *
             </label>
 
-            {% set tipo_sel = (form.get('tipo_usuario', usuario.tipo_usuario or '') or '')|lower %}
+            {% set tipo_sel = (form.get('tipo_usuario', usuario.tipo_perfil) or '')|lower %}
+            {% set estagiario = tipo_sel == 'estagiario_dev' %}
             <select
+              id="tipo-usuario"
               name="tipo_usuario"
               class="form-select {% if errors.get('tipo_usuario') %}is-invalid{% endif %}"
               required
@@ -53,6 +55,9 @@
             >
               {% if can_assign_dev or tipo_sel == 'dev' %}
               <option value="dev" {% if tipo_sel == 'dev' %}selected{% endif %}>Desenvolvedor</option>
+              {% endif %}
+              {% if pode_atribuir_estagio or usuario.tipo_perfil == 'estagiario_dev' %}
+              <option value="estagiario_dev" {% if estagiario %}selected{% endif %}>{{ estagiario_dev_label }}</option>
               {% endif %}
               {% if can_assign_director or tipo_sel == 'diretor' %}
               <option value="diretor" {% if tipo_sel == 'diretor' %}selected{% endif %}>Diretor</option>
@@ -77,16 +82,17 @@
             </select>
 
             {% if usuario.id == current_user.id %}
-              <input type="hidden" name="tipo_usuario" value="{{ usuario.tipo_usuario }}">
+              <input type="hidden" name="tipo_usuario" value="{{ usuario.tipo_perfil }}">
               <div class="form-text small text-warning">
                 <i class="bi bi-exclamation-triangle me-1"></i>
-                Voce nao pode alterar seu proprio tipo de usuario.
+                Você não pode alterar seu próprio tipo de usuário.
               </div>
             {% endif %}
 
             {% if errors.get('tipo_usuario') %}
               <div class="invalid-feedback">{{ errors.get('tipo_usuario') }}</div>
             {% endif %}
+            {% include '_admin_usuario_estagio.html' %}
           </div>
         </div>
 
@@ -100,7 +106,7 @@
         <div class="row g-3 mb-4">
           <div class="col-md-4">
             <label class="form-label fw-bold small text-muted">
-              <i class="bi bi-map me-1 text-primary"></i> Regiao
+              <i class="bi bi-map me-1 text-primary"></i> Região
             </label>
 
             {% set reg = (form.get('regiao', usuario.regiao or '') or '')|upper %}
@@ -122,7 +128,7 @@
             {% if errors.get('regiao') %}
               <div class="invalid-feedback">{{ errors.get('regiao') }}</div>
             {% endif %}
-            <div class="form-text small">Obrigatoria apenas para usuario regional.</div>
+            <div class="form-text small">Obrigatória apenas para usuários regionais.</div>
           </div>
 
           <div class="col-md-4" data-prefeitura-unica {% if tipo_sel == 'cioest' %}hidden{% endif %}>
@@ -167,26 +173,26 @@
         </div>
 
         <div class="row g-3 mb-4">
-          <div class="col-md-6">
+          <div class="col-lg">
             <label class="form-check border rounded-3 p-3 h-100 d-flex align-items-start gap-2">
               <input
-                class="form-check-input mt-1"
+                class="form-check-input mt-1 ms-0 flex-shrink-0"
                 type="checkbox"
                 name="trabalha_oceano_azul"
                 value="1"
-                {% if form.get('trabalha_oceano_azul') == '1' %}checked{% endif %}
-                {% if not can_manage_work_flags %}disabled{% endif %}
+                {% if estagiario or form.get('trabalha_oceano_azul') == '1' %}checked{% endif %}
+                {% if estagiario or not can_manage_work_flags %}disabled{% endif %}
               />
               <span>
                 <strong class="d-block">Trabalha na Oceano Azul</strong>
-                <small class="text-muted">Marca este usuario como membro da Oceano Azul para regras futuras do sistema.</small>
+                <small class="text-muted">Identifica o usuário como colaborador da Oceano Azul e permite abrir chamados internos.</small>
               </span>
             </label>
           </div>
-          <div class="col-md-6">
+          <div class="col-lg">
             <label class="form-check border rounded-3 p-3 h-100 d-flex align-items-start gap-2">
               <input
-                class="form-check-input mt-1"
+                class="form-check-input mt-1 ms-0 flex-shrink-0"
                 type="checkbox"
                 name="trabalha_agro"
                 value="1"
@@ -195,7 +201,7 @@
               />
               <span>
                 <strong class="d-block">Trabalha no Agro</strong>
-                <small class="text-muted">Permite acessar o modulo Agro sem remover outros vinculos do usuario.</small>
+                <small class="text-muted">Permite acessar o módulo Agro sem remover outros vínculos do usuário.</small>
               </span>
             </label>
           </div>
@@ -203,7 +209,7 @@
             <div class="col-12">
               <div class="form-text small text-warning">
                 <i class="bi bi-lock-fill me-1"></i>
-                Apenas diretor e desenvolvedor podem alterar os vinculos de trabalho.
+                Apenas diretor e desenvolvedor podem alterar os vínculos de trabalho.
               </div>
             </div>
           {% endif %}
@@ -220,22 +226,22 @@
           <div class="col-md-6">
             <label class="form-check border rounded-3 p-3 h-100 d-flex align-items-start gap-2">
               <input
-                class="form-check-input mt-1"
+                class="form-check-input mt-1 ms-0 flex-shrink-0"
                 type="checkbox"
                 name="suporte_operacional"
                 value="1"
                 {% if form.get('suporte_operacional') == '1' %}checked{% endif %}
               />
               <span>
-                <strong class="d-block">Duvidas operacionais</strong>
-                <small class="text-muted">Vera chamados direcionados para o suporte operacional.</small>
+                <strong class="d-block">Dúvidas operacionais</strong>
+                <small class="text-muted">Verá chamados direcionados ao suporte operacional.</small>
               </span>
             </label>
           </div>
           <div class="col-md-6">
             <label class="form-check border rounded-3 p-3 h-100 d-flex align-items-start gap-2">
               <input
-                class="form-check-input mt-1"
+                class="form-check-input mt-1 ms-0 flex-shrink-0"
                 type="checkbox"
                 name="suporte_tecnico"
                 value="1"
@@ -243,7 +249,7 @@
               />
               <span>
                 <strong class="d-block">Problemas no sistema</strong>
-                <small class="text-muted">Vera chamados tecnicos enviados para desenvolvimento.</small>
+                <small class="text-muted">Verá chamados técnicos enviados para desenvolvimento.</small>
               </span>
             </label>
           </div>
@@ -294,7 +300,7 @@
 
         <div class="small text-muted mt-2">
           <i class="bi bi-info-circle me-1"></i>
-          Se voce preencher a senha, precisa confirmar. Se deixar em branco, mantem a senha atual.
+          Deixe os dois campos em branco para manter a senha atual.
         </div>
 
         <small class="text-muted d-block mt-4">
@@ -307,7 +313,7 @@
           </a>
 
           <button type="submit" class="btn btn-primary btn-sm">
-            <i class="bi bi-check-lg me-1"></i> Salvar Alteracoes
+            <i class="bi bi-check-lg me-1"></i> Salvar alterações
           </button>
         </div>
       </form>

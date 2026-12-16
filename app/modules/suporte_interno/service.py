@@ -3,9 +3,10 @@
 from datetime import timedelta
 from functools import wraps
 from os import SEEK_END
+from urllib.parse import urlsplit
 from uuid import uuid4
 
-from flask import current_app
+from flask import current_app, url_for
 from requests import RequestException
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
@@ -15,13 +16,14 @@ from werkzeug.datastructures import FileStorage
 from werkzeug.utils import secure_filename
 
 from app.extensions import db
-from app.models import Usuario
+from app.models import Notificacao, Usuario
+from app.modules.agenda_notificacoes.service import criar_notificacao, visible_board_notifications
 from app.shared.access import is_dev_user, normalize_role
 from app.shared.file_recovery import FileRecoveryError
 from app.shared.skybox import SkyboxError, skybox_enabled, upload_file_to_skybox
 from app.shared.timezone import current_brazil_date, now_brazil_naive
 
-from .models import ChamadoInterno, ChamadoInternoEvento, ChamadoInternoImagem, ChamadoInternoRelatorio
+from .models import ChamadoInterno, ChamadoInternoEvento, ChamadoInternoImagem, ChamadoInternoRelatorio, TarefaEquipe
 
 
 CATEGORIAS = {'erro': 'Erro', 'ajuste': 'Ajuste', 'sugestao': 'Sugestão'}
@@ -45,6 +47,19 @@ TRANSICOES = {
 }
 STALE_MESSAGE = 'O chamado foi atualizado por outra pessoa. Recarregue a página para conferir as alterações.'
 MAX_REPORT_BYTES = 10 * 1024 * 1024
+ETAPAS_QUADRO = {
+    'a_fazer': 'A fazer', 'em_andamento': 'Em andamento',
+    'em_revisao': 'Em revisão', 'concluido': 'Concluído',
+}
+TRANSICOES_QUADRO = {
+    'a_fazer': ('em_andamento',),
+    'em_andamento': ('em_revisao', 'a_fazer'),
+    'em_revisao': ('concluido', 'em_andamento'),
+    'concluido': ('em_revisao',),
+}
+PRIORIDADES_QUADRO = {'high': 'Alta', 'medium': 'Média', 'low': 'Baixa'}
+CANAIS_TAREFA = {'whatsapp': 'WhatsApp', 'email': 'E-mail', 'ligacao': 'Ligação', 'outro': 'Outro'}
+TAREFA_DESATUALIZADA = 'A tarefa foi atualizada por outra pessoa. Confira a versão mais recente antes de salvar.'
 
 
 class ConflictError(ValueError):
@@ -62,12 +77,23 @@ def is_member(user):
 
 
 def is_dev(user):
+    """Dev e Estagiário Dev da OA têm acesso à triagem e ao quadro."""
     return is_member(user) and is_dev_user(user)
 
 
+def can_manage_team_board(user):
+    return is_dev(user) and not getattr(user, 'estagiario_dev', False)
+
+
+def _team_members():
+    return Usuario.query.filter(
+        Usuario.trabalha_oceano_azul.is_(True),
+        func.lower(func.trim(Usuario.tipo_usuario)) == Usuario.TIPO_DEV,
+    )
+
+
 def eligible_devs():
-    return (Usuario.query.filter(Usuario.trabalha_oceano_azul.is_(True),
-                                 func.lower(func.trim(Usuario.tipo_usuario)) == Usuario.TIPO_DEV)
+    return (_team_members().with_entities(Usuario.id, Usuario.nome_uvis)
             .order_by(Usuario.nome_uvis, Usuario.id).all())
 
 
@@ -95,6 +121,8 @@ def _transaction(operation):
             detail = str(exc.orig)
             if 'uq_chamado_interno_vaga' in detail or 'chamados_internos.solicitante_id, chamados_internos.vaga' in detail:
                 raise ConflictError('Outra abertura ocupou a vaga. Atualize a lista de chamados.') from exc
+            if 'uq_tarefas_equipe_chamado' in detail or 'tarefas_equipe.chamado_id' in detail:
+                raise ConflictError('Este chamado já tem uma tarefa vinculada.') from exc
             raise
         except OperationalError as exc:
             db.session.rollback()
@@ -124,6 +152,177 @@ def _integer(value, label):
         raise ValueError(f'Informe um valor válido para {label}.') from None
 
 
+def team_task_transitions(task, user):
+    transitions = TRANSICOES_QUADRO[task.status]
+    if can_manage_team_board(user):
+        return transitions
+    if task.status == 'concluido' or task.responsavel_id != user.id:
+        return ()
+    return tuple(status for status in transitions if status != 'concluido')
+
+
+def _task_details(task, form):
+    task.titulo = _text(form.get('titulo'), 'título', 160, required=True)
+    task.descricao = _text(form.get('descricao'), 'o que fazer', required=True)
+    task.criterios = _text(form.get('criterios'), 'como conferir a entrega')
+
+
+def can_edit_task_channel(task, user):
+    return task.chamado_id is None and (can_manage_team_board(user) or task.criado_por_id == user.id)
+
+
+def _task_channel(task, form):
+    canal = form.get('canal_origem') or None
+    if canal is not None and canal not in CANAIS_TAREFA:
+        raise ValueError('Selecione uma origem válida para a demanda.')
+    task.canal_origem = canal
+
+
+def _task_priority(task, form):
+    prioridade = form.get('prioridade')
+    if prioridade not in PRIORIDADES_QUADRO:
+        raise ValueError('Escolha uma prioridade para a tarefa.')
+    task.prioridade = prioridade
+
+
+def _task_assignee(task, user, value):
+    if value == '' and can_manage_team_board(user):
+        task.responsavel_id = None
+        return
+    responsavel_id = _integer(value, 'responsável')
+    if responsavel_id == task.responsavel_id:
+        return
+    if not 0 < responsavel_id <= 2_147_483_647:
+        raise ValueError('Escolha um responsável com acesso ao quadro.')
+    membro = (_team_members().with_entities(Usuario.id).filter_by(id=responsavel_id)
+              .with_for_update(read=True).first())
+    if membro is None:
+        raise ValueError('Escolha um responsável com acesso ao quadro.')
+    task.responsavel_id = membro.id
+
+
+def _task_delivery(task, form):
+    task.entrega = _text(form.get('entrega', task.entrega), 'entrega e testes')
+    link = _text(form.get('link_pr', task.link_pr), 'link do pull request', 2048)
+    if link:
+        try:
+            url = urlsplit(link)
+            valid = (url.scheme in {'http', 'https'} and bool(url.hostname) and not url.username
+                     and not any(char.isspace() or ord(char) < 32 or char == '\\' for char in link))
+        except ValueError:
+            valid = False
+        if not valid:
+            raise ValueError('Informe um link válido começando com http:// ou https://.')
+    task.link_pr = link
+
+
+def unread_board_notifications(user):
+    return Notificacao.query.filter(visible_board_notifications(user), Notificacao.lida_em.is_(None))
+
+
+def read_task_notifications(task, user, *, commit=True):
+    avisos = unread_board_notifications(user).filter_by(tarefa_equipe_id=task.id).all()
+    for aviso in avisos:
+        aviso.lida_em = now_brazil_naive()
+    if avisos and commit:
+        db.session.commit()
+
+
+def _notify_task_changes(task, user, *, old_owner=None, old_status=None):
+    # A tarefa já tem ID e passou pela validação de versão. Os avisos participam
+    # da mesma transação, inclusive quando a atribuição e a revisão vêm juntas.
+    def notify(recipient, event, title):
+        aviso = criar_notificacao(
+            recipient, title, f'{user.nome_uvis} · {task.titulo}',
+            link=url_for('suporte_interno.tarefa', tarefa_id=task.id), commit=False,
+        )
+        aviso.tarefa_equipe_id = task.id
+        aviso.evento_quadro = event
+
+    avisos = Notificacao.query.filter_by(tarefa_equipe_id=task.id, apagada_em=None)
+    if old_owner != task.responsavel_id:
+        if old_owner is not None:
+            # O antigo responsável perde o acesso mesmo que tenha guardado o link do aviso.
+            for aviso in avisos.filter_by(evento_quadro='atribuicao', usuario_id=old_owner):
+                aviso.apagada_em = now_brazil_naive()
+        if task.responsavel_id is not None and task.responsavel_id != user.id:
+            estagiario = _team_members().filter_by(id=task.responsavel_id, estagiario_dev=True)
+            if estagiario.with_entities(Usuario.id).first():
+                notify(task.responsavel_id, 'atribuicao', f'Tarefa #{task.id} atribuída a você')
+
+    if old_status == task.status:
+        return
+    if task.status == 'em_revisao':
+        revisores = _team_members().filter(Usuario.estagiario_dev.is_(False), Usuario.id != user.id)
+        for (recipient,) in revisores.with_entities(Usuario.id):
+            notify(recipient, 'revisao', f'Tarefa #{task.id} pronta para revisão')
+    elif old_status == 'em_revisao':
+        # Se alguém já avaliou a entrega, ela deixou de exigir a atenção dos demais.
+        for aviso in avisos.filter_by(evento_quadro='revisao', lida_em=None):
+            aviso.lida_em = now_brazil_naive()
+
+
+@_transaction
+def create_team_task(user, form, *, ticket=None):
+    if not is_dev(user):
+        raise ValueError('Você não tem acesso para criar esta tarefa.')
+    manager = can_manage_team_board(user)
+    task = TarefaEquipe(criado_por_id=user.id, chamado_id=ticket.id if ticket else None)
+    _task_details(task, form)
+    if ticket is None:
+        _task_channel(task, form)
+    if manager:
+        _task_priority(task, form)
+    _task_assignee(task, user, form.get('responsavel_id', '' if manager else user.id))
+    db.session.add(task)
+    db.session.flush()
+    _notify_task_changes(task, user)
+    return task
+
+
+@_transaction
+def update_team_task(task, user, form, *, action='edit'):
+    # Revalida o acesso após obter a trava: outra pessoa pode ter transferido o cartão.
+    task = db.session.get(TarefaEquipe, task.id, with_for_update=True, populate_existing=True)
+    if task is None or not is_dev(user):
+        raise ConflictError(TAREFA_DESATUALIZADA)
+    manager = can_manage_team_board(user)
+    if not manager:
+        available = action == 'assign' and task.responsavel_id is None
+        if task.status == 'concluido' or (task.responsavel_id != user.id and not available):
+            raise ConflictError(TAREFA_DESATUALIZADA)
+    if task.versao != _integer(form.get('versao'), 'versão'):
+        raise ConflictError(TAREFA_DESATUALIZADA)
+
+    old_owner, old_status = task.responsavel_id, task.status
+    status = form.get('status')
+    moving = action == 'move' or (action == 'edit' and status)
+    if moving and status not in team_task_transitions(task, user):
+        raise ValueError('Essa mudança de etapa não está disponível para a tarefa.')
+    if action == 'assign' or (action == 'edit' and 'responsavel_id' in form):
+        _task_assignee(task, user, form.get('responsavel_id'))
+    if moving:
+        task.status = status
+        task.revisado_por_id = user.id if status == 'concluido' else None
+        task.revisado_em = now_brazil_naive() if status == 'concluido' else None
+
+    if action == 'edit':
+        if manager:
+            _task_details(task, form)
+            _task_priority(task, form)
+        if 'canal_origem' in form and can_edit_task_channel(task, user):
+            _task_channel(task, form)
+        _task_delivery(task, form)
+
+    try:
+        db.session.flush()
+    except StaleDataError as exc:
+        raise ConflictError(TAREFA_DESATUALIZADA) from exc
+    _notify_task_changes(task, user, old_owner=old_owner, old_status=old_status)
+    read_task_notifications(task, user, commit=False)
+    return task
+
+
 def _free_slot(owner_id):
     if owner_id is None:
         # Uma conta excluída não compartilha a cota com os outros chamados sem solicitante.
@@ -146,7 +345,7 @@ def _lock_tickets(ids):
 
 def _event(ticket, user, text, *, kind='historico', internal=False):
     db.session.add(ChamadoInternoEvento(chamado_id=ticket.id, autor_id=user.id, autor_nome=user.nome_uvis,
-                                        autor_tipo=user.tipo_usuario or '', texto=text, tipo=kind, interno=internal))
+                                        autor_tipo=user.tipo_perfil or '', texto=text, tipo=kind, interno=internal))
     if not internal:
         ticket.atualizado_em = now_brazil_naive()
         if ticket.solicitante_id != user.id:
@@ -169,7 +368,7 @@ def create_ticket(user, *, titulo, categoria, descricao, tela='', impacto='', im
     if len(images) > 2:
         raise ValueError('Cada chamado aceita até duas imagens.')
     ticket = ChamadoInterno(
-        solicitante_id=user.id, solicitante_nome=user.nome_uvis, solicitante_tipo=user.tipo_usuario or '',
+        solicitante_id=user.id, solicitante_nome=user.nome_uvis, solicitante_tipo=user.tipo_perfil or '',
         titulo=_text(titulo, 'título', 160, True), tela=_text(tela, 'tela', 160),
         descricao=_text(descricao, 'descrição', required=True), categoria=categoria, impacto=impacto,
         vaga=_free_slot(user.id),

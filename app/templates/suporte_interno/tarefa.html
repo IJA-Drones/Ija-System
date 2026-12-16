@@ -1,0 +1,166 @@
+{% extends 'suporte_interno/base.html' %}
+{% import 'suporte_interno/_componentes.html' as ui %}
+{% set dados = form or {} %}
+{% set titulo = tarefa.titulo if tarefa else ('Nova tarefa vinculada' if ticket else 'Nova tarefa interna') %}
+{% set chamado_id = tarefa.chamado_id if tarefa else (ticket.id if ticket else none) %}
+{% set voltar = url_for('suporte_interno.detalhe', ticket_id=ticket.id) if ticket else url_for('suporte_interno.quadro') %}
+{% set prioridade = dados.get('prioridade', tarefa.prioridade if tarefa else 'medium') if gerencia_quadro else (tarefa.prioridade if tarefa else 'medium') %}
+{% set disponivel = tarefa and not gerencia_quadro and not tarefa.responsavel_id %}
+{% block title %}{{ titulo }} · Quadro da equipe{% endblock %}
+
+{% macro campos_tarefa() %}
+<div class="sup-stack">
+  <label class="sup-field" for="tarefa-titulo">Título
+    <input id="tarefa-titulo" name="titulo" maxlength="160" required placeholder="Ex. Corrigir a exportação do relatório" value="{{ dados.get('titulo', tarefa.titulo if tarefa else '') }}">
+  </label>
+  <label class="sup-field" for="tarefa-descricao">O que fazer
+    <textarea id="tarefa-descricao" name="descricao" rows="5" maxlength="6000" required placeholder="Descreva a demanda e o resultado esperado.">{{ dados.get('descricao', tarefa.descricao if tarefa else '') }}</textarea>
+  </label>
+  <label class="sup-field" for="tarefa-criterios">
+    <span>Como conferir a entrega <small>Opcional</small></span>
+    <textarea id="tarefa-criterios" name="criterios" rows="3" maxlength="6000" placeholder="Liste os passos para validar a solução.">{{ dados.get('criterios', tarefa.criterios if tarefa else '') }}</textarea>
+  </label>
+</div>
+{% endmacro %}
+
+{% block central %}
+<div class="sup-tarefa">
+  <header class="sup-tarefa-cabecalho">
+    <div class="sup-details-meta">
+      {{ ui.voltar(voltar, 'Voltar ao chamado' if ticket else 'Quadro da equipe') }}
+      {% if tarefa %}<span class="sup-id">Tarefa #{{ tarefa.id }}</span>{% endif %}
+      {% if chamado_id and is_dev %}
+      <a class="sup-canal sup-link" data-canal="chamado" href="{{ url_for('suporte_interno.detalhe', ticket_id=chamado_id) }}">{{ ui.icon('link-45deg') }} Chamado #{{ chamado_id }}</a>
+      {% elif chamado_id %}
+      <span class="sup-canal" data-canal="chamado">{{ ui.icon('link-45deg') }} Chamado #{{ chamado_id }}</span>
+      {% elif tarefa and tarefa.canal_origem %}
+      {{ ui.canal_tarefa(tarefa.canal_origem, CANAIS_TAREFA) }}
+      {% elif tarefa %}
+      <span class="sup-canal">{{ ui.icon('clipboard2') }} Tarefa interna</span>
+      {% endif %}
+    </div>
+    <h1>{{ titulo }}</h1>
+    {% if tarefa %}
+    <ol class="sup-tarefa-etapas" aria-label="Andamento da tarefa">
+      {% set icones = {'a_fazer': 'circle', 'em_andamento': 'circle-half', 'em_revisao': 'eye', 'concluido': 'check-circle-fill'} %}
+      {% set posicao = (ETAPAS_QUADRO|list).index(tarefa.status) %}
+      {% for etapa, nome in ETAPAS_QUADRO.items() %}
+      <li data-etapa="{{ etapa }}" {% if tarefa.status == etapa %}aria-current="step"{% elif loop.index0 < posicao %}class="sup-etapa-passada"{% endif %}>
+        {{ ui.icon('check-circle-fill' if loop.index0 < posicao else icones[etapa]) }} {{ nome }}
+      </li>
+      {% endfor %}
+    </ol>
+    {% endif %}
+  </header>
+  {{ ui.erro(erro) }}
+  {% if editavel %}
+  <form id="tarefa-form" method="post" class="sup-tarefa-layout form-no-loading">
+    {{ ui.csrf(suporte_csrf) }}
+    {% if tarefa %}<input type="hidden" name="versao" value="{{ tarefa.versao }}">{% endif %}
+  {% else %}
+  <div class="sup-tarefa-layout">
+  {% endif %}
+    <div class="sup-main-col">
+      <section class="sup-panel sup-pad sup-stack">
+        <h2 class="sup-section-title">{{ ui.icon('card-text') }} Detalhes da tarefa</h2>
+        {% if not tarefa %}
+        {{ campos_tarefa() }}
+        {% else %}
+        {% if gerencia_quadro %}
+        <details class="sup-tarefa-edicao" {% if erro %}open{% endif %}>
+          <summary>{{ ui.icon('pencil') }} <span>Editar</span><span>Recolher</span></summary>
+          {{ campos_tarefa() }}
+        </details>
+        {% endif %}
+        <div class="sup-tarefa-leitura sup-stack">
+          <div><h3>O que fazer</h3><p class="sup-prose">{{ tarefa.descricao }}</p></div>
+          {% if tarefa.criterios %}
+          <div><h3>Como conferir a entrega</h3><p class="sup-prose">{{ tarefa.criterios }}</p></div>
+          {% endif %}
+        </div>
+        {% endif %}
+      </section>
+      {% if tarefa and (editavel or tarefa.entrega or tarefa.link_pr) %}
+      <section class="sup-panel sup-pad sup-stack">
+        <h2 class="sup-section-title">{{ ui.icon('clipboard-check') }} Entrega e testes</h2>
+        {% if editavel %}
+        <label class="sup-field" for="tarefa-entrega">Resumo da entrega
+          <textarea id="tarefa-entrega" name="entrega" rows="4" maxlength="6000" placeholder="Registre o que foi feito e como você testou.">{{ dados.get('entrega', tarefa.entrega) }}</textarea>
+        </label>
+        <label class="sup-field" for="tarefa-pr">
+          <span>Link do pull request <small>Opcional</small></span>
+          <input id="tarefa-pr" type="url" name="link_pr" maxlength="2048" value="{{ dados.get('link_pr', tarefa.link_pr) }}" placeholder="https://">
+        </label>
+        {% elif tarefa.entrega %}
+        <p class="sup-prose">{{ tarefa.entrega }}</p>
+        {% endif %}
+        {% if tarefa.link_pr %}<a class="sup-link" href="{{ tarefa.link_pr }}" target="_blank" rel="noopener noreferrer">Abrir pull request {{ ui.icon('box-arrow-up-right') }}</a>{% endif %}
+      </section>
+      {% endif %}
+    </div>
+    <aside class="sup-side">
+      <section class="sup-panel sup-pad sup-stack">
+        <h2 class="sup-section-title">{{ ui.icon('sliders') }} Organização</h2>
+        {% if disponivel %}
+        <p class="sup-hint">Escolha quem vai assumir esta tarefa para começar.</p>
+        {{ ui.atribuir(tarefa, equipe, gerencia_quadro, current_user.id, suporte_csrf) }}
+        {% elif editavel %}
+        {% set responsavel = dados.get('responsavel_id', tarefa.responsavel_id if tarefa else ('' if gerencia_quadro else current_user.id)) %}
+        {{ ui.campo_responsavel(equipe, responsavel, gerencia_quadro, current_user.id, tarefa.responsavel if tarefa else none) }}
+        {% else %}
+        <div class="sup-field">Responsável
+          <span class="sup-quadro-responsavel">{{ ui.pessoa(tarefa.responsavel) }}</span>
+        </div>
+        {% endif %}
+        {% if editar_canal %}
+        {% set canal = dados.get('canal_origem', tarefa.canal_origem if tarefa else '') %}
+        <label class="sup-field" for="tarefa-canal">
+          <span>Origem da demanda <small>Opcional</small></span>
+          <select id="tarefa-canal" name="canal_origem">
+            <option value="">Origem não informada</option>
+            {% for valor, label in CANAIS_TAREFA.items() %}
+            <option value="{{ valor }}" {% if canal == valor %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        {% endif %}
+        {% if gerencia_quadro %}
+        <label class="sup-field" for="tarefa-prioridade">Prioridade
+          <select id="tarefa-prioridade" name="prioridade">
+            {% for valor, label in PRIORIDADES_QUADRO.items() %}
+            <option value="{{ valor }}" {% if valor == prioridade %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        {% else %}
+        <div class="sup-tarefa-prioridade">Prioridade <span class="sup-quadro-prioridade" data-priority="{{ prioridade }}">{{ ui.icon('flag-fill') }} {{ PRIORIDADES_QUADRO[prioridade] }}</span></div>
+        {% endif %}
+        {% if editavel %}
+        <div class="sup-tarefa-acoes">
+          <button type="submit" class="sup-button {{ 'sup-button-quiet' if transicoes }}">{{ ui.icon('check2' if tarefa else 'plus-lg') }} {{ 'Salvar tarefa' if tarefa else 'Criar tarefa' }}</button>
+          {% if not tarefa %}<a class="sup-link" href="{{ voltar }}">Cancelar</a>{% endif %}
+          {% if transicoes %}
+          {% set acoes = {'a_fazer': 'Voltar para A fazer', 'em_andamento': 'Iniciar tarefa' if tarefa.status == 'a_fazer' else ('Devolver para andamento' if gerencia_quadro else 'Retomar tarefa'), 'em_revisao': 'Reabrir para revisão' if tarefa.status == 'concluido' else 'Enviar para revisão', 'concluido': 'Aprovar e concluir'} %}
+          {% for etapa in transicoes %}
+          <button type="submit" name="status" value="{{ etapa }}" class="sup-button {{ 'sup-button-quiet' if not loop.first }}">
+            {{ ui.icon('check2-circle' if etapa == 'concluido' else ('arrow-right' if loop.first else 'arrow-return-left')) }} {{ acoes[etapa] }}
+          </button>
+          {% endfor %}
+          {% endif %}
+        </div>
+        {% endif %}
+      </section>
+      {% if tarefa %}
+      <dl class="sup-summary sup-tarefa-historico">
+        {% if tarefa.criador %}
+        <div><dt>{{ ui.icon('person') }} Criada por</dt><dd>{{ tarefa.criador.nome_uvis }} <time datetime="{{ tarefa.criado_em.isoformat() }}">{{ tarefa.criado_em.strftime('%d/%m/%Y') }}</time></dd></div>
+        {% endif %}
+        {% if tarefa.revisado_em %}
+        <div><dt>{{ ui.icon('check-circle') }} Revisão aprovada</dt><dd>{{ tarefa.revisor.nome_uvis if tarefa.revisor else '' }} <time datetime="{{ tarefa.revisado_em.isoformat() }}">{{ tarefa.revisado_em.strftime('%d/%m/%Y') }}</time></dd></div>
+        {% endif %}
+      </dl>
+      {% endif %}
+    </aside>
+  {% if editavel %}</form>{% else %}</div>{% endif %}
+</div>
+{% endblock %}

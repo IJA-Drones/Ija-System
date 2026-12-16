@@ -164,7 +164,7 @@
           badge.className = 'badge sidebar-live';
           badge.removeAttribute('style');
         }
-        all.set(key, { link, label: fullLabel, index, group, glyph, badge });
+        all.set(key, { link, label: fullLabel, index, group, glyph });
         if (link.href && link.href !== home?.href) eligible.add(key);
         if (link.matches('.active,[aria-current="page"]') || link.pathname === location.pathname) {
           if (!activeKey || link.href === location.href || (link.pathname === location.pathname &&
@@ -338,7 +338,8 @@
 
     // Copies never carry IDs, event handlers or URLs from user preferences.
     function shortcut(key, search = false) {
-      const { link, label, glyph, group, badge } = all.get(key);
+      const { link, label, glyph, group } = all.get(key);
+      const badge = link.querySelector('.badge');
       const item = element('li', 'nav-item sidebar-shortcut');
       const dest = element(link.href ? 'a' : 'button', 'nav-link');
       if (link.href) {

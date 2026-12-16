@@ -126,6 +126,12 @@ def _display_name(user):
     )
 
 
+def _display_profile(user):
+    if getattr(user, "tipo_perfil", None) == Usuario.PERFIL_ESTAGIARIO_DEV:
+        return Usuario.ESTAGIARIO_DEV_LABEL
+    return getattr(user, "tipo_usuario", None)
+
+
 def _greeting_for(hour):
     if 5 <= hour < 12:
         return "Bom dia"
@@ -292,7 +298,7 @@ def _serialize_presence(presence, now, activity=None):
         "user_id": presence.usuario_id,
         "name": _display_name(user),
         "login": getattr(user, "login", None),
-        "type": getattr(user, "tipo_usuario", None),
+        "type": _display_profile(user),
         "region": getattr(user, "regiao", None),
         "prefeitura": getattr(getattr(user, "prefeitura", None), "nome", None),
         "status": status["key"],
@@ -594,7 +600,7 @@ def _base_dev_dashboard_context():
         "dev_profile": {
             "name": _display_name(current_user),
             "login": getattr(current_user, "login", None),
-            "type": getattr(current_user, "tipo_usuario", None),
+            "type": _display_profile(current_user),
             "region": getattr(current_user, "regiao", None),
             "city_hint": "São Paulo, SP",
             "greeting": _greeting_for(generated_at.hour),

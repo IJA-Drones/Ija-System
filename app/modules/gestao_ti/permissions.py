@@ -15,7 +15,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from werkzeug.exceptions import HTTPException
 
 from app.extensions import db
-from app.models import (CentralTiAuditoria, CentralTiPerfilConfiguracao, CentralTiSelecao,
+from app.models import (Usuario, CentralTiAuditoria, CentralTiPerfilConfiguracao, CentralTiSelecao,
                         CentralTiUsuarioConfiguracao, CentralTiUsuarioSelecao)
 from app.modules.gestao_ti.catalog import AREA_CODES, PERMISSION_CODES
 from app.modules.gestao_ti.permission_versions import effective_codes
@@ -164,7 +164,11 @@ def can_access_endpoint(user, endpoint, method="GET", args=None, legacy=True):
     if endpoint and endpoint.startswith("suporte_interno."):
         from app.modules.suporte_interno.service import is_dev, is_member
         return is_dev(user) if endpoint in {
+            "suporte_interno.quadro", "suporte_interno.atualizacoes_quadro", "suporte_interno.avisos_quadro",
+            "suporte_interno.tarefa", "suporte_interno.mover_tarefa",
+            "suporte_interno.nova_tarefa", "suporte_interno.atribuir_tarefa",
             "suporte_interno.fila", "suporte_interno.triagem", "suporte_interno.analise_azul",
+            "suporte_interno.nova_tarefa_vinculada",
         } else is_member(user)
 
     if endpoint in {"main.preventivas", "main.preventiva_detalhe"}:
@@ -236,7 +240,7 @@ def can_delegate_profile(actor, target_role, target_user=None):
     choices = active_configuration(actor)
     if choices is None or profile_code(actor) in {"dev", "diretor", "admin"}:
         return True
-    if target_role in {"dev", "diretor", "admin", "gestor_ti"}:
+    if target_role in {"dev", Usuario.PERFIL_ESTAGIARIO_DEV, "diretor", "admin", "gestor_ti"}:
         return False
     from types import SimpleNamespace
     from app.modules.gestao_ti.catalog import PROFILE_CODES

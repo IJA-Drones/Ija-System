@@ -117,6 +117,9 @@
     {% if azul_priorities %}<script defer src="{{ url_for('static', filename='js/azul-priorities.js', v='20261215') }}"></script>{% endif %}
     {% endif %}
     {% block extra_styles %}{% endblock %}
+    {% if avisos_do_quadro|default(none) %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/components/quadro-avisos.css', v='20261216') }}">
+    {% endif %}
     {% if edit_control_enabled|default(false) %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/components/edit-control.css', v='20261017a') }}">
     {% endif %}
@@ -254,6 +257,9 @@
                 style="max-width: 180px"
                 >{{ current_user.nome_uvis or current_user.name }}</span
               >
+              {% if current_user.tipo_perfil == 'estagiario_dev' %}
+              <small class="text-muted d-block mt-1" title="{{ estagiario_dev_descricao }}">{{ estagiario_dev_label }}</small>
+              {% endif %}
             </li>
             {% endif %}
             {% if can_access_financeiro_context or (is_global_admin and can_access_agro_context) or (central_ti_profile_active|default(false) and (prefeitura_context_endpoint or can_access_agro_context)) %}
@@ -1897,6 +1903,9 @@
     {% endif %}
     {% if current_user.is_authenticated %}
     <script src="{{ url_for('static', filename='js/video-upload-queue.js', v='20261210c') }}"></script>
+    {% endif %}
+    {% if avisos_do_quadro|default(none) %}
+    {% include 'suporte_interno/_avisos_quadro.html' %}
     {% endif %}
     {% block scripts %}{% endblock %}
   </body>

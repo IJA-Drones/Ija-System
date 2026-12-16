@@ -107,6 +107,19 @@
         {% if ticket.duplicado_de_id and is_dev %}<div><dt>Chamado principal</dt><dd><a class="sup-link" href="{{ url_for('suporte_interno.detalhe', ticket_id=ticket.duplicado_de_id) }}">#{{ ticket.duplicado_de_id }}</a></dd></div>{% endif %}
       </dl>
     </section>
+    {% if tarefa_vinculada or pode_vincular %}
+    <section class="sup-panel sup-pad sup-tarefa-chamado" aria-labelledby="titulo-tarefa-vinculada">
+      <h2 class="sup-section-title" id="titulo-tarefa-vinculada">{{ ui.icon('kanban') }} Quadro da equipe</h2>
+      {% if tarefa_vinculada %}
+      <div class="sup-stack">
+        <span class="sup-id">Tarefa #{{ tarefa_vinculada.id }} {{ ui.status(tarefa_vinculada.status, ETAPAS_QUADRO) }}</span>
+        <a class="sup-link" href="{{ url_for('suporte_interno.tarefa', tarefa_id=tarefa_vinculada.id) }}">{{ tarefa_vinculada.titulo }} {{ ui.icon('arrow-up-right') }}</a>
+      </div>
+      {% else %}
+      <a class="sup-button sup-button-quiet" href="{{ url_for('suporte_interno.nova_tarefa_vinculada', ticket_id=ticket.id) }}">{{ ui.icon('plus-lg') }} Criar tarefa vinculada</a>
+      {% endif %}
+    </section>
+    {% endif %}
     {% if is_dev and not fechado %}
     {% include 'suporte_interno/_triagem.html' %}
     {% endif %}

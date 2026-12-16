@@ -56,7 +56,7 @@
   <aside class="sup-side">
     <section class="sup-panel sup-pad">
       <h2 class="sup-section-title">{{ ui.icon('person-circle') }} Solicitante</h2>
-      <div class="sup-profile"><strong>{{ current_user.nome_uvis }}</strong><span>{{ ui.tipo_perfil(current_user.tipo_usuario) }} · Oceano Azul</span></div>
+      <div class="sup-profile"><strong>{{ current_user.nome_uvis }}</strong><span>{{ ui.tipo_perfil(current_user.tipo_perfil) }} · Oceano Azul</span></div>
       <div class="sup-quota"><span><strong>{{ ativos }} de 2</strong> chamados ativos</span><div class="sup-meter" aria-hidden="true"><i {% if ativos > 0 %}class="used"{% endif %}></i><i></i></div></div>
     </section>
     <section class="sup-panel sup-pad">

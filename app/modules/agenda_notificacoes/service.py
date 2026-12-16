@@ -1133,6 +1133,24 @@ def _build_veiculo_review_label(veiculo):
     return f"{placa} (faltam {int(faltante)} km)"
 
 
+def visible_board_notifications(user):
+    """Os avisos do quadro são pessoais, inclusive para administradores globais."""
+    from app.modules.suporte_interno.models import TarefaEquipe
+    from app.modules.suporte_interno.service import can_manage_team_board, is_dev
+
+    if not is_dev(user):
+        return false()
+    own = db.and_(
+        Notificacao.usuario_id == user.id,
+        Notificacao.tarefa_equipe_id.isnot(None),
+        Notificacao.apagada_em.is_(None),
+    )
+    if can_manage_team_board(user):
+        return own & (Notificacao.evento_quadro == "revisao")
+    assigned = db.select(TarefaEquipe.id).where(TarefaEquipe.responsavel_id == user.id)
+    return own & (Notificacao.evento_quadro == "atribuicao") & Notificacao.tarefa_equipe_id.in_(assigned)
+
+
 def _visible_notification_query(user, plano_ids):
     from app.modules.equipamentos.checklist_notificacoes import visible_checklist_notifications
 
@@ -1140,7 +1158,10 @@ def _visible_notification_query(user, plano_ids):
     regular = Notificacao.preventiva_plano_id.is_(None) & Notificacao.checklist_veiculo_id.is_(None)
     preventive = own & Notificacao.preventiva_plano_id.in_(plano_ids)
     visible = (regular if can_view_all_notifications(user) else own & regular) | preventive
-    query = Notificacao.query.filter(visible | visible_checklist_notifications(user))
+    query = Notificacao.query.filter(
+        visible | visible_checklist_notifications(user),
+        Notificacao.tarefa_equipe_id.is_(None) | visible_board_notifications(user),
+    )
     if normalize_role(user.tipo_usuario) != Usuario.TIPO_PILOTO:
         query = query.filter(Notificacao.semana_lembrete_checklist.is_(None))
     return query
