@@ -734,6 +734,12 @@
   "main.mapa_operacional_historico": {
     "GET": "prefeitura.mapas.consultar"
   },
+  "main.replay_operacional": {
+    "GET": "prefeitura.mapas.consultar"
+  },
+  "main.replay_operacional_dados": {
+    "GET": "prefeitura.mapas.consultar"
+  },
   "main.heatmap_data": {
     "GET": "prefeitura.mapas.consultar"
   },
