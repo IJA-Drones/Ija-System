@@ -219,7 +219,7 @@ def novo():
 
 def _detalhe(ticket, *, erro=None, acao=None, conflito=False, analise=None):
     dev = service.is_dev(current_user)
-    vinculada, pode_vincular = _vinculo_quadro(ticket.id) if dev else (None, False)
+    vinculada = _tarefas_visiveis().filter_by(chamado_id=ticket.id).first() if dev else None
     eventos = ChamadoInternoEvento.query.filter_by(chamado_id=ticket.id)
     if not dev:
         eventos = eventos.filter_by(interno=False)
@@ -232,7 +232,7 @@ def _detalhe(ticket, *, erro=None, acao=None, conflito=False, analise=None):
         "suporte_interno/detalhe.html", ticket=ticket, eventos=eventos.order_by(ChamadoInternoEvento.id).all(),
         is_owner=ticket.solicitante_id == current_user.id, devs=service.eligible_devs() if dev else [],
         erro=erro, acao=acao, conflito=conflito, form=request.form, analise=analise, relatorios=relatorios,
-        tarefa_vinculada=vinculada, pode_vincular=pode_vincular,
+        tarefa_vinculada=vinculada,
         transicoes=[ticket.status, *service.TRANSICOES.get(ticket.status, ())],
     )
 
@@ -349,18 +349,6 @@ def anexo(anexo_id):
         )
     imagem = query.first_or_404()
     return send_file(BytesIO(imagem.dados), mimetype=imagem.mimetype, download_name=imagem.nome)
-
-
-def _vinculo_quadro(ticket_id):
-    tarefa = _tarefas_visiveis().filter_by(chamado_id=ticket_id).first()
-    if tarefa:
-        return tarefa, False
-    # A triagem não deve revelar um cartão de outro integrante nem oferecer um segundo vínculo.
-    if not service.can_manage_team_board(current_user):
-        vinculo = TarefaEquipe.query.filter_by(chamado_id=ticket_id).with_entities(TarefaEquipe.id).first()
-        if vinculo:
-            return None, False
-    return None, True
 
 
 def _tarefas_visiveis():
@@ -502,20 +490,17 @@ def _confirmar_atribuicao(item):
     return _voltar_quadro(item)
 
 
-def _nova_tarefa(ticket=None):
-    if ticket:
-        existente, pode_vincular = _vinculo_quadro(ticket.id)
-        if existente:
-            return redirect(url_for(".tarefa", tarefa_id=existente.id), code=303)
-        if not pode_vincular:
-            abort(404)
-    form = {"titulo": ticket.titulo if ticket else "", "prioridade": ticket.prioridade if ticket else "medium"}
+@bp.route("/quadro/tarefas/nova", methods=["GET", "POST"])
+def nova_tarefa():
+    if not service.is_dev(current_user):
+        abort(403)
+    form = {"prioridade": "medium"}
     erro = None
     codigo = 200
     if request.method == "POST":
         form = request.form
         try:
-            criada = service.create_team_task(current_user, form, ticket=ticket)
+            criada = service.create_team_task(current_user, form)
         except ValueError as exc:
             erro = str(exc)
             codigo = 409 if isinstance(exc, service.ConflictError) else 422
@@ -525,24 +510,17 @@ def _nova_tarefa(ticket=None):
             flash("Tarefa criada no quadro.", "success")
             return redirect(url_for(".tarefa", tarefa_id=criada.id), code=303)
     return render_template(
-        "suporte_interno/tarefa.html", form=form, ticket=ticket, erro=erro,
+        "suporte_interno/tarefa.html", form=form, erro=erro,
         equipe=service.eligible_devs(),
-        editavel=True, editar_canal=ticket is None, transicoes=(),
+        editavel=True, editar_canal=True, transicoes=(),
     ), codigo
-
-
-@bp.route("/quadro/tarefas/nova", methods=["GET", "POST"])
-def nova_tarefa():
-    if not service.is_dev(current_user):
-        abort(403)
-    return _nova_tarefa()
 
 
 @bp.route("/chamados/<int:ticket_id>/tarefas/nova", methods=["GET", "POST"])
 def nova_tarefa_vinculada(ticket_id):
-    if not service.is_dev(current_user):
-        abort(403)
-    return _nova_tarefa(_chamado_visivel(ticket_id))
+    # Links antigos e formulários já abertos só podem levar ao cartão visível.
+    item = _tarefas_visiveis().filter_by(chamado_id=ticket_id).first_or_404()
+    return redirect(url_for(".tarefa", tarefa_id=item.id), code=303)
 
 
 @bp.route("/quadro/tarefas/<int:tarefa_id>", methods=["GET", "POST"])
