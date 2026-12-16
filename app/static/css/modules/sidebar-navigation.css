@@ -1,7 +1,9 @@
 /* Keep the original server-rendered menu usable if the enhancement is unavailable. */
 #appSidebar.sidebar-ready {
   --menu-line: color-mix(in srgb, var(--color-text-muted) 25%, transparent);
-  --menu-icon: var(--color-text-muted);
+  --menu-muted: var(--color-text-muted);
+  --menu-icon: var(--menu-muted);
+  --menu-icon-active: var(--color-accent);
   --menu-active: var(--color-primary-dark);
   --menu-inset: .875rem;
   --menu-highlight: color-mix(in srgb, var(--color-accent) 14%, transparent);
@@ -10,8 +12,12 @@
   font-size: .875rem;
   line-height: 1.45;
 }
+body:not(.dark-mode, .agro-mode) #appSidebar.sidebar-ready {
+  --menu-icon: #4f94f0;
+  --menu-icon-active: color-mix(in srgb, var(--menu-icon) 45%, var(--color-primary-dark));
+}
 body.dark-mode #appSidebar.sidebar-ready {
-  --menu-icon: color-mix(in srgb, var(--color-text-muted) 75%, var(--color-text-main));
+  --menu-muted: color-mix(in srgb, var(--color-text-muted) 75%, var(--color-text-main));
   --menu-active: color-mix(in srgb, var(--color-accent) 40%, var(--color-text-main));
   --menu-highlight: color-mix(in srgb, var(--color-accent) 17%, transparent);
 }
@@ -49,14 +55,18 @@ body.dark-mode #appSidebar.sidebar-ready {
   min-width: 0;
   min-height: 38px;
   background: var(--color-bg-body);
-  color: var(--menu-icon);
   border: 1px solid var(--menu-line);
   border-radius: var(--radius-md);
   padding-right: .5rem;
 }
+body:not(.dark-mode, .agro-mode) .sidebar-search {
+  --menu-line: color-mix(in srgb, var(--menu-icon) 48%, transparent);
+  --menu-search-text: var(--menu-icon-active);
+  background: color-mix(in srgb, var(--menu-icon) 6%, var(--color-bg-white));
+}
 .sidebar-search:focus-within {
   box-shadow: 0 0 0 2px var(--color-accent-soft);
-  border-color: var(--color-accent);
+  border-color: var(--menu-icon-active);
 }
 #appSidebar .sidebar-search input {
   flex: 1;
@@ -69,11 +79,11 @@ body.dark-mode #appSidebar.sidebar-ready {
   font-size: .8125rem;
   outline: 0;
   background: transparent;
-  color: var(--color-text-main);
+  color: var(--menu-search-text, var(--color-text-main));
   box-shadow: none;
 }
 .sidebar-search input::-webkit-search-cancel-button { display: none; }
-.sidebar-search input::placeholder { opacity: 1; color: var(--menu-icon); }
+.sidebar-search input::placeholder { opacity: 1; color: var(--menu-search-text, var(--menu-muted)); }
 .sidebar-search kbd {
   flex: none;
   font-weight: 600;
@@ -85,7 +95,7 @@ body.dark-mode #appSidebar.sidebar-ready {
   background: var(--color-bg-white);
   border: 1px solid var(--menu-line);
   border-radius: 5px;
-  color: var(--menu-icon);
+  color: var(--menu-search-text, var(--menu-muted));
 }
 .sidebar-search:focus-within kbd,
 .sidebar-search input:not(:placeholder-shown) + kbd { display: none; }
@@ -120,7 +130,7 @@ body.dark-mode #appSidebar.sidebar-ready {
   align-items: center;
   justify-content: space-between;
   min-height: 32px;
-  color: var(--menu-icon);
+  color: var(--menu-muted);
   margin: .75rem 0 .2rem;
   padding-left: .6rem;
   font-size: .69rem;
@@ -191,13 +201,13 @@ body.dark-mode #appSidebar.sidebar-ready {
   color: var(--menu-active);
 }
 #appSidebar.sidebar-ready .nav-link:is(:hover, .active, [aria-expanded=true]) .bi,
-#appSidebar.sidebar-ready .sidebar-current > .nav-link .bi { color: var(--color-accent); }
+#appSidebar.sidebar-ready .sidebar-current > .nav-link .bi { color: var(--menu-icon-active); }
 #appSidebar .sidebar-customize {
   display: flex;
   align-items: center;
 }
 #appSidebar.sidebar-ready .sidebar-customize .nav-link {
-  color: var(--menu-icon);
+  color: var(--menu-muted);
   font-size: .8125rem;
   min-width: 0;
   padding-inline: .5rem .125rem;
@@ -289,7 +299,7 @@ body.dark-mode #appSidebar.sidebar-ready .sidebar-live {
   font-weight: 600;
   margin: 0;
 }
-#appSidebar .sidebar-settings p { color: var(--menu-icon); font-size: .8125rem; margin: .25rem 0 0; }
+#appSidebar .sidebar-settings p { color: var(--menu-muted); font-size: .8125rem; margin: .25rem 0 0; }
 #appSidebar .sidebar-settings [role=alert] { color: var(--color-danger); padding: 0 1.25rem .5rem; }
 #appSidebar .sidebar-settings-body {
   overflow-y: auto;
@@ -318,10 +328,10 @@ body:has(.sidebar-settings[open]) { overflow: hidden; }
 
 #appSidebar.sidebar-ready #sidebarResults .sidebar-shortcut { display: flex; align-items: center; }
 #appSidebar.sidebar-ready #sidebarResults .nav-link { flex: 1; min-width: 0; padding-block: .6rem; }
-#appSidebar .sidebar-shortcut small { display: block; font-size: .7rem; color: var(--menu-icon); }
+#appSidebar .sidebar-shortcut small { display: block; font-size: .7rem; color: var(--menu-muted); }
 #appSidebar.sidebar-ready .sidebar-choice .sidebar-label { display: block; }
 #appSidebar.sidebar-ready .sidebar-choice[aria-pressed=true] .bi,
-#appSidebar .sidebar-star[aria-pressed=true] { color: var(--color-accent); }
+#appSidebar .sidebar-star[aria-pressed=true] { color: var(--menu-icon-active); }
 #appSidebar.sidebar-ready[aria-busy=true] [data-sidebar-star] { cursor: progress; opacity: .65; }
 .sidebar-status:not(:empty) {
   position: absolute;
