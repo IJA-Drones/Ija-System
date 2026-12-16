@@ -4,6 +4,7 @@
 
 {% macro tipo_perfil(tipo) -%}
 {{ {
+    'estagiario_dev': estagiario_dev_label,
     'operario': 'Operário', 'uvis': 'UVIS', 'gestor_ti': 'Gestor de TI',
     'agente_endemias': 'Agente de endemias', 'manutencao': 'Manutenção e estoque',
     'sup_veiculo': 'Supervisor de veículos', 'sup_veiculos': 'Supervisor de veículos',
@@ -19,8 +20,48 @@
 <span class="sup-status" data-status="{{ valor }}">{{ labels.get(valor, valor) }}</span>
 {%- endmacro %}
 
+{% macro canal_tarefa(valor, labels) -%}
+<span class="sup-canal" data-canal="{{ valor }}">{{ icon({'whatsapp': 'whatsapp', 'email': 'envelope', 'ligacao': 'telephone', 'outro': 'chat-dots'}[valor]) }} {{ labels[valor] }}</span>
+{%- endmacro %}
+
 {% macro csrf(token) -%}
 <input type="hidden" name="_csrf_token" value="{{ token }}">
+{%- endmacro %}
+
+{% macro pessoa(membro) -%}
+{% if membro %}
+  {% set nomes = membro.nome_uvis.split() %}
+  <span class="sup-quadro-pessoa" data-cor="{{ membro.id % 4 }}" aria-hidden="true">{{ nomes[0][:1]|upper if nomes }}{{ nomes[-1][:1]|upper if nomes|length > 1 }}</span>
+  <span>{{ membro.nome_uvis }}</span>
+{% else %}
+  <span class="sup-quadro-pessoa">{{ icon('person-plus') }}</span>
+  <span>Sem responsável</span>
+{% endif %}
+{%- endmacro %}
+
+{% macro campo_responsavel(equipe, selecionado, gerencia_quadro, usuario_id, atual=none) -%}
+<label class="sup-field sup-campo-responsavel">
+  <span>Responsável</span>
+  <select name="responsavel_id" {% if not gerencia_quadro %}required{% endif %}>
+    {% if gerencia_quadro %}<option value="">Sem responsável</option>{% endif %}
+    {% for membro in equipe %}
+    <option value="{{ membro.id }}" {% if membro.id == usuario_id %}data-proprio{% endif %} {% if membro.id|string == selecionado|string %}selected{% endif %}>{{ membro.nome_uvis }}{{ ' (você)' if membro.id == usuario_id }}</option>
+    {% endfor %}
+    {% if atual and atual.id|string == selecionado|string and atual.id not in equipe|map(attribute='id')|list %}
+    <option value="{{ atual.id }}" selected>{{ atual.nome_uvis }} (sem acesso ao quadro)</option>
+    {% endif %}
+  </select>
+  {% if not gerencia_quadro %}<small>Ao atribuir a outra pessoa, a tarefa sai do seu quadro.</small>{% endif %}
+</label>
+{%- endmacro %}
+
+{% macro atribuir(item, equipe, gerencia_quadro, usuario_id, token, filtros={}) -%}
+<form class="form-no-loading sup-atribuir" method="post" action="{{ url_for('suporte_interno.atribuir_tarefa', tarefa_id=item.id, **filtros) }}">
+  {{ csrf(token) }}
+  <input type="hidden" name="versao" value="{{ item.versao }}">
+  {{ campo_responsavel(equipe, item.responsavel_id or ('' if gerencia_quadro else usuario_id), gerencia_quadro, usuario_id, item.responsavel) }}
+  <button type="submit" class="sup-button">{{ icon('check2') }} {{ 'Salvar responsável' if item.responsavel_id else 'Atribuir tarefa' }}</button>
+</form>
 {%- endmacro %}
 
 {% macro erro(mensagem) %}

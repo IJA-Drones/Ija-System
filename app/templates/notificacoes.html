@@ -30,7 +30,7 @@
         Nenhuma notificação por enquanto.
       </div>
       {% else %}
-      {% if itens|rejectattr('semana_lembrete_checklist')|first %}
+      {% if itens|rejectattr('semana_lembrete_checklist')|rejectattr('tarefa_equipe_id')|first %}
       <div class="alert alert-light border-0 border-bottom rounded-0 mb-0 px-4 py-3 small text-muted notificacoes-banner">
         Alertas automáticos podem reaparecer enquanto a pendência continuar ativa. Para remover de forma definitiva, é preciso resolver o item sinalizado.
       </div>
@@ -49,7 +49,7 @@
             <div class="me-3">
               <div class="d-flex align-items-center mb-1">
                 <i
-                  class="bi {% if n.urgencia_checklist %}bi-exclamation-triangle-fill text-danger{% elif n.semana_lembrete_checklist %}bi-calendar-week-fill text-primary{% elif is_alerta_automatico %}bi-exclamation-triangle-fill text-warning{% else %}bi-calendar-event-fill text-primary{% endif %} me-2"
+                  class="bi {% if n.tarefa_equipe_id %}bi-kanban-fill text-primary{% elif n.urgencia_checklist %}bi-exclamation-triangle-fill text-danger{% elif n.semana_lembrete_checklist %}bi-calendar-week-fill text-primary{% elif is_alerta_automatico %}bi-exclamation-triangle-fill text-warning{% else %}bi-calendar-event-fill text-primary{% endif %} me-2"
                   style="font-size: 1.1rem"
                 ></i>
 

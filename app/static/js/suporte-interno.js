@@ -161,4 +161,164 @@
       }
     });
   }
+
+  const quadro = document.querySelector('[data-sup-quadro]');
+  if (quadro) {
+    const filtros = document.querySelector('.sup-quadro-expandir');
+    filtros.hidden = false;
+    filtros.addEventListener('click', () => {
+      const aberto = filtros.getAttribute('aria-expanded') === 'true';
+      filtros.setAttribute('aria-expanded', String(!aberto));
+    });
+
+    let cartaoAtual = null;
+    let movimentos = new Map();
+
+    function limparArraste() {
+      cartaoAtual?.classList.remove('sup-quadro-arrastando');
+      for (const coluna of quadro.querySelectorAll('[data-etapa]')) coluna.removeAttribute('data-aceita-tarefa');
+      cartaoAtual = null;
+      movimentos.clear();
+    }
+
+    // Delegar ao quadro mantém o arraste nos cartões recebidos depois da abertura.
+    quadro.addEventListener('dragstart', event => {
+      const cartao = event.target;
+      if (!cartao.matches('[data-cartao-movivel]')) return;
+      cartaoAtual = cartao;
+      movimentos = new Map(Array.from(cartao.querySelectorAll('button[name="status"]'), botao => [botao.value, botao]));
+      event.dataTransfer.setData('text/plain', cartao.id);
+      event.dataTransfer.effectAllowed = 'move';
+      cartao.classList.add('sup-quadro-arrastando');
+      for (const coluna of quadro.querySelectorAll('[data-etapa]')) {
+        coluna.toggleAttribute('data-aceita-tarefa', movimentos.has(coluna.dataset.etapa));
+      }
+    });
+    quadro.addEventListener('dragend', limparArraste);
+
+    quadro.addEventListener('dragover', event => {
+      const etapa = event.target.closest('[data-etapa]')?.dataset.etapa;
+      if (!movimentos.has(etapa)) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+    });
+    quadro.addEventListener('drop', event => {
+      const etapa = event.target.closest('[data-etapa]')?.dataset.etapa;
+      const botao = movimentos.get(etapa);
+      if (!botao) return;
+      event.preventDefault();
+      limparArraste();
+      botao.form.requestSubmit(botao);
+    });
+
+    const progresso = document.querySelector('[data-sup-progresso]');
+    const aviso = document.querySelector('[data-sup-aviso-quadro]');
+    const intervalo = 2000;
+    let espera = intervalo;
+    let etag = '"' + quadro.dataset.revisao + '"';
+    let timer;
+    let consulta = null;
+    let saindo = false;
+
+    function pausar() {
+      clearTimeout(timer);
+      consulta?.abort();
+      consulta = null;
+    }
+
+    function ocupado() {
+      return cartaoAtual || quadro.querySelector('details[open]');
+    }
+
+    function agendar(atraso) {
+      clearTimeout(timer);
+      if (!document.hidden && !saindo && !consulta && !ocupado()) {
+        timer = setTimeout(atualizar, atraso);
+      }
+    }
+
+    function recarregarSessao() {
+      // A identidade ou o acesso mudou em outra aba. Descarte a visão anterior.
+      saindo = true;
+      quadro.replaceChildren();
+      progresso.replaceChildren();
+      window.location.replace(quadro.dataset.pagina);
+    }
+
+    function aplicar(dados) {
+      // Preserve o foco de teclado quando o mesmo controle continuar disponível.
+      const foco = document.activeElement;
+      const cartao = foco?.closest('.sup-quadro-cartao');
+      const controles = 'a, summary';
+      const indice = cartao ? Array.from(cartao.querySelectorAll(controles)).indexOf(foco) : -1;
+      quadro.innerHTML = dados.colunas;
+      progresso.innerHTML = dados.progresso;
+      progresso.hidden = !progresso.querySelector('progress');
+      if (cartao) {
+        const novo = document.getElementById(cartao.id);
+        const controle = novo?.querySelectorAll(controles)[indice];
+        (controle || novo)?.focus({preventScroll: true});
+      }
+    }
+
+    async function atualizar() {
+      if (document.hidden || saindo || consulta || ocupado()) return;
+      const controle = new AbortController();
+      consulta = controle;
+      const limite = setTimeout(() => controle.abort(), 10000);
+      try {
+        const resposta = await fetch(quadro.dataset.atualizacoes, {
+          signal: controle.signal, cache: 'no-store', mode: 'same-origin', redirect: 'manual',
+          headers: {Accept: 'application/json', 'If-None-Match': etag},
+        });
+        if (consulta !== controle) return;
+        if (resposta.type === 'opaqueredirect' || resposta.redirected || [401, 403].includes(resposta.status)) {
+          return recarregarSessao();
+        }
+        if (resposta.status !== 304) {
+          const novaTag = resposta.headers.get('ETag');
+          if (!resposta.ok || !novaTag) throw new Error('Quadro indisponível');
+          const dados = await resposta.json();
+          if (consulta !== controle || document.hidden || saindo) return;
+          if (dados.perfil !== quadro.dataset.perfil) return recarregarSessao();
+          // O usuário pode ter iniciado uma ação enquanto aguardava a resposta.
+          if (ocupado()) return;
+          aplicar(dados);
+          etag = novaTag;
+        }
+        const sinal = resposta.headers.get('X-Quadro-Avisos');
+        if (sinal) document.dispatchEvent(new CustomEvent('ija:quadro-avisos', {detail: sinal}));
+        espera = intervalo;
+        aviso.hidden = true;
+      } catch {
+        if (consulta !== controle) return;
+        espera = Math.min(espera * 2, 30000);
+        aviso.textContent = 'Não foi possível atualizar o quadro. Tentando reconectar…';
+        aviso.hidden = false;
+      } finally {
+        clearTimeout(limite);
+        if (consulta === controle) {
+          consulta = null;
+          agendar(espera);
+        }
+      }
+    }
+
+    quadro.addEventListener('toggle', () => agendar(0), true);
+    quadro.addEventListener('dragend', () => agendar(0));
+    quadro.addEventListener('submit', () => {
+      saindo = true;
+      pausar();
+    });
+    document.addEventListener('visibilitychange', () => document.hidden ? pausar() : agendar(0));
+    window.addEventListener('pagehide', pausar);
+    window.addEventListener('pageshow', event => {
+      if (event.persisted) {
+        saindo = false;
+        agendar(0);
+      }
+    });
+    window.addEventListener('online', () => agendar(0));
+    agendar(intervalo);
+  }
 })();

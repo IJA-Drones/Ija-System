@@ -6,7 +6,7 @@ from werkzeug.routing import BuildError
 
 from app import db
 from app.models import Notificacao
-from app.modules.agenda_notificacoes.service import can_view_all_notifications
+from app.modules.agenda_notificacoes.service import can_view_all_notifications, visible_board_notifications
 from app.modules.equipamentos.checklist_notificacoes import visible_checklist_notifications
 from app.modules.equipamentos.checklist_recuperacao import missing_unread_count_expression
 from app.modules.veiculos.service import count_limpeza_alertas_admin, count_limpeza_alertas_operacionais
@@ -50,6 +50,7 @@ def register_template_helpers(bp, *, shared_layout_blueprints=()):
                     Notificacao.lida_em.is_(None),
                     Notificacao.apagada_em.is_(None),
                     Notificacao.checklist_veiculo_id.is_(None) | visible_checklist_notifications(current_user),
+                    Notificacao.tarefa_equipe_id.is_(None) | visible_board_notifications(current_user),
                 )
 
                 if not can_view_all_notifications(current_user):

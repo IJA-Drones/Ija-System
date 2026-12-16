@@ -1,0 +1,66 @@
+{% import 'suporte_interno/_componentes.html' as ui %}
+{% set icones_etapas = {'a_fazer': 'circle', 'em_andamento': 'circle-half', 'em_revisao': 'eye', 'concluido': 'check-circle-fill'} %}
+  {% for etapa, tarefas in colunas.items() %}
+  <section class="sup-quadro-coluna" aria-labelledby="etapa-{{ etapa }}" data-etapa="{{ etapa }}">
+    <header class="sup-quadro-coluna-topo">
+      <h2 id="etapa-{{ etapa }}">{{ ui.icon(icones_etapas[etapa]) }} {{ ETAPAS_QUADRO[etapa] }}</h2>
+      <span class="sup-quadro-contagem" aria-label="{{ tarefas|length }} {{ 'tarefa' if tarefas|length == 1 else 'tarefas' }}">{{ tarefas|length }}</span>
+    </header>
+    {% if tarefas %}
+    <ul class="sup-quadro-lista">
+      {% for item in tarefas %}
+      {% set movimentos = transicoes(item, current_user) %}
+      <li class="sup-quadro-cartao" id="tarefa-{{ item.id }}" tabindex="-1" {% if movimentos %}data-cartao-movivel draggable="true"{% endif %}>
+        <div class="sup-quadro-metadados">
+          <span class="sup-id">#{{ item.id }}</span>
+          <span class="sup-quadro-prioridade" data-priority="{{ item.prioridade }}">{{ ui.icon('flag-fill') }}<span class="visually-hidden">Prioridade </span>{{ PRIORIDADES_QUADRO[item.prioridade] }}</span>
+        </div>
+        <a class="sup-quadro-titulo" draggable="false" href="{{ url_for('suporte_interno.tarefa', tarefa_id=item.id) }}" aria-labelledby="titulo-{{ item.id }}">
+          <h3 id="titulo-{{ item.id }}">{{ item.titulo }}</h3>
+          <p class="sup-quadro-descricao">{{ item.descricao|truncate(200) }}</p>
+        </a>
+        <div class="sup-quadro-origem">
+          {% if item.chamado_id and is_dev %}
+          <a class="sup-canal sup-link" data-canal="chamado" draggable="false" href="{{ url_for('suporte_interno.detalhe', ticket_id=item.chamado_id) }}">{{ ui.icon('link-45deg') }} Chamado #{{ item.chamado_id }}</a>
+          {% elif item.chamado_id %}
+          <span class="sup-canal" data-canal="chamado">{{ ui.icon('link-45deg') }} Chamado #{{ item.chamado_id }}</span>
+          {% elif item.canal_origem %}
+          {{ ui.canal_tarefa(item.canal_origem, CANAIS_TAREFA) }}
+          {% else %}
+          <span class="sup-canal">{{ ui.icon('clipboard2') }} Tarefa interna</span>
+          {% endif %}
+        </div>
+        <footer class="sup-quadro-cartao-rodape">
+          {% if gerencia_quadro or item.status != 'concluido' %}
+          <details class="sup-quadro-atribuir" name="acao-tarefa">
+            <summary class="sup-quadro-responsavel" title="Escolher responsável" aria-label="Escolher responsável da tarefa #{{ item.id }} · {{ item.responsavel.nome_uvis if item.responsavel else 'Sem responsável' }}">
+              {{ ui.pessoa(item.responsavel) }} {{ ui.icon('chevron-down') }}
+            </summary>
+            {{ ui.atribuir(item, equipe, gerencia_quadro, current_user.id, suporte_csrf, filtros) }}
+          </details>
+          {% else %}
+          <span class="sup-quadro-responsavel">{{ ui.pessoa(item.responsavel) }}</span>
+          {% endif %}
+          {% if movimentos %}
+          <details class="sup-quadro-mover" name="acao-tarefa">
+            <summary aria-label="Mover tarefa #{{ item.id }}">Mover {{ ui.icon('chevron-down') }}</summary>
+            <form class="form-no-loading" method="post" action="{{ url_for('suporte_interno.mover_tarefa', tarefa_id=item.id, **filtros) }}">
+              {{ ui.csrf(suporte_csrf) }}
+              <input type="hidden" name="versao" value="{{ item.versao }}">
+              {% for destino in movimentos %}
+              <button type="submit" name="status" value="{{ destino }}">{{ ui.icon(icones_etapas[destino]) }} {{ ETAPAS_QUADRO[destino] }}</button>
+              {% endfor %}
+            </form>
+          </details>
+          {% endif %}
+        </footer>
+      </li>
+      {% endfor %}
+    </ul>
+    {% elif etapa == 'a_fazer' and not filtros_ativos %}
+    <a class="sup-quadro-vazio" href="{{ url_for('suporte_interno.nova_tarefa') }}">{{ ui.icon('plus-lg') }} Adicionar tarefa</a>
+    {% else %}
+    <p class="sup-quadro-vazio">{{ ui.icon('inbox') }} Nenhuma tarefa nesta etapa</p>
+    {% endif %}
+  </section>
+  {% endfor %}

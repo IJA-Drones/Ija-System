@@ -24,6 +24,7 @@ from app.shared.password_policy import validate_password
 TI_MANAGER_USER_TYPE = "gestor_ti"
 ADMIN_USER_TYPES = (
     DEV_USER_TYPE,
+    Usuario.PERFIL_ESTAGIARIO_DEV,
     DIRECTOR_USER_TYPE,
     "admin",
     "operario",
@@ -45,6 +46,8 @@ LEGACY_COVISA_REGIAO = "COVISA"
 
 def normalize_admin_user_type(tipo_usuario: str | None) -> str:
     tipo_normalizado = (tipo_usuario or "").strip().lower()
+    if tipo_normalizado == Usuario.PERFIL_ESTAGIARIO_DEV:
+        return DEV_USER_TYPE
     if tipo_normalizado == "covisa":
         return LEGACY_COVISA_USER_TYPE
     if tipo_normalizado in VEICULOS_SUPERVISOR_USER_TYPES:
@@ -115,7 +118,7 @@ def can_manage_admin_user(actor, usuario) -> bool:
 def get_admin_user_type_form_value(usuario) -> str:
     if is_legacy_covisa_user(usuario):
         return "covisa"
-    tipo = (getattr(usuario, "tipo_usuario", None) or "").strip().lower()
+    tipo = (usuario.tipo_perfil or "").strip().lower()
     return "sup_veiculos" if tipo in VEICULOS_SUPERVISOR_USER_TYPES else tipo
 
 
@@ -164,6 +167,8 @@ def build_admin_users_query(q: str, tipo: str):
             )
         elif tipo in VEICULOS_SUPERVISOR_USER_TYPES:
             query = query.filter(Usuario.tipo_usuario.in_(VEICULOS_SUPERVISOR_USER_TYPES))
+        elif tipo in {DEV_USER_TYPE, Usuario.PERFIL_ESTAGIARIO_DEV}:
+            query = query.filter(Usuario.tipo_perfil == tipo)
         else:
             query = query.filter(Usuario.tipo_usuario == tipo)
 

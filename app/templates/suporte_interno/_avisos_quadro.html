@@ -1,0 +1,15 @@
+<script type="application/json" id="quadro-avisos-config"
+        data-url="{{ url_for('suporte_interno.avisos_quadro') }}"
+        data-notificacoes="{{ notif_count|default(0) }}">{{ avisos_do_quadro()|tojson }}</script>
+<div role="status" aria-live="polite" aria-atomic="true">
+  <div class="quadro-aviso" data-quadro-aviso hidden>
+    <a data-quadro-abrir class="quadro-aviso-link">
+      <span class="quadro-aviso-origem"><i class="bi bi-kanban-fill" aria-hidden="true"></i> Quadro da equipe</span>
+      <strong data-quadro-titulo></strong>
+      <span data-quadro-mensagem></span>
+      <span class="quadro-aviso-acao">Abrir tarefa <i class="bi bi-arrow-right" aria-hidden="true"></i></span>
+    </a>
+    <button type="button" aria-label="Fechar notificação"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
+  </div>
+</div>
+<script defer src="{{ url_for('static', filename='js/quadro-avisos.js', v='20261216') }}"></script>

@@ -10,6 +10,7 @@ from app.modules.gestao_ti.permissions import route_options
 # A profile supplies a destination only when no page can be identified.
 _PROFILE_ROOMS = {
     "dev": "tech",
+    "estagiario_dev": "tech",
     "gestor_ti": "tech",
     "diretor": "operations",
     "admin": "admin",
@@ -169,6 +170,10 @@ _SCREEN_ROOMS = {
     "suporte_interno.novo": "support",
     "suporte_interno.detalhe": "support",
     "suporte_interno.fila": "support",
+    "suporte_interno.quadro": "support",
+    "suporte_interno.tarefa": "support",
+    "suporte_interno.nova_tarefa": "support",
+    "suporte_interno.nova_tarefa_vinculada": "support",
 }
 
 # Some GETs share a page's permission but return data or media instead of a screen.

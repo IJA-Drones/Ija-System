@@ -1,0 +1,19 @@
+{% import 'suporte_interno/_componentes.html' as ui %}
+{% if is_dev %}
+{% set contadores = suporte_interno_contadores() %}
+<nav class="sup-tabs" aria-label="Suporte e melhorias">
+  <a href="{{ url_for('suporte_interno.index') }}" {% if modo == 'meus' %}aria-current="page"{% endif %}>
+    {{ ui.icon('person') }} Meus chamados
+    {% if contadores.atualizacoes %}<span class="sup-unread">{{ contadores.atualizacoes }}<span class="visually-hidden"> {{ 'atualização não lida' if contadores.atualizacoes == 1 else 'atualizações não lidas' }}</span></span>{% endif %}
+  </a>
+  <a href="{{ url_for('suporte_interno.fila') }}" {% if modo == 'fila' %}aria-current="page"{% endif %}>
+    {{ ui.icon('inboxes') }} Fila de triagem
+    {% if contadores.triagem %}<span class="sup-unread">{{ contadores.triagem }}<span class="visually-hidden"> {{ 'chamado aguardando triagem' if contadores.triagem == 1 else 'chamados aguardando triagem' }}</span></span>{% endif %}
+  </a>
+  <a href="{{ url_for('suporte_interno.quadro') }}" {% if modo == 'quadro' %}aria-current="page"{% endif %}>
+    {{ ui.icon('kanban') }} Quadro da equipe
+    {% set pendentes = avisos_do_quadro().total %}
+    <span class="sup-unread" data-quadro-pendentes title="Notificações não lidas" {% if not pendentes %}hidden{% endif %}>{{ pendentes }}</span>
+  </a>
+</nav>
+{% endif %}

@@ -21,19 +21,7 @@
     <small>{{ ativos }} de 2 chamados ativos na sua conta</small>
   </div>
 </header>
-{% if is_dev %}
-{% set contadores = suporte_interno_contadores() %}
-<nav class="sup-tabs" aria-label="Área de atendimento">
-  <a href="{{ url_for('suporte_interno.index') }}" {% if not fila %}aria-current="page"{% endif %}>
-    {{ ui.icon('person') }} Meus chamados
-    {% if contadores.atualizacoes %}<span class="sup-unread">{{ contadores.atualizacoes }}<span class="visually-hidden"> {{ 'atualização não lida' if contadores.atualizacoes == 1 else 'atualizações não lidas' }}</span></span>{% endif %}
-  </a>
-  <a href="{{ url_for('suporte_interno.fila') }}" {% if fila %}aria-current="page"{% endif %}>
-    {{ ui.icon('inboxes') }} Fila de triagem
-    {% if contadores.triagem %}<span class="sup-unread">{{ contadores.triagem }}<span class="visually-hidden"> {{ 'chamado aguardando triagem' if contadores.triagem == 1 else 'chamados aguardando triagem' }}</span></span>{% endif %}
-  </a>
-</nav>
-{% endif %}
+{% include 'suporte_interno/_navegacao.html' %}
 <section class="sup-panel">
   <header class="sup-panel-heading">
     <div>

@@ -12,6 +12,7 @@ from sqlalchemy.orm import selectinload
 from app.extensions import db
 from app.shared.password_policy import password_input
 from app.models import Prefeitura, Usuario, Pilotos
+from app.modules.suporte_interno.service import can_manage_team_board
 from app.modules.usuarios.service import (
     build_admin_users_query,
     can_assign_director_role,
@@ -50,6 +51,20 @@ def _admin_only():
         flash("Acesso restrito.", "danger")
         return False
     return True
+
+
+def _pode_atribuir_perfil_estagio():
+    return can_manage_team_board(current_user) and can_manage_user_work_flags(current_user)
+
+
+def _validar_perfil_desenvolvimento(perfil, trabalha_oa, usuario=None):
+    if perfil not in {DEV_USER_TYPE, Usuario.PERFIL_ESTAGIARIO_DEV} or _pode_atribuir_perfil_estagio():
+        return
+    if perfil == Usuario.PERFIL_ESTAGIARIO_DEV and not (usuario and usuario.estagiario_dev):
+        abort(403)
+    if (perfil == DEV_USER_TYPE and trabalha_oa and not can_manage_team_board(usuario)
+            and not (usuario and usuario.id == current_user.id)):
+        abort(403)
 
 
 def _slugify_prefeitura(value: str) -> str:
@@ -111,6 +126,12 @@ def _prefeitura_dependency_labels(prefeitura):
 
 
 def register_routes(bp):
+    @bp.context_processor
+    def permissao_perfil_estagio():
+        if request.endpoint in {"main.admin_usuario_novo", "main.admin_usuario_editar"}:
+            return {"pode_atribuir_estagio": _pode_atribuir_perfil_estagio()}
+        return {}
+
     @bp.app_context_processor
     def inject_ti_manager_creation_access():
         return {"can_assign_ti_manager": can_assign_ti_manager_role(current_user)}
@@ -324,6 +345,7 @@ def register_routes(bp):
             login = (request.form.get("login") or "").strip()
             tipo_usuario_form = (request.form.get("tipo_usuario") or "").strip().lower()
             tipo_usuario = normalize_admin_user_type(tipo_usuario_form)
+            estagiario_dev = tipo_usuario_form == Usuario.PERFIL_ESTAGIARIO_DEV
             if not can_delegate_profile(current_user, tipo_usuario_form):
                 abort(403)
             regiao = normalize_admin_user_regiao(
@@ -340,7 +362,10 @@ def register_routes(bp):
                 abort(403)
             codigo_setor = (request.form.get("codigo_setor") or "").strip() or None
             can_manage_work_flags = can_manage_user_work_flags(current_user)
-            trabalha_oceano_azul = tipo_usuario == "manutencao" or (can_manage_work_flags and request.form.get("trabalha_oceano_azul") == "1")
+            trabalha_oceano_azul = estagiario_dev or tipo_usuario == "manutencao" or (
+                can_manage_work_flags and request.form.get("trabalha_oceano_azul") == "1"
+            )
+            _validar_perfil_desenvolvimento(tipo_usuario_form, trabalha_oceano_azul)
             trabalha_agro = can_manage_work_flags and request.form.get("trabalha_agro") == "1"
             suporte_operacional = request.form.get("suporte_operacional") == "1"
             suporte_tecnico = request.form.get("suporte_tecnico") == "1"
@@ -365,7 +390,7 @@ def register_routes(bp):
 
             if tipo_usuario_form == TI_MANAGER_USER_TYPE and not can_assign_ti_manager_role(current_user):
                 abort(403)
-            if tipo_usuario_form == DEV_USER_TYPE and not can_assign_dev_role(current_user):
+            if tipo_usuario == DEV_USER_TYPE and not can_assign_dev_role(current_user):
                 errors["tipo_usuario"] = "Apenas um desenvolvedor pode criar outra conta dev."
                 flash(errors["tipo_usuario"], "danger")
                 return render_template(
@@ -425,6 +450,7 @@ def register_routes(bp):
                 codigo_setor=codigo_setor,
                 login=login,
                 tipo_usuario=tipo_usuario,
+                estagiario_dev=estagiario_dev,
                 trabalha_oceano_azul=trabalha_oceano_azul,
                 trabalha_agro=trabalha_agro,
                 suporte_operacional=suporte_operacional,
@@ -522,17 +548,18 @@ def register_routes(bp):
                 tipo_usuario_form = get_admin_user_type_form_value(usuario)
             else:
                 tipo_usuario_form = (request.form.get("tipo_usuario") or "").strip().lower()
-                if normalize_admin_user_type(tipo_usuario_form) != usuario.tipo_usuario:
+                tipo_usuario = normalize_admin_user_type(tipo_usuario_form)
+                if tipo_usuario_form != get_admin_user_type_form_value(usuario):
                     require_permission(current_user, "sistema.usuarios.gerenciar")
                     if not can_delegate_profile(current_user, tipo_usuario_form):
                         abort(403)
-                if tipo_usuario_form == DEV_USER_TYPE and not can_assign_dev_role(current_user):
+                if tipo_usuario == DEV_USER_TYPE and not can_assign_dev_role(current_user):
                     abort(403)
                 if tipo_usuario_form == DIRECTOR_USER_TYPE and not can_assign_director_role(current_user):
                     abort(403)
                 if tipo_usuario_form == TI_MANAGER_USER_TYPE and not can_assign_ti_manager_role(current_user):
                     abort(403)
-                tipo_usuario = normalize_admin_user_type(tipo_usuario_form)
+            estagiario_dev = tipo_usuario_form == Usuario.PERFIL_ESTAGIARIO_DEV
             if tipo_usuario == CIOEST_USER_TYPE:
                 if not is_admin_global_user(current_user):
                     abort(403)
@@ -540,11 +567,12 @@ def register_routes(bp):
             if not can_access_prefeitura(current_user, prefeitura_id):
                 abort(403)
             trabalha_oceano_azul = (
-                True if tipo_usuario == "manutencao" else (
+                True if estagiario_dev or tipo_usuario == "manutencao" else (
                     request.form.get("trabalha_oceano_azul") == "1"
                     if can_manage_work_flags else bool(usuario.trabalha_oceano_azul)
                 )
             )
+            _validar_perfil_desenvolvimento(tipo_usuario_form, trabalha_oceano_azul, usuario)
             regiao = normalize_admin_user_regiao(
                 tipo_usuario_form,
                 (request.form.get("regiao") or "").strip() or None,
@@ -603,6 +631,7 @@ def register_routes(bp):
                 usuario.prefeituras_cioest = cioest_prefeituras
             usuario.codigo_setor = codigo_setor
             usuario.tipo_usuario = tipo_usuario
+            usuario.estagiario_dev = estagiario_dev
             if is_veiculos_supervisor(usuario):
                 usuario.codigo_setor = None
             usuario.trabalha_oceano_azul = trabalha_oceano_azul

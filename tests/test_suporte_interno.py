@@ -6,6 +6,7 @@ from io import BytesIO
 import json
 from threading import Barrier
 from types import SimpleNamespace
+from urllib.parse import parse_qs, urlsplit
 
 from PIL import Image
 from pypdf import PdfWriter
@@ -13,10 +14,10 @@ import pytest
 
 from app import create_app
 from app.extensions import db
-from app.models import AuditoriaUsuario, FeedbackTopico, Usuario
+from app.models import AuditoriaUsuario, FeedbackTopico, Notificacao, Usuario, UsuarioPresenca
 from app.modules.suporte_interno import azul, routes, service
 from app.modules.suporte_interno.models import (
-    ChamadoInterno, ChamadoInternoEvento, ChamadoInternoImagem, ChamadoInternoRelatorio,
+    ChamadoInterno, ChamadoInternoEvento, ChamadoInternoImagem, ChamadoInternoRelatorio, TarefaEquipe,
 )
 from app.shared import skybox
 from config import Config
@@ -88,6 +89,544 @@ def image_upload():
     Image.new("RGB", (16, 16), color="blue").save(file, format="PNG")
     file.seek(0)
     return file, "evidencia.png"
+
+
+@pytest.fixture
+def dev_intern(app):
+    dev = logged_in(app, 3)
+    form = {'nome': 'Iara Reis', 'login': 'iara-reis', 'tipo_usuario': 'estagiario_dev',
+            'senha': 'Cadastro!Teste-2026', 'senha2': 'Cadastro!Teste-2026', '_csrf_token': TOKEN}
+    assert dev.post('/admin/usuarios/novo', data=form).status_code == 302
+    with app.app_context():
+        user = Usuario.query.filter_by(login=form['login']).one()
+        assert (user.tipo_usuario, user.estagiario_dev, user.tipo_perfil) == ('dev', True, 'estagiario_dev')
+        assert user.trabalha_oceano_azul
+        user_id = user.id
+    intern = app.test_client()
+    with intern.session_transaction() as session:
+        session['_ija_csrf'] = TOKEN
+    login = intern.post('/login', data={'login': form['login'], 'senha': form['senha'], '_csrf_token': TOKEN})
+    assert login.status_code == 302 and urlsplit(login.location).path == '/dev'
+    with intern.session_transaction() as session:
+        token = session['_ija_csrf']
+    return intern, user_id, token, form
+
+
+def test_estagiario_dev_cadastro_gestao_e_permissoes(app, dev_intern):
+    from app.modules.auditoria.recorder import actor_snapshot
+    from app.modules.gestao_ti.service import save_configurations
+    from app.modules.gestao_ti.user_permissions import search_users
+
+    intern, user_id, token, form = dev_intern
+    admin, dev = logged_in(app, 2), logged_in(app, 3)
+    users = '/admin/usuarios'
+    edit = f'{users}/{user_id}/editar'
+    assert 'value="estagiario_dev"' in dev.get(users + '/novo').text
+    listed = dev.get(users + '?tipo=estagiario_dev').text
+    assert form['login'] in listed and 'teste-5' not in listed
+    assert '>Estagiário Dev</span>' in listed
+    assert 'title="Estagiário de Desenvolvimento de Hardware e Software"' in listed
+    assert form['login'] not in dev.get(users + '?tipo=dev').text
+    assert 'value="estagiario_dev" selected' in dev.get(edit).text
+    update = {'nome_uvis': 'Iara Reis Silva', 'login': form['login'],
+              'tipo_usuario': 'estagiario_dev', '_csrf_token': TOKEN}
+    assert dev.post(edit, data=update).status_code == 302
+    assert intern.post(edit, data={**update, 'tipo_usuario': 'dev', '_csrf_token': token}).status_code == 302
+    assert admin.get(edit).status_code == 403
+    assert admin.post(edit, data=update).status_code == 403
+    assert admin.post(users + '/1/editar', data={**update, 'login': 'teste-1'}).status_code == 403
+    denied = admin.post(users + '/novo', data={**form, 'login': 'outra-conta'})
+    assert denied.status_code in (200, 403)
+    assert intern.get('/dev').status_code == 200
+    assert intern.get('/central-ti?modo=perfis').status_code == 200
+    app.config['CENTRAL_TI_USER_PERMISSIONS_ENABLED'] = True
+    with app.app_context():
+        assert Usuario.query.filter_by(login='outra-conta').first() is None
+        user = db.session.get(Usuario, user_id)
+        assert user.nome_uvis == update['nome_uvis'] and user.tipo_perfil == 'estagiario_dev'
+        assert user.trabalha_oceano_azul
+        assert actor_snapshot(user)['tipo_usuario'] == 'estagiario_dev'
+        directory = search_users(db.session.get(Usuario, 3), profile='estagiario_dev')
+        assert [(row['id'], row['role_label']) for row in directory['users']] == [(user_id, 'Estagiário Dev')]
+        save_configurations(db.session.get(Usuario, 3), {'profiles': [
+            {'id': 'dev', 'version': 0, 'areas': [], 'permissions': []},
+        ]})
+    assert intern.get('/dev').status_code == dev.get('/dev').status_code == 403
+
+
+def test_quadro_acesso_por_perfil_sem_concessao_manual(app, dev_intern):
+    intern, intern_id, intern_token, _ = dev_intern
+    with app.app_context():
+        director = Usuario(nome_uvis='Rui Melo', login='diretor', senha_hash='unused',
+                           tipo_usuario='diretor', trabalha_oceano_azul=True)
+        external = Usuario(nome_uvis='Lia Melo', login='estagio-externo', senha_hash='unused',
+                           tipo_usuario='dev', estagiario_dev=True, trabalha_oceano_azul=False)
+        db.session.add_all([director, external])
+        db.session.commit()
+        director_id, external_id = director.id, external.id
+    dev = logged_in(app, 3)
+    create, edit = '/admin/usuarios/novo', '/admin/usuarios/1/editar'
+    new_user = {'nome': 'Clara Maia', 'login': 'clara-maia', 'tipo_usuario': 'operario',
+                'trabalha_oceano_azul': '1', 'senha': 'Cadastro!Teste-2026', 'senha2': 'Cadastro!Teste-2026'}
+    update = {'nome_uvis': 'Ana Costa Silva', 'login': 'teste-1', 'tipo_usuario': 'operario',
+              'trabalha_oceano_azul': '1'}
+    editors = [dev, intern, logged_in(app, 2), logged_in(app, 4), logged_in(app, director_id)]
+    for path, data in ((create, new_user), (edit, update)):
+        for actor in editors:
+            page = actor.get(path)
+            assert page.status_code == 200
+            assert 'Acesso ao Quadro da equipe' not in page.text and 'participa_quadro_equipe' not in page.text
+        for profile in ('estagiario_dev', 'dev'):
+            assert intern.post(path, data={**data, 'tipo_usuario': profile, '_csrf_token': intern_token}).status_code == 403
+        legacy = {**data, 'participa_quadro_equipe': '1', '_csrf_token': TOKEN}
+        assert dev.post(path, data=legacy).status_code == 302
+    with app.app_context():
+        created = Usuario.query.filter_by(login=new_user['login']).one()
+        edited = db.session.get(Usuario, 1)
+        assert edited.nome_uvis == update['nome_uvis']
+        for user in (created, edited):
+            assert user.trabalha_oceano_azul and user.tipo_perfil == 'operario'
+            assert not service.is_dev(user)
+        assert {row.id for row in service.eligible_devs()} == {3, 5, intern_id}
+
+    board = BASE + '/quadro'
+    assert dev.get(board).status_code == intern.get(board).status_code == 200
+    task_form = {'titulo': 'Conferir planilha', 'descricao': 'Checar os valores.',
+                 'prioridade': 'medium', '_csrf_token': TOKEN}
+    response = dev.post(board + '/tarefas/nova', data=task_form)
+    assert response.status_code == 303
+    task = response.location
+    for user_id in (1, 2, 4, director_id, external_id):
+        assert logged_in(app, user_id).get(board).status_code == 403
+        assert dev.post(board + '/tarefas/nova', data={**task_form, 'responsavel_id': user_id}).status_code == 422
+        assert dev.post(task + '/responsavel', data={
+            'versao': '1', 'responsavel_id': user_id, '_csrf_token': TOKEN,
+        }).status_code == 422
+    with app.app_context():
+        assert TarefaEquipe.query.one().responsavel_id is None
+
+
+def test_estagiario_dev_faz_triagem_mas_segue_regras_do_quadro(app, dev_intern):
+    intern, user_id, token, _ = dev_intern
+    member, dev = logged_in(app, 1), logged_in(app, 3)
+    board = BASE + '/quadro'
+    ticket = open_ticket(member, 'Relatório em branco').location
+    assert ticket in intern.get(BASE + '/fila').text
+    assert triage(app, intern, ticket, status='em_andamento', estimativa_dias=1,
+                  responsavel_id=user_id, _csrf_token=token).status_code == 303
+    create = ticket + '/tarefas/nova'
+    assert create in intern.get(ticket).text
+    creation = intern.get(create)
+    assert creation.status_code == 200 and 'name="prioridade"' not in creation.text
+    form = {'titulo': 'Testar exportação', 'descricao': 'Conferir as linhas.', 'prioridade': 'high'}
+    created = intern.post(create, data={**form, '_csrf_token': token})
+    assert created.status_code == 303
+    task = created.location
+    assert task in intern.get(board + '?minhas=1').text
+    assert ticket in intern.get(task).text
+    assert task in intern.get(ticket).text
+    with app.app_context():
+        linked = TarefaEquipe.query.one()
+        assert linked.chamado_id == ChamadoInterno.query.one().id
+        assert (linked.responsavel_id, linked.prioridade) == (user_id, 'medium')
+    move = task + '/mover'
+    for version, status in enumerate(('em_andamento', 'em_revisao'), start=1):
+        assert intern.post(move, data={'versao': version, 'status': status, '_csrf_token': token}).status_code == 303
+    approve = {'versao': '3', 'status': 'concluido', '_csrf_token': token}
+    assert intern.post(move, data=approve).status_code == 422
+    assert intern.post(task, data=approve).status_code == 422
+    assert dev.post(move, data={**approve, '_csrf_token': TOKEN}).status_code == 303
+
+    other = open_ticket(member, 'Falha no filtro').location
+    other_create = other + '/tarefas/nova'
+    hidden = dev.post(other_create, data={
+        **form, 'titulo': 'Tarefa da Ester', 'responsavel_id': '5', '_csrf_token': TOKEN,
+    }).location
+    available = dev.post(board + '/tarefas/nova', data={**form, '_csrf_token': TOKEN}).location
+    page = intern.get(board).text
+    assert available in page and hidden not in page
+    assert intern.get(hidden).status_code == 404
+    detail = intern.get(other)
+    assert detail.status_code == 200 and hidden not in detail.text and 'Tarefa da Ester' not in detail.text
+    for response in (intern.get(other_create), intern.post(other_create, data={**form, '_csrf_token': token})):
+        assert response.location != hidden and 'Tarefa da Ester' not in response.text
+    assert intern.post(available + '/responsavel', data={
+        'versao': '1', 'responsavel_id': user_id, '_csrf_token': token,
+    }).status_code == 303
+    assert available in intern.get(board + '?minhas=1').text
+
+
+def test_quadro_atribuicao_entrega_revisao_e_acesso_limitado(app):
+    dev, intern, admin = [logged_in(app, i) for i in (3, 1, 2)]
+    board = BASE + '/quadro'
+    user_edit = '/admin/usuarios/1/editar'
+    user_form = {
+        'nome_uvis': 'Ana Costa', 'login': 'teste-1', 'tipo_usuario': 'estagiario_dev',
+        'trabalha_oceano_azul': '1', '_csrf_token': TOKEN,
+    }
+    assert intern.get(board).status_code == 403
+    assert 'Quadro da equipe' not in intern.get(BASE + '/').text
+    assert dev.post(user_edit, data=user_form).status_code == 302
+    assert f'href="{board}"' in intern.get(BASE + '/').text
+    assert intern.get(BASE + '/fila').status_code == 200
+    assert admin.get(board).status_code == 403
+    assert logged_in(app, 4).get(board).status_code == 403
+
+    create = board + '/tarefas/nova'
+    data = {'titulo': 'Guia para estagiários', 'descricao': 'Documente o ambiente local.', 'criterios': 'Rode os testes.',
+            'prioridade': 'medium', 'responsavel_id': '1', '_csrf_token': TOKEN}
+    assert admin.post(create, data=data).status_code == 403
+    assert create in intern.get(board).text
+    new_form = intern.get(create).text
+    assert 'Responsável' in new_form
+    assert all(label in new_form for label in ('Origem da demanda', 'WhatsApp', 'E-mail', 'Ligação', 'Outro'))
+    assert intern.post(create, data={**data, 'canal_origem': 'invalido'}).status_code == 422
+    for invalid in ('', '2'):
+        assert intern.post(create, data={**data, 'responsavel_id': invalid}).status_code == 422
+    external = intern.post(create, data={'titulo': 'Demanda recebida por e-mail', 'descricao': data['descricao'],
+                                         'prioridade': 'high', 'chamado_id': '1', 'canal_origem': 'email',
+                                         '_csrf_token': TOKEN})
+    assert external.status_code == 303
+    intern_board = intern.get(board).text
+    assert external.location in intern_board
+    assert 'class="sup-canal" data-canal="email"' in intern_board
+    assert external.location in dev.get(board).text
+    assert external.location in intern.get(board + '?canal=email').text
+    assert external.location not in intern.get(board + '?canal=ligacao').text
+    with app.app_context():
+        record = TarefaEquipe.query.filter_by(titulo='Demanda recebida por e-mail').one()
+        assert (record.status, record.responsavel_id, record.prioridade, record.chamado_id) == ('a_fazer', 1, 'medium', None)
+        assert record.canal_origem == 'email'
+    assert intern.post(external.location, data={
+        'canal_origem': 'ligacao', 'versao': '1', '_csrf_token': TOKEN,
+    }).status_code == 303
+    moved = intern.post(external.location + '/mover?canal=ligacao', data={
+        'status': 'em_andamento', 'versao': '2', '_csrf_token': TOKEN,
+    })
+    assert moved.status_code == 303 and '?canal=ligacao#tarefa-' in moved.location
+    assert external.location in dev.get(board + '?canal=ligacao').text
+    assert dev.post(create, data={**data, 'responsavel_id': '4'}).status_code == 422
+    response = dev.post(create, data=data)
+    assert response.status_code == 303
+    task = response.location
+    assert dev.post(create, data={**data, 'titulo': 'Tarefa de outra pessoa', 'responsavel_id': '5'}).status_code == 303
+    assert 'Tarefa de outra pessoa' not in intern.get(board).text
+    assert 'Guia para estagiários' in intern.get(board + '?origem=internas').text
+    assert 'Guia para estagiários' not in dev.get(board + '?minhas=1').text
+    assert 'Rode os testes.' in intern.get(task).text
+    assert admin.get(task).status_code == 403
+
+    move = task + '/mover'
+    assert intern.post(move, data={'status': 'em_andamento', 'versao': '1'}).status_code == 403
+    assert dev.post(move, data={'status': 'concluido', 'versao': '1', '_csrf_token': TOKEN}).status_code == 422
+    assert intern.post(move, data={'status': 'em_andamento', 'versao': '1', '_csrf_token': TOKEN}).status_code == 303
+    entrega = {'entrega': 'Testei em ambiente local.', 'link_pr': 'https://example.com/pull/42',
+               'versao': '2', 'status': 'em_revisao', '_csrf_token': TOKEN}
+    assert intern.post(task, data={**entrega, 'link_pr': 'javascript:alert(1)'}).status_code == 422
+    assert intern.post(task, data={**entrega, 'responsavel_id': '2'}).status_code == 422
+    assert intern.post(task, data={**entrega, 'titulo': 'Título alterado', 'canal_origem': 'outro'}).status_code == 303
+    assert 'Testei em ambiente local.' in dev.get(task).text
+    assert 'Guia para estagiários' in dev.get(task).text
+    assert 'Revisão aprovada' not in dev.get(task).text
+    assert intern.post(move, data={'status': 'concluido', 'versao': '3', '_csrf_token': TOKEN}).status_code == 422
+    assert dev.post(move, data={'status': 'concluido', 'versao': '2', '_csrf_token': TOKEN}).status_code == 409
+    assert dev.post(move, data={'status': 'concluido', 'versao': '3', '_csrf_token': TOKEN}).status_code == 303
+    assert 'Revisão aprovada' in intern.get(task).text
+    assert intern.post(task + '/responsavel', data={
+        'versao': '4', 'responsavel_id': '3', '_csrf_token': TOKEN,
+    }).status_code == 403
+    with app.app_context():
+        record = db.session.get(TarefaEquipe, int(task.rsplit('/', 1)[1]))
+        assert (record.status, record.responsavel_id, record.revisado_por_id) == ('concluido', 1, 3)
+        assert record.canal_origem is None
+    assert dev.post(user_edit, data={**user_form, 'tipo_usuario': 'operario'}).status_code == 302
+    assert intern.get(BASE + '/').status_code == 200
+    assert intern.get(board).status_code == 403
+    assert intern.get(task).status_code == 403
+    with app.app_context():
+        assert 1 not in {member.id for member in service.eligible_devs()}
+
+
+@pytest.fixture
+def board_members(app):
+    with app.app_context():
+        for user_id in (1, 2):
+            user = db.session.get(Usuario, user_id)
+            user.tipo_usuario = 'dev'
+            user.estagiario_dev = True
+        db.session.commit()
+    return [logged_in(app, i) for i in (1, 2, 3)]
+
+
+def test_quadro_avisos_de_atribuicao_sao_privados_e_abrem_o_cartao(app, board_members):
+    owner, peer, dev = board_members
+    board = BASE + '/quadro'
+    notices = board + '/avisos'
+    filtered = board + '/atualizacoes?origem=chamados'
+    etag = owner.get(filtered).headers['ETag']
+    task = dev.post(board + '/tarefas/nova', data={
+        'titulo': 'Revisar planilha', 'descricao': 'Checar fórmulas.', 'prioridade': 'medium',
+        'responsavel_id': '1', '_csrf_token': TOKEN,
+    }).location
+    with app.app_context():
+        notice = Notificacao.query.filter_by(tarefa_equipe_id=TarefaEquipe.query.one().id).one()
+        assert (notice.usuario_id, notice.evento_quadro, notice.link) == (1, 'atribuicao', task)
+        read = f'/notificacoes/{notice.id}/ler'
+        expected = {'id': notice.id, 'titulo': notice.titulo, 'mensagem': notice.mensagem, 'url': read}
+    assert read in owner.get('/notificacoes').text
+    for other in (peer, dev):
+        center = other.get('/notificacoes')
+        assert center.status_code == 200 and read not in center.text
+        assert other.get(read).status_code == 404
+        assert other.get(notices).json['total'] == 0
+    assert dev.post('/notificacoes/limpar', data={'_csrf_token': TOKEN}).status_code == 302
+    assert owner.head(task).status_code == 200
+    unread = owner.get(notices)
+    assert unread.status_code == 200 and unread.cache_control.no_store
+    assert unread.json['total'] == 1 and unread.json['ultimo'] == expected
+    # O filtro de chamados não exibe a nova tarefa interna, mas ela deve gerar um aviso.
+    unchanged = owner.get(filtered, headers={'If-None-Match': etag})
+    assert unchanged.status_code == 304
+    assert unchanged.headers['X-Quadro-Avisos'] == f"1:{expected['id']}"
+    assert owner.get(task).status_code == 200
+    seen = owner.get(notices).json
+    assert seen['total'] == 0 and seen['ultimo'] is None
+    assert owner.get(filtered, headers={'If-None-Match': etag}).headers['X-Quadro-Avisos'] == '0:0'
+
+    assert owner.post(task + '/responsavel', data={
+        'versao': '1', 'responsavel_id': '2', '_csrf_token': TOKEN,
+    }).status_code == 303
+    assert owner.get(read).status_code == 404
+    received = peer.get(notices).json
+    assert received['total'] == 1
+    opened = peer.get(received['ultimo']['url'])
+    assert opened.status_code == 302 and opened.location == task
+    assert peer.get(notices).json['total'] == 0
+    with app.app_context():
+        db.session.get(Usuario, 2).trabalha_oceano_azul = False
+        db.session.commit()
+    assert peer.get(received['ultimo']['url']).status_code == 404
+    assert peer.get(notices).status_code == 403
+
+
+def test_quadro_avisa_gestores_a_cada_envio_para_revisao_sem_duplicar(app, board_members):
+    intern, peer, dev = board_members
+    other_dev = logged_in(app, 5)
+    board = BASE + '/quadro'
+    notices = board + '/avisos'
+    assert logged_in(app, 4).get(notices).status_code == 403
+    task = intern.post(board + '/tarefas/nova', data={
+        'titulo': 'Testar exportação', 'descricao': 'Verificar o arquivo.', '_csrf_token': TOKEN,
+    }).location
+    move = task + '/mover'
+    assert intern.post(move, data={'versao': '1', 'status': 'em_andamento', '_csrf_token': TOKEN}).status_code == 303
+    delivery = {'versao': '2', 'status': 'em_revisao', 'entrega': 'Arquivo validado.', '_csrf_token': TOKEN}
+    assert intern.post(task, data=delivery).status_code == 303
+    assert intern.post(task, data=delivery).status_code == 409
+    assert intern.post(task, data={'versao': '3', 'entrega': 'Teste repetido.', '_csrf_token': TOKEN}).status_code == 303
+    with app.app_context():
+        notices_for_task = Notificacao.query.filter_by(tarefa_equipe_id=TarefaEquipe.query.one().id).all()
+        assert sorted((n.usuario_id, n.evento_quadro) for n in notices_for_task) == [(3, 'revisao'), (5, 'revisao')]
+    for client in (intern, peer):
+        assert client.get(notices).json['total'] == 0
+    for manager in (dev, other_dev):
+        assert manager.get(notices).json['total'] == 1
+        assert manager.get(task).status_code == 200
+        assert manager.get(notices).json['total'] == 0
+    for version, status in ((4, 'em_andamento'), (5, 'em_revisao')):
+        assert dev.post(move, data={'versao': version, 'status': status, '_csrf_token': TOKEN}).status_code == 303
+    assert dev.get(notices).json['total'] == 0
+    assert other_dev.get(notices).json['total'] == 1
+
+
+def test_quadro_consulta_automatica_nao_simula_atividade(app):
+    dev = logged_in(app, 3)
+    updates = BASE + '/quadro/atualizacoes'
+    response = dev.get(updates)
+    assert response.status_code == 200
+    assert dev.get(updates, headers={'If-None-Match': response.headers['ETag']}).status_code == 304
+    assert dev.get(BASE + '/quadro/avisos').status_code == 200
+    with app.app_context():
+        assert not UsuarioPresenca.query.filter_by(usuario_id=3).first()
+        assert not AuditoriaUsuario.query.filter_by(path=updates).first()
+        assert not AuditoriaUsuario.query.filter_by(path=BASE + '/quadro/avisos').first()
+    assert logged_in(app, 1).get(updates).status_code == 403
+    assert logged_in(app, 2).get(BASE + '/quadro/avisos').status_code == 403
+    with app.app_context():
+        assert AuditoriaUsuario.query.filter_by(path=updates, status_code=403).first()
+
+
+def test_quadro_atualizacoes_respeitam_escopo_filtros_e_transferencia(app, board_members):
+    owner, peer, dev = board_members
+    board = BASE + '/quadro'
+    updates = board + '/atualizacoes'
+    filters = '?origem=internas&canal=email&minhas=1'
+    task = dev.post(board + '/tarefas/nova', data={
+        'titulo': 'Revisar cadastro', 'descricao': 'Conferir contatos.', 'prioridade': 'medium',
+        'canal_origem': 'email', 'responsavel_id': '1', '_csrf_token': TOKEN,
+    }).location
+    initial = owner.get(updates + filters)
+    assert initial.status_code == 200 and initial.is_json
+    assert task in initial.json['colunas'] and '<progress' in initial.json['progresso']
+    assert '<html' not in (initial.json['colunas'] + initial.json['progresso']).lower()
+    assert initial.cache_control.private and initial.cache_control.no_store
+    etag = initial.headers['ETag']
+    assert etag.startswith('"') and etag.endswith('"')
+    assert f'data-revisao={etag}' in owner.get(board + filters).text
+    unchanged = owner.get(updates + filters, headers={'If-None-Match': etag})
+    assert unchanged.status_code == 304 and not unchanged.data and unchanged.headers['ETag'] == etag
+    for excluded in ('?origem=chamados', '?canal=whatsapp', '?minhas=sem'):
+        assert task not in owner.get(updates + excluded).json['colunas']
+    hidden = peer.get(updates)
+    assert task not in hidden.json['colunas']
+    previous = {'If-None-Match': hidden.headers['ETag']}
+    assert owner.post(task + '/mover', data={
+        'versao': '1', 'status': 'em_andamento', '_csrf_token': TOKEN,
+    }).status_code == 303
+    assert peer.get(updates, headers=previous).status_code == 304
+    assert owner.post(task + '/responsavel', data={
+        'versao': '2', 'responsavel_id': '2', '_csrf_token': TOKEN,
+    }).status_code == 303
+    sent = owner.get(updates + filters, headers={'If-None-Match': etag})
+    received = peer.get(updates, headers=previous)
+    assert sent.status_code == 200 and task not in sent.json['colunas']
+    assert received.status_code == 200 and task in received.json['colunas']
+    with app.app_context():
+        user = db.session.get(Usuario, 2)
+        user.tipo_usuario, user.estagiario_dev = 'operario', False
+        db.session.commit()
+    for denied in (peer, logged_in(app, 4)):
+        assert denied.get(updates, headers={'If-None-Match': received.headers['ETag']}).status_code == 403
+
+
+def test_quadro_atualizacoes_refletem_equipe_revisao_e_aprovacao(app, board_members):
+    intern, _, dev = board_members
+    board = BASE + '/quadro'
+    updates = board + '/atualizacoes'
+    task = dev.post(board + '/tarefas/nova', data={
+        'titulo': 'Testar importação', 'descricao': 'Validar dados.', 'prioridade': 'medium',
+        'responsavel_id': '1', '_csrf_token': TOKEN,
+    }).location
+    snapshot = dev.get(updates)
+    with app.app_context():
+        db.session.get(Usuario, 2).nome_uvis = 'Bia Almeida'
+        db.session.commit()
+    snapshot = dev.get(updates, headers={'If-None-Match': snapshot.headers['ETag']})
+    assert snapshot.status_code == 200 and 'Bia Almeida' in snapshot.json['colunas']
+    for version, stage in enumerate(('em_andamento', 'em_revisao'), start=1):
+        assert intern.post(task + '/mover', data={
+            'versao': version, 'status': stage, '_csrf_token': TOKEN,
+        }).status_code == 303
+        snapshot = dev.get(updates, headers={'If-None-Match': snapshot.headers['ETag']})
+        assert snapshot.status_code == 200
+        column = snapshot.json['colunas'].split(f'data-etapa="{stage}"', 1)[1].split('</section>', 1)[0]
+        assert task in column and f'name="versao" value="{version + 1}"' in column
+    review = intern.get(updates)
+    assert 'value="concluido"' in column and 'value="concluido"' not in review.json['colunas']
+    assert dev.post(task + '/mover', data={
+        'versao': '3', 'status': 'concluido', '_csrf_token': TOKEN,
+    }).status_code == 303
+    done = intern.get(updates, headers={'If-None-Match': review.headers['ETag']})
+    assert done.status_code == 200 and task in done.json['colunas'].split('data-etapa="concluido"', 1)[1]
+    assert 'value="1"' in done.json['progresso'] and task + '/mover' not in done.json['colunas']
+
+
+def test_quadro_transferencia_no_formulario_e_no_cartao(app, board_members):
+    creator, peer, dev = board_members
+    board = BASE + '/quadro'
+    form = {'titulo': 'Verificar planilha', 'descricao': 'Validar os totais.', 'canal_origem': 'email',
+            'responsavel_id': '2', '_csrf_token': TOKEN}
+    created = creator.post(board + '/tarefas/nova', data=form)
+    assert created.status_code == 303 and urlsplit(created.location).path == board
+    with app.app_context():
+        record = TarefaEquipe.query.one()
+        assert (record.criado_por_id, record.responsavel_id) == (1, 2)
+        task = f'{board}/tarefas/{record.id}'
+    assign = task + '/responsavel'
+    assert creator.get(task).status_code == 404
+    assert assign in peer.get(board).text
+    assert 'Responsável' in peer.get(task).text
+    delivery = {'entrega': 'Totais conferidos.', 'link_pr': 'https://example.com/pull/5',
+                'versao': '1', 'status': 'em_andamento', '_csrf_token': TOKEN}
+    assert peer.post(task, data=delivery).status_code == 303
+    change = {'versao': '2', 'responsavel_id': '1', '_csrf_token': TOKEN}
+    assert creator.post(assign, data=change).status_code == 404
+    assert peer.post(assign, data={**change, '_csrf_token': ''}).status_code == 403
+    assert peer.post(assign, data={**change, 'versao': '1'}).status_code == 409
+    for invalid in ('', '4', '999'):
+        assert peer.post(assign, data={**change, 'responsavel_id': invalid}).status_code == 422
+    transfer = peer.post(assign + '?origem=internas&canal=email', data=change)
+    assert transfer.status_code == 303 and urlsplit(transfer.location).path == board
+    assert parse_qs(urlsplit(transfer.location).query) == {'origem': ['internas'], 'canal': ['email']}
+    assert peer.get(task).status_code == 404
+    assert task in creator.get(board).text
+    with app.app_context():
+        record = TarefaEquipe.query.one()
+        assert (record.responsavel_id, record.status) == (1, 'em_andamento')
+        assert (record.entrega, record.link_pr) == (delivery['entrega'], delivery['link_pr'])
+    edited = creator.post(task, data={**delivery, 'status': '', 'versao': '3', 'responsavel_id': '3'})
+    assert edited.status_code == 303 and urlsplit(edited.location).path == board
+    assert creator.get(task).status_code == 404
+    assert task in dev.get(board + '?minhas=1').text
+    assert dev.post(assign, data={**change, 'versao': '4', 'responsavel_id': ''}).status_code == 303
+    with app.app_context():
+        assert TarefaEquipe.query.one().responsavel_id is None
+
+
+@pytest.mark.parametrize('assignee_id', [1, 2])
+def test_quadro_estagiario_distribui_tarefa_sem_responsavel(app, board_members, assignee_id):
+    intern, peer, dev = board_members
+    board = BASE + '/quadro'
+    created = dev.post(board + '/tarefas/nova', data={
+        'titulo': 'Conferir relatório', 'descricao': 'Validar os dados de dezembro.',
+        'prioridade': 'medium', 'responsavel_id': '', '_csrf_token': TOKEN,
+    })
+    assert created.status_code == 303
+    task = created.location
+    assign = task + '/responsavel'
+    assert assign in intern.get(board).text
+    assert task not in intern.get(board + '?minhas=1').text
+    assert intern.get(task).status_code == 200
+    form = {'versao': '1', '_csrf_token': TOKEN}
+    assert intern.post(task, data={**form, 'entrega': 'Conferido.'}).status_code == 403
+    assert intern.post(task + '/mover', data={**form, 'status': 'em_andamento'}).status_code == 403
+    assert intern.post(assign, data={**form, 'responsavel_id': assignee_id}).status_code == 303
+    assignee, colleague = (intern, peer) if assignee_id == 1 else (peer, intern)
+    assert task in assignee.get(board + '?minhas=1').text
+    assert task not in colleague.get(board).text
+    assert colleague.get(task).status_code == 404
+    assert colleague.post(assign, data={**form, 'responsavel_id': '3'}).status_code == 404
+    with app.app_context():
+        record = TarefaEquipe.query.one()
+        assert (record.responsavel_id, record.status, record.entrega) == (assignee_id, 'a_fazer', '')
+        notices = Notificacao.query.filter_by(tarefa_equipe_id=record.id, evento_quadro='atribuicao').all()
+        assert [notice.usuario_id for notice in notices] == ([] if assignee_id == 1 else [2])
+
+
+def test_quadro_vinculo_com_chamado_fica_interno_e_nao_duplica(app):
+    member, dev = logged_in(app, 1), logged_in(app, 3)
+    path = open_ticket(member, 'Erro na exportação').location
+    create = path + '/tarefas/nova'
+    assert create in dev.get(path).text
+    assert member.get(create).status_code == 403
+    assert 'Criar tarefa vinculada' not in member.get(path).text
+    assert 'Erro na exportação' in dev.get(create).text
+    form = {'titulo': 'Investigar planilha', 'descricao': 'Registre o resultado do teste.',
+            'prioridade': 'high', 'canal_origem': 'whatsapp', '_csrf_token': TOKEN}
+    created = dev.post(create, data=form)
+    assert created.status_code == 303
+    task = created.location
+    assert dev.post(create, data=form).location == task
+    assert task in dev.get(path).text
+    assert path in dev.get(task).text
+    assert 'Investigar planilha' in dev.get(BASE + '/quadro?origem=chamados').text
+    assert 'Investigar planilha' not in member.get(path).text
+    with app.app_context():
+        linked = TarefaEquipe.query.one()
+        assert linked.chamado_id == int(path.rsplit('/', 1)[1]) and linked.canal_origem is None
+        ticket = ChamadoInterno.query.one()
+        assert ticket.status == 'em_analise'
+        assert not ticket.novidade
 
 
 def test_dev_priorities_precede_management_and_link_to_scoped_work(app):
@@ -317,7 +856,14 @@ def test_completion_report_is_private_and_notifies_requester(app, monkeypatch, u
 def test_two_slots_queue_order_and_planned_suggestions(app):
     member, dev = logged_in(app, 1), logged_in(app, 3)
     suggestion = open_ticket(member, "Adicionar filtro de equipe", "sugestao").location
+    task = {'titulo': 'Verificar filtro', 'descricao': 'Conferir a lista de equipes.',
+            'prioridade': 'medium', '_csrf_token': TOKEN}
+    assert dev.post(suggestion + '/tarefas/nova', data=task).status_code == 303
+    assert '1 de 2 chamados ativos' in member.get(BASE + '/').text
     bug = open_ticket(member, "Erro na tela de filtros").location
+    page = member.get(BASE + '/').text
+    assert '2 de 2 chamados ativos' in page and 'Limite atingido' in page
+    assert 'Quadro da equipe' not in page
     assert open_ticket(member, "Terceiro chamado").status_code == 409
     assert message(member, bug, "Complemento do relato.").status_code == 303
     assert triage(app, dev, suggestion, prioridade="high").status_code == 303

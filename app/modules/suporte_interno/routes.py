@@ -1,23 +1,27 @@
 """Abertura, acompanhamento e triagem dos chamados da Oceano Azul."""
 
+import hashlib
+import json
 import secrets
 from io import BytesIO
 from pathlib import Path
 
-from flask import Blueprint, abort, current_app, flash, g, jsonify, redirect, render_template, request, send_file, session, url_for
+from flask import Blueprint, abort, current_app, flash, g, jsonify, make_response, redirect, render_template, request, send_file, session, url_for
 from flask_login import current_user, login_required
+from markupsafe import escape
 from requests import RequestException
 from sqlalchemy import case, func, or_
 from sqlalchemy.orm import joinedload
 from werkzeug.wsgi import get_input_stream
 
 from app.core.errors import _render_error
+from app.models import Notificacao, Usuario
 from app.modules.configuracoes.service import MAX_IMAGE_BYTES, normalize_image
 from app.shared.csrf_security import CSRF_SESSION_KEY, csrf_token
 from app.shared.file_recovery import FileRecoveryError
 from app.shared.skybox import SkyboxError, SkyboxFileNotFoundError, stream_skybox_file
 from . import service
-from .models import ChamadoInterno, ChamadoInternoEvento, ChamadoInternoImagem, ChamadoInternoRelatorio
+from .models import ChamadoInterno, ChamadoInternoEvento, ChamadoInternoImagem, ChamadoInternoRelatorio, TarefaEquipe
 
 bp = Blueprint("suporte_interno", __name__, url_prefix="/suporte-interno")
 
@@ -84,6 +88,7 @@ def navegacao_suporte():
     return {
         "suporte_interno_disponivel": service.is_member(current_user),
         "suporte_interno_contadores": _contadores_sidebar,
+        "avisos_do_quadro": _avisos_quadro if service.is_dev(current_user) else None,
     }
 
 
@@ -91,6 +96,10 @@ def navegacao_suporte():
 def opcoes_chamado():
     return {
         "is_dev": service.is_dev(current_user),
+        "gerencia_quadro": service.can_manage_team_board(current_user),
+        "ETAPAS_QUADRO": service.ETAPAS_QUADRO,
+        "PRIORIDADES_QUADRO": service.PRIORIDADES_QUADRO,
+        "CANAIS_TAREFA": service.CANAIS_TAREFA,
         "CATEGORIAS": service.CATEGORIAS,
         "PRIORIDADES": service.PRIORIDADES,
         "STATUS": service.STATUS,
@@ -210,6 +219,7 @@ def novo():
 
 def _detalhe(ticket, *, erro=None, acao=None, conflito=False, analise=None):
     dev = service.is_dev(current_user)
+    vinculada, pode_vincular = _vinculo_quadro(ticket.id) if dev else (None, False)
     eventos = ChamadoInternoEvento.query.filter_by(chamado_id=ticket.id)
     if not dev:
         eventos = eventos.filter_by(interno=False)
@@ -222,6 +232,7 @@ def _detalhe(ticket, *, erro=None, acao=None, conflito=False, analise=None):
         "suporte_interno/detalhe.html", ticket=ticket, eventos=eventos.order_by(ChamadoInternoEvento.id).all(),
         is_owner=ticket.solicitante_id == current_user.id, devs=service.eligible_devs() if dev else [],
         erro=erro, acao=acao, conflito=conflito, form=request.form, analise=analise, relatorios=relatorios,
+        tarefa_vinculada=vinculada, pode_vincular=pode_vincular,
         transicoes=[ticket.status, *service.TRANSICOES.get(ticket.status, ())],
     )
 
@@ -338,3 +349,257 @@ def anexo(anexo_id):
         )
     imagem = query.first_or_404()
     return send_file(BytesIO(imagem.dados), mimetype=imagem.mimetype, download_name=imagem.nome)
+
+
+def _vinculo_quadro(ticket_id):
+    tarefa = _tarefas_visiveis().filter_by(chamado_id=ticket_id).first()
+    if tarefa:
+        return tarefa, False
+    # A triagem não deve revelar um cartão de outro integrante nem oferecer um segundo vínculo.
+    if not service.can_manage_team_board(current_user):
+        vinculo = TarefaEquipe.query.filter_by(chamado_id=ticket_id).with_entities(TarefaEquipe.id).first()
+        if vinculo:
+            return None, False
+    return None, True
+
+
+def _tarefas_visiveis():
+    if not service.is_dev(current_user):
+        abort(403)
+    query = TarefaEquipe.query
+    if not service.can_manage_team_board(current_user):
+        query = query.filter(or_(
+            TarefaEquipe.responsavel_id == current_user.id,
+            TarefaEquipe.responsavel_id.is_(None) & (TarefaEquipe.status != 'concluido'),
+        ))
+    return query
+
+
+def _revisao_quadro(tarefas, equipe, filtros, perfil):
+    # Uma transferência pode retirar a última tarefa visível sem alterar as demais.
+    itens = sorted((t.id, t.versao, t.responsavel_id, t.chamado_id) for t in tarefas)
+    estado = (perfil, filtros, [tuple(membro) for membro in equipe], itens)
+    return hashlib.sha256(json.dumps(estado).encode()).hexdigest()
+
+
+def _quadro(*, parcial=False, erro=None, codigo=200):
+    query = _tarefas_visiveis()
+    origem = request.args.get("origem", "")
+    canal = request.args.get("canal", "")
+    if canal not in service.CANAIS_TAREFA:
+        canal = ""
+    atribuicao = request.args.get("minhas", "")
+    if atribuicao == "1":
+        query = query.filter_by(responsavel_id=current_user.id)
+    elif atribuicao == "sem":
+        query = query.filter_by(responsavel_id=None)
+    else:
+        atribuicao = ""
+    if origem == "internas":
+        query = query.filter(TarefaEquipe.chamado_id.is_(None))
+    elif origem == "chamados":
+        query = query.filter(TarefaEquipe.chamado_id.is_not(None))
+    else:
+        origem = ""
+    if canal:
+        query = query.filter_by(canal_origem=canal)
+
+    filtros = {"origem": origem or None, "canal": canal or None, "minhas": atribuicao or None}
+    sessao = (current_user.id, service.can_manage_team_board(current_user), csrf_token(required=True))
+    perfil = hashlib.sha256(json.dumps(sessao).encode()).hexdigest()
+    equipe = service.eligible_devs()
+    if parcial and request.if_none_match:
+        # Na consulta periódica, evite carregar os textos e renderizar cartões sem mudanças.
+        versoes = query.with_entities(
+            TarefaEquipe.id, TarefaEquipe.versao, TarefaEquipe.responsavel_id, TarefaEquipe.chamado_id,
+        ).all()
+        revisao = _revisao_quadro(versoes, equipe, filtros, perfil)
+        if request.if_none_match.contains_weak(revisao):
+            return "", 304, {"ETag": f'"{revisao}"'}
+
+    tarefas = query.options(
+        joinedload(TarefaEquipe.responsavel).load_only(Usuario.nome_uvis).lazyload("*"),
+    ).order_by(
+        case({"high": 0, "medium": 1, "low": 2}, value=TarefaEquipe.prioridade),
+        TarefaEquipe.atualizado_em.desc(), TarefaEquipe.id.desc(),
+    ).all()
+    colunas = {etapa: [] for etapa in service.ETAPAS_QUADRO}
+    for tarefa in tarefas:
+        colunas[tarefa.status].append(tarefa)
+    # A versão devolvida corresponde às linhas efetivamente renderizadas, mesmo
+    # se outra pessoa gravou uma alteração entre as duas consultas.
+    revisao = _revisao_quadro(tarefas, equipe, filtros, perfil)
+    contexto = dict(colunas=colunas, equipe=equipe, transicoes=service.team_task_transitions,
+                    filtros=filtros, filtros_ativos=sum(bool(v) for v in filtros.values()))
+    if parcial:
+        resposta = jsonify(
+            colunas=render_template("suporte_interno/_quadro_colunas.html", **contexto),
+            progresso=render_template("suporte_interno/_quadro_progresso.html", **contexto),
+            perfil=perfil,
+        )
+        resposta.set_etag(revisao)
+        return resposta
+    return render_template(
+        "suporte_interno/quadro.html", **contexto, revisao=revisao, perfil=perfil, erro=erro,
+    ), codigo
+
+
+@bp.get("/quadro")
+def quadro():
+    return _quadro()
+
+
+@bp.get("/quadro/atualizacoes")
+def atualizacoes_quadro():
+    resposta = make_response(_quadro(parcial=True))
+    # Os avisos são pessoais e independem dos filtros do quadro. O sinal também
+    # acompanha um 304, por exemplo quando uma tarefa foi lida em outra aba.
+    total, ultimo = service.unread_board_notifications(current_user).with_entities(
+        func.count(Notificacao.id), func.max(Notificacao.id),
+    ).one()
+    resposta.headers["X-Quadro-Avisos"] = f"{total}:{ultimo or 0}"
+    return resposta
+
+
+def _avisos_quadro():
+    if "avisos_quadro" not in g:
+        aviso = service.unread_board_notifications(current_user).with_entities(
+            Notificacao.id, Notificacao.titulo, Notificacao.mensagem, func.count().over().label("total"),
+        ).order_by(Notificacao.id.desc()).first()
+        g.avisos_quadro = {
+            "usuario": current_user.id,
+            "total": aviso.total if aviso else 0,
+            "ultimo": {
+                "id": aviso.id, "titulo": aviso.titulo, "mensagem": aviso.mensagem,
+                "url": url_for("main.ler_notificacao", notif_id=aviso.id),
+            } if aviso else None,
+        }
+    return g.avisos_quadro
+
+
+@bp.get("/quadro/avisos")
+def avisos_quadro():
+    if not service.is_dev(current_user):
+        abort(403)
+    return jsonify(_avisos_quadro())
+
+
+def _voltar_quadro(item):
+    filtros = {campo: request.args[campo] for campo in ("origem", "canal", "minhas") if request.args.get(campo)}
+    visivel = service.can_manage_team_board(current_user) or item.responsavel_id == current_user.id
+    if filtros.get("minhas") == "1":
+        visivel = item.responsavel_id == current_user.id
+    elif filtros.get("minhas") == "sem":
+        visivel = item.responsavel_id is None
+    return redirect(url_for(".quadro", **filtros, _anchor=f"tarefa-{item.id}" if visivel else None), code=303)
+
+
+def _confirmar_atribuicao(item):
+    if item.responsavel:
+        flash(f"Tarefa #{item.id} atribuída a {escape(item.responsavel.nome_uvis)}.", "success")
+    else:
+        flash(f"Tarefa #{item.id} ficou sem responsável.", "success")
+    return _voltar_quadro(item)
+
+
+def _nova_tarefa(ticket=None):
+    if ticket:
+        existente, pode_vincular = _vinculo_quadro(ticket.id)
+        if existente:
+            return redirect(url_for(".tarefa", tarefa_id=existente.id), code=303)
+        if not pode_vincular:
+            abort(404)
+    form = {"titulo": ticket.titulo if ticket else "", "prioridade": ticket.prioridade if ticket else "medium"}
+    erro = None
+    codigo = 200
+    if request.method == "POST":
+        form = request.form
+        try:
+            criada = service.create_team_task(current_user, form, ticket=ticket)
+        except ValueError as exc:
+            erro = str(exc)
+            codigo = 409 if isinstance(exc, service.ConflictError) else 422
+        else:
+            if not service.can_manage_team_board(current_user) and criada.responsavel_id != current_user.id:
+                return _confirmar_atribuicao(criada)
+            flash("Tarefa criada no quadro.", "success")
+            return redirect(url_for(".tarefa", tarefa_id=criada.id), code=303)
+    return render_template(
+        "suporte_interno/tarefa.html", form=form, ticket=ticket, erro=erro,
+        equipe=service.eligible_devs(),
+        editavel=True, editar_canal=ticket is None, transicoes=(),
+    ), codigo
+
+
+@bp.route("/quadro/tarefas/nova", methods=["GET", "POST"])
+def nova_tarefa():
+    if not service.is_dev(current_user):
+        abort(403)
+    return _nova_tarefa()
+
+
+@bp.route("/chamados/<int:ticket_id>/tarefas/nova", methods=["GET", "POST"])
+def nova_tarefa_vinculada(ticket_id):
+    if not service.is_dev(current_user):
+        abort(403)
+    return _nova_tarefa(_chamado_visivel(ticket_id))
+
+
+@bp.route("/quadro/tarefas/<int:tarefa_id>", methods=["GET", "POST"])
+def tarefa(tarefa_id):
+    item = _tarefas_visiveis().filter_by(id=tarefa_id).first_or_404()
+    gerencia = service.can_manage_team_board(current_user)
+    if request.method == "GET":
+        service.read_task_notifications(item, current_user)
+    erro = form = None
+    codigo = 200
+    if request.method == "POST":
+        if not gerencia and (item.status == "concluido" or item.responsavel_id is None):
+            abort(403)
+        try:
+            service.update_team_task(item, current_user, request.form)
+        except service.ConflictError as exc:
+            erro, codigo = str(exc), 409
+        except ValueError as exc:
+            erro, codigo, form = str(exc), 422, request.form
+        else:
+            if not gerencia and item.responsavel_id != current_user.id:
+                return _confirmar_atribuicao(item)
+            flash("Tarefa atualizada.", "success")
+            return redirect(url_for(".tarefa", tarefa_id=item.id), code=303)
+        item = _tarefas_visiveis().filter_by(id=tarefa_id).first_or_404()
+    atribuivel = gerencia or item.status != "concluido"
+    editavel = gerencia or (atribuivel and item.responsavel_id == current_user.id)
+    return render_template(
+        "suporte_interno/tarefa.html", tarefa=item, form=form, erro=erro, editavel=editavel,
+        editar_canal=editavel and service.can_edit_task_channel(item, current_user),
+        equipe=service.eligible_devs() if atribuivel else [],
+        transicoes=service.team_task_transitions(item, current_user),
+    ), codigo
+
+
+def _acao_cartao(tarefa_id, acao):
+    item = _tarefas_visiveis().filter_by(id=tarefa_id).first_or_404()
+    if not service.can_manage_team_board(current_user):
+        if item.status == "concluido" or (item.responsavel_id is None and acao != "assign"):
+            abort(403)
+    try:
+        service.update_team_task(item, current_user, request.form, action=acao)
+    except service.ConflictError as exc:
+        return _quadro(erro=str(exc), codigo=409)
+    except ValueError as exc:
+        return _quadro(erro=str(exc), codigo=422)
+    if acao == "assign":
+        return _confirmar_atribuicao(item)
+    flash(f"Tarefa movida para {service.ETAPAS_QUADRO[item.status]}.", "success")
+    return _voltar_quadro(item)
+
+
+@bp.post("/quadro/tarefas/<int:tarefa_id>/mover")
+def mover_tarefa(tarefa_id):
+    return _acao_cartao(tarefa_id, "move")
+
+
+@bp.post("/quadro/tarefas/<int:tarefa_id>/responsavel")
+def atribuir_tarefa(tarefa_id):
+    return _acao_cartao(tarefa_id, "assign")

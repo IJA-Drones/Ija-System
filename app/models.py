@@ -173,6 +173,9 @@ class Usuario(UserMixin, db.Model):
     __tablename__ = "usuarios"
 
     TIPO_DEV = "dev"
+    PERFIL_ESTAGIARIO_DEV = "estagiario_dev"
+    ESTAGIARIO_DEV_LABEL = "Estagiário Dev"
+    ESTAGIARIO_DEV_DESCRICAO = "Estagiário de Desenvolvimento de Hardware e Software"
     TIPO_ADMIN = "admin"
     TIPO_UVIS = "uvis"
     TIPO_AGENTE_ENDEMIAS = "agente_endemias"
@@ -199,6 +202,8 @@ class Usuario(UserMixin, db.Model):
     # + incluir "equipe_uvis" e "regional"
     # tipos esperados: "dev", "admin", "uvis", "operario", "visualizador", "regional", "piloto", "equipe_uvis", "equipe_oceano", "supervisor_veiculos"
     tipo_usuario = db.Column(db.String(20), default="uvis", index=True)
+    # O estágio usa as permissões de dev. O Quadro da equipe distingue os dois perfis.
+    estagiario_dev = db.Column(db.Boolean, nullable=False, server_default=db.false(), default=False)
     trabalha_oceano_azul = db.Column(db.Boolean, nullable=False, default=False, index=True)
     trabalha_agro = db.Column(db.Boolean, nullable=False, default=False, index=True)
     suporte_operacional = db.Column(db.Boolean, nullable=False, default=False, index=True)
@@ -286,6 +291,19 @@ class Usuario(UserMixin, db.Model):
         back_populates="uvis_usuario",
         lazy="select",
     )
+
+    @hybrid_property
+    def tipo_perfil(self):
+        if self.tipo_usuario == self.TIPO_DEV and self.estagiario_dev:
+            return self.PERFIL_ESTAGIARIO_DEV
+        return self.tipo_usuario
+
+    @tipo_perfil.expression
+    def tipo_perfil(cls):
+        return db.case(
+            (db.and_(cls.tipo_usuario == cls.TIPO_DEV, cls.estagiario_dev.is_(True)), cls.PERFIL_ESTAGIARIO_DEV),
+            else_=cls.tipo_usuario,
+        )
 
     @property
     def is_admin(self):
@@ -1239,6 +1257,8 @@ class Notificacao(db.Model):
     chave_preventiva = db.Column(db.String(100), unique=True, index=True)
     checklist_veiculo_id = db.Column(db.Integer, db.ForeignKey("checklists_semanais_veiculo.id", ondelete="CASCADE"), index=True)
     semana_lembrete_checklist = db.Column(db.Date)
+    tarefa_equipe_id = db.Column(db.Integer, db.ForeignKey("tarefas_equipe.id", ondelete="CASCADE"), index=True)
+    evento_quadro = db.Column(db.String(12))
 
     criada_em = db.Column(
         db.DateTime,
@@ -1253,6 +1273,11 @@ class Notificacao(db.Model):
     __table_args__ = (
         db.UniqueConstraint("usuario_id", "checklist_veiculo_id", name="uq_notificacao_usuario_checklist_veiculo"),
         db.Index("uq_notificacao_lembrete_checklist_semanal", "usuario_id", "semana_lembrete_checklist", unique=True),
+        db.CheckConstraint(
+            "(tarefa_equipe_id IS NULL AND evento_quadro IS NULL) OR "
+            "(tarefa_equipe_id IS NOT NULL AND evento_quadro IS NOT NULL AND evento_quadro IN ('atribuicao', 'revisao'))",
+            name="ck_notificacoes_evento_quadro",
+        ),
     )
 
     @hybrid_property
@@ -4061,4 +4086,5 @@ from app.modules.suporte_interno.models import (
     ChamadoInterno as ChamadoInterno,
     ChamadoInternoEvento as ChamadoInternoEvento,
     ChamadoInternoImagem as ChamadoInternoImagem,
+    TarefaEquipe as TarefaEquipe,
 )

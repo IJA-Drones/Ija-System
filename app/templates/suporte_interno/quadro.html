@@ -1,0 +1,61 @@
+{% extends 'suporte_interno/base.html' %}
+{% import 'suporte_interno/_componentes.html' as ui %}
+{% set modo = 'quadro' %}
+{% block title %}Quadro da equipe · Suporte Oceano Azul{% endblock %}
+{% block central %}
+<header class="sup-quadro-cabecalho">
+  <div>
+    <a href="{{ url_for('suporte_interno.index') }}">{{ ui.icon('headset') }} Suporte e melhorias</a>
+    <h1>Quadro da equipe</h1>
+  </div>
+  <a class="sup-button" href="{{ url_for('suporte_interno.nova_tarefa') }}">{{ ui.icon('plus-lg') }} Nova tarefa interna</a>
+</header>
+{% include 'suporte_interno/_navegacao.html' %}
+{{ ui.erro(erro) }}
+<div class="sup-quadro-barra">
+  <button class="sup-button sup-button-quiet sup-quadro-expandir" type="button" aria-controls="quadro-filtros" aria-expanded="false" hidden>
+    {{ ui.icon('sliders') }} Filtros{% if filtros_ativos %} ({{ filtros_ativos }}){% endif %}
+  </button>
+  <form class="sup-quadro-filtros" id="quadro-filtros" method="get" action="{{ url_for('suporte_interno.quadro') }}" aria-label="Filtrar tarefas">
+    <label class="sup-quadro-filtro" for="quadro-minhas">
+      {{ ui.icon('people') }}<span class="visually-hidden">Atribuição</span>
+      <select name="minhas" id="quadro-minhas">
+        <option value="">{{ 'Toda a equipe' if gerencia_quadro else 'Minhas e disponíveis' }}</option>
+        <option value="1" {% if filtros.minhas == '1' %}selected{% endif %}>Minhas tarefas</option>
+        <option value="sem" {% if filtros.minhas == 'sem' %}selected{% endif %}>Sem responsável</option>
+      </select>
+      {{ ui.icon('chevron-down') }}
+    </label>
+    <label class="sup-quadro-filtro" for="quadro-origem">
+      {{ ui.icon('layers') }}<span class="visually-hidden">Tipo de tarefa</span>
+      <select name="origem" id="quadro-origem">
+        <option value="">Todas as tarefas</option>
+        <option value="internas" {% if filtros.origem == 'internas' %}selected{% endif %}>Tarefas internas</option>
+        <option value="chamados" {% if filtros.origem == 'chamados' %}selected{% endif %}>Vinculadas a chamados</option>
+      </select>
+      {{ ui.icon('chevron-down') }}
+    </label>
+    <label class="sup-quadro-filtro" for="quadro-canal">
+      {{ ui.icon('chat-left-text') }}<span class="visually-hidden">Origem da demanda</span>
+      <select name="canal" id="quadro-canal">
+        <option value="">Todos os canais</option>
+        {% for valor, label in CANAIS_TAREFA.items() %}
+        <option value="{{ valor }}" {% if filtros.canal == valor %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+      {{ ui.icon('chevron-down') }}
+    </label>
+    <button type="submit" class="sup-button sup-button-quiet">{{ ui.icon('funnel') }} Filtrar</button>
+    {% if filtros_ativos %}<a class="sup-link" href="{{ url_for('suporte_interno.quadro') }}">Limpar</a>{% endif %}
+  </form>
+  <div class="sup-quadro-progresso" data-sup-progresso aria-live="polite" {% if not colunas.values()|select|list %}hidden{% endif %}>
+    {% include 'suporte_interno/_quadro_progresso.html' %}
+  </div>
+</div>
+<div class="sup-warning" data-sup-aviso-quadro role="status" hidden></div>
+<div class="sup-quadro" data-sup-quadro data-revisao="{{ revisao }}" data-perfil="{{ perfil }}"
+     data-atualizacoes="{{ url_for('suporte_interno.atualizacoes_quadro', **filtros) }}"
+     data-pagina="{{ url_for('suporte_interno.quadro', **filtros) }}">
+  {% include 'suporte_interno/_quadro_colunas.html' %}
+</div>
+{% endblock %}

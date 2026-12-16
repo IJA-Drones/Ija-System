@@ -13,7 +13,7 @@
   <div class="usuarios-toolbar page-toolbar mb-4">
     <div>
       <h2 class="text-dark m-0">
-        <i class="bi bi-people-fill me-2 text-primary"></i> Usuários (Admin / Operário)
+        <i class="bi bi-people-fill me-2 text-primary"></i> Usuários do sistema
       </h2>
       <p class="text-muted small mb-0">
         Total encontrados: <strong>{{ paginacao.total }}</strong>
@@ -80,6 +80,7 @@
                 <option value="regional" {% if tipo == 'regional' %}selected{% endif %}>Regional</option>
                 <option value="financeiro_admin" {% if tipo == 'financeiro_admin' %}selected{% endif %}>Financeiro Admin</option>
                 <option value="dev" {% if tipo == 'dev' %}selected{% endif %}>Desenvolvedor</option>
+                <option value="estagiario_dev" {% if tipo == 'estagiario_dev' %}selected{% endif %}>{{ estagiario_dev_label }}</option>
                 <option value="gestor_ti" {% if tipo == 'gestor_ti' %}selected{% endif %}>Gestor de TI</option>
                 <option value="financeiro" {% if tipo == 'financeiro' %}selected{% endif %}>Financeiro</option>
                 <option value="agente_endemias" {% if tipo == 'agente_endemias' %}selected{% endif %}>Agente de Endemias</option>
@@ -147,6 +148,8 @@
                     <span class="badge bg-info">COVISA</span>
                   {% elif u.tipo_usuario == 'cioest' %}
                     <span class="badge bg-info text-dark">Cioest</span>
+                  {% elif u.tipo_perfil == 'estagiario_dev' %}
+                    <span class="badge bg-primary-subtle text-primary border border-primary-subtle" title="{{ estagiario_dev_descricao }}">{{ estagiario_dev_label }}</span>
                   {% elif u.tipo_usuario == 'dev' %}
                     <span class="badge bg-danger">DEV</span>
                   {% elif u.tipo_usuario == 'gestor_ti' %}
