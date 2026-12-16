@@ -308,3 +308,40 @@ def test_organization_migration_keeps_preexisting_rows_and_only_adds_nullable_js
     )):
         migration.upgrade()
     assert sql.getvalue().strip() == "ALTER TABLE usuario_preferencias_menu ADD COLUMN organizacao JSON;"
+
+
+@pytest.mark.parametrize("origin", ["c80c79f7d42a", "7823bcf1496e"])
+def test_menu_cioest_merge_upgrades_from_either_branch_without_recreating_tables(origin):
+    scripts = ScriptDirectory(str(Path(__file__).resolve().parents[1] / "migrations"))
+    merge = "0ffcf0e7c7f4"
+    with sa.create_engine("sqlite://").begin() as conn:
+        def upgrade(target):
+            context = MigrationContext.configure(
+                conn, opts={"fn": lambda heads, _: scripts._upgrade_revs(target, heads)},
+            )
+            with Operations.context(context):
+                context.run_migrations()
+            assert context.get_current_heads() == (target,)
+
+        conn.exec_driver_sql("PRAGMA foreign_keys=ON")
+        conn.exec_driver_sql("CREATE TABLE usuarios (id INTEGER PRIMARY KEY, login TEXT, tipo_usuario TEXT)")
+        conn.exec_driver_sql("CREATE TABLE prefeituras (id INTEGER PRIMARY KEY, slug TEXT)")
+        conn.exec_driver_sql(
+            "CREATE TABLE equipes (id INTEGER PRIMARY KEY, prefeitura_id INTEGER, nome_equipe TEXT, ativa BOOLEAN)"
+        )
+        conn.exec_driver_sql("INSERT INTO usuarios VALUES (1, 'cioest', 'cioest')")
+        conn.exec_driver_sql("INSERT INTO prefeituras VALUES (2, 'sao-paulo')")
+        conn.exec_driver_sql("INSERT INTO equipes VALUES (3, 2, 'PLOA 19', true)")
+        conn.exec_driver_sql("CREATE TABLE alembic_version (version_num VARCHAR(32) PRIMARY KEY)")
+        conn.exec_driver_sql("INSERT INTO alembic_version VALUES ('ab73e9c2105f')")
+        upgrade(origin)
+        menu = PreferenciasMenu.__table__
+        if origin == "7823bcf1496e":
+            conn.execute(menu.insert().values(usuario_id=1, contexto="prefeitura", favoritos=["agenda"]))
+
+        upgrade(merge)
+        upgrade(merge)
+        assert conn.exec_driver_sql("SELECT equipe_id, cioest_id FROM equipe_cioest_atendimento").all() == [(3, 1)]
+        assert "organizacao" in {col["name"] for col in sa.inspect(conn).get_columns(menu.name)}
+        expected = [["agenda"]] if origin == "7823bcf1496e" else []
+        assert conn.execute(sa.select(menu.c.favoritos)).scalars().all() == expected
