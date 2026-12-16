@@ -38,6 +38,12 @@ cioest_prefeituras = db.Table(
     db.Column("prefeitura_id", db.Integer, db.ForeignKey("prefeituras.id"), primary_key=True, index=True),
 )
 
+equipe_cioest_atendimento = db.Table(
+    "equipe_cioest_atendimento",
+    db.Column("equipe_id", db.Integer, db.ForeignKey("equipes.id", ondelete="CASCADE"), primary_key=True),
+    db.Column("cioest_id", db.Integer, db.ForeignKey("usuarios.id", ondelete="CASCADE"), primary_key=True, index=True),
+)
+
 
 class Prefeitura(db.Model):
     __tablename__ = "prefeituras"

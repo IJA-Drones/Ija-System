@@ -659,3 +659,56 @@ def test_cioest_coordinates_six_municipal_uvis_accounts(municipal):
         assert m.client.get(job_url).status_code == 404
         assert m.client.get(job_url + '/download').status_code == 302
         send.assert_not_called()
+
+
+def test_ploa_cioest_can_be_assigned_without_granting_general_municipal_access(municipal):
+    from app.models import equipe_cioest_atendimento
+    from app.modules.admin_dashboard.service import build_assignment_teams
+    from app.modules.piloto_os.service import build_piloto_os_form_context
+
+    m = municipal
+    home, destination, outside = db.session.get(Prefeitura, 1), db.session.get(Prefeitura, 2), Prefeitura(
+        nome='Fora do Cioest', slug='fora-do-cioest')
+    ploa = m.teams[1]
+    coordinator = Usuario(login='cioest', nome_uvis='Cioest', senha_hash='fixture',
+                          tipo_usuario='cioest', prefeituras_cioest=[destination])
+    team_account = Usuario(login='ploa-local', nome_uvis='PLOA', senha_hash='fixture',
+                           tipo_usuario='equipe_oceano', prefeitura_id=home.id, codigo_setor=str(ploa.id))
+    db.session.add_all([coordinator, team_account, outside])
+    db.session.flush()
+    allowed = m.requests[2]
+    foreign = Solicitacao(prefeitura_id=outside.id, usuario_id=m.users['uvis', 2].id,
+        data_agendamento=date.today(), hora_agendamento=time(9), foco='Corrego', tipo_visita='Culex',
+        cep='', logradouro='Fora', numero='1', bairro='Centro', cidade='Teste', uf='SP', status='APROVADO')
+    db.session.add(foreign)
+    db.session.execute(equipe_cioest_atendimento.insert().values(equipe_id=ploa.id, cioest_id=coordinator.id))
+    db.session.commit()
+
+    options = build_assignment_teams(m.users['prefeitura_admin', 2], [allowed, foreign])
+    assert {team.id for team in options[destination.id]} == {ploa.id, m.teams[2].id}
+    assert outside.id not in options
+
+    m.login('dev')
+    payload = {'status': 'APROVADO', 'equipe_id': str(ploa.id), 'protocolo': 'PLOA-CIOEST'}
+    ajax = {'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json'}
+    response = m.client.post(f'/admin/atualizar/{foreign.id}', data=payload, headers=ajax)
+    assert response.status_code == 400
+    assert foreign.equipe_id is None
+    assert {row.id for row in apply_solicitacao_prefeitura_scope(Solicitacao.query, team_account)} == {m.requests[1].id}
+
+    m.login('prefeitura_admin', 2)
+    response = m.client.post(f'/admin/atualizar/{allowed.id}', data=payload, headers=ajax)
+    assert response.status_code == 200, response.get_data(as_text=True)
+    assert (allowed.prefeitura_id, allowed.equipe_id, allowed.protocolo) == (destination.id, ploa.id, 'PLOA-CIOEST')
+    with m.app.test_request_context():
+        assert build_piloto_os_form_context(team_account, allowed.id)['solicitacao'].id == allowed.id
+        assert build_piloto_os_form_context(team_account, m.requests[1].id)['solicitacao'].id == m.requests[1].id
+
+    # A grant is scoped to the active Cioest links, not to all users or all records in the city.
+    assert {row.id for row in apply_solicitacao_prefeitura_scope(Solicitacao.query, m.users['uvis', 2])} == {allowed.id}
+    assert not apply_prefeitura_scope(Clientes.query, team_account, Clientes.prefeitura_id).filter_by(
+        prefeitura_id=destination.id).count()
+    coordinator.prefeituras_cioest.clear()
+    db.session.commit()
+    with pytest.raises(NotFound):
+        build_piloto_os_form_context(team_account, allowed.id)
