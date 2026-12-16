@@ -369,12 +369,12 @@ class FinanceiroCentralTests(unittest.TestCase):
         self.assertEqual(get_authenticated_redirect_endpoint(self.user), "main.admin_dashboard")
         self.assertEqual(self.client.get("/financeiro").status_code, 403)
         self.assertEqual(self.client.get("/financeiro/empresas/ija").status_code, 403)
-        with patch("app.modules.agro.routes.get_agro_dashboard_context", return_value={"ultimos_orcamentos": []}), \
-             patch("app.core.templating.db.session") as stored:
-            stored.query.side_effect = RuntimeError("No database in dashboard test")
-            response = self.client.get("/agro/admin")
+        with self.app.app_context():
+            db.create_all()
+        response = self.client.get("/agro/admin")
         self.assertEqual(response.status_code, 200)
         html = response.get_data(as_text=True)
+        self.assertIn('data-sidebar-context="agro"', html)
         for central in ("uvis_prefeitura", "agro"):
             self.assertIn(f'data-admin-context="{central}"', html)
 
@@ -508,12 +508,12 @@ class FinanceiroCentralTests(unittest.TestCase):
 
     def test_agro_dashboard_no_longer_contains_financial_shortcuts(self):
         self.login("diretor")
-        with patch("app.modules.agro.routes.get_agro_dashboard_context", return_value={"ultimos_orcamentos": []}), \
-             patch("app.core.templating.db.session") as stored:
-            stored.query.side_effect = RuntimeError("No database in dashboard test")
-            response = self.client.get("/agro/admin")
+        with self.app.app_context():
+            db.create_all()
+        response = self.client.get("/agro/admin")
         html = response.get_data(as_text=True)
         self.assertEqual(response.status_code, 200)
+        self.assertNotIn('data-menu-group="financeiro"', html)
         self.assertIn("Comercial", html)
         self.assertIn("Operacional", html)
         for old_item in ("Pendencias Financeiras", 'id="menuFinanceiroAgro"', 'href="/agro/financeiro', 'href="/agro/bancos', 'href="/agro/caixa'):

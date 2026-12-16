@@ -9,6 +9,7 @@ from app.models import Prefeitura, Usuario, Ortomosaico, CentralTiPerfilConfigur
 from app.modules.auth.service import get_authenticated_redirect_endpoint
 from app.modules.ortomosaicos import uploads, service
 from app.modules.usuarios.service import validate_new_admin_user, validate_edit_admin_user
+from app.shared.interface_visibility import interface_endpoint_visible
 
 HEADERS = {'X-CSRFToken': 'token'}
 
@@ -137,6 +138,9 @@ def test_full_application_is_exclusive_even_with_ti_grants(enforce):
         from app.modules.ortomosaicos.access import dedicated_endpoint_allowed
         from app.modules.gestao_ti.permissions import can_access_endpoint, validate_route_policy
         validate_route_policy(case.app)
+        preferences = case.client.get('/api/sidebar/preferencias?contexto=prefeitura')
+        assert preferences.status_code == 200
+        assert preferences.json['favoritos'] == []
         # Both root URLs must serve the shared worker for the dedicated account.
         for path in ('/service-worker.js', '/sw.js'):
             worker = case.client.get(path)
@@ -159,7 +163,8 @@ def test_full_application_is_exclusive_even_with_ti_grants(enforce):
                 path = url_for(rule.endpoint, **values)
                 assert not can_access_endpoint(user, rule.endpoint)
             for method in rule.methods - {'HEAD', 'OPTIONS'}:
-                assert case.client.open(path, method=method).status_code == 403, (rule.endpoint, method)
+                expected = 403 if interface_endpoint_visible(rule.endpoint) else 404
+                assert case.client.open(path, method=method).status_code == expected, (rule.endpoint, method)
         assert case.client.get('/login').location.endswith('/ortomosaicos')
         response = case.client.get('/ortomosaicos')
         assert response.status_code == 200, response.data[:500]

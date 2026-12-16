@@ -176,7 +176,7 @@ def can_access_endpoint(user, endpoint, method="GET", args=None, legacy=True):
         return dedicated_endpoint_allowed(endpoint)
     if profile_code(user) == "agente_endemias" and endpoint.startswith("main.") and endpoint not in {
         "main.vigilancia_agente", "main.vigilancia", "main.inicio", "main.agente_posicao",
-        "main.treinamentos", "main.treinamentos_arquivo"}:
+        "main.treinamentos", "main.treinamentos_arquivo", "main.sidebar_preferences"}:
         return False
     choices = active_configuration(user)
     if choices is None:

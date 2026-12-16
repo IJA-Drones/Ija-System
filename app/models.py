@@ -567,6 +567,17 @@ class WatchdogDeployEvent(db.Model):
     criado_em = db.Column(db.DateTime, default=datetime.now, nullable=False, index=True)
 
 
+class PreferenciasMenu(db.Model):
+    """Uma linha por usuário e central, com estatísticas agregadas por atalho."""
+
+    __tablename__ = "usuario_preferencias_menu"
+
+    usuario_id = db.Column(db.Integer, db.ForeignKey("usuarios.id", ondelete="CASCADE"), primary_key=True)
+    contexto = db.Column(db.String(16), primary_key=True)
+    favoritos = db.Column(db.JSON, nullable=False, default=list)
+    acessos = db.Column(db.JSON, nullable=False, default=dict)
+
+
 class UsuarioPresenca(db.Model):
     __tablename__ = "usuario_presencas"
 

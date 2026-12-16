@@ -57,6 +57,7 @@ def register_routes(bp):
             and normalize_role(getattr(current_user, "tipo_usuario", None)) == "gestor_ti"
             and active_configuration(current_user) is None
             and request.endpoint not in CENTRAL_ENDPOINTS
+            and request.endpoint != "main.sidebar_preferences"
         ):
             abort(403)
 

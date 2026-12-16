@@ -26,7 +26,8 @@ def csrf_token(*, required=False):
 
 
 def rotate_csrf_token():
-    if csrf_enabled():
+    # Login Azul e atalhos pessoais exigem token mesmo sem a proteção global.
+    if csrf_enabled() or CSRF_SESSION_KEY in session:
         session[CSRF_SESSION_KEY] = secrets.token_urlsafe(32)
 
 

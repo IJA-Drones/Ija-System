@@ -88,6 +88,9 @@
       rel="stylesheet"
       href="{{ url_for('static', filename='css/style.bundle.css', v=style_bundle_version) }}"
     />
+    {% if current_user.is_authenticated %}
+    <script defer src="{{ url_for('static', filename='js/sidebar.js', v=style_bundle_version) }}"></script>
+    {% endif %}
     {% if is_agro_context %}
     <link rel="preload" as="image" href="{{ logo_agro_url }}" />
     {% elif is_main_login %}
@@ -173,7 +176,8 @@
           class="btn btn-outline-primary me-2"
           type="button"
           id="sidebarToggle"
-          aria-label="Toggle Sidebar"
+          aria-label="Alternar menu"
+          aria-controls="appSidebar"
         >
           <i class="bi bi-list fs-4"></i>
         </button>
@@ -324,7 +328,13 @@
 
     {% if current_user.is_authenticated %}
     <div class="app-wrapper">
-      <div class="app-sidebar d-flex flex-column" id="appSidebar">
+      <div class="app-sidebar d-flex flex-column" id="appSidebar"
+           role="navigation" aria-label="Menu principal"
+           data-sidebar-context="{{ 'financeiro' if is_financeiro_context else 'agro' if is_agro_context else 'prefeitura' }}"
+           data-sidebar-user="{{ current_user.id }}"
+           data-sidebar-url="{{ sidebar_preferences_url|default('') }}"
+           data-sidebar-csrf="{{ csrf_token(required=True) if csrf_token is defined else '' }}">
+        {% include '_sidebar_tools.html' %}
         {% set sidebar_dashboard_endpoint = 'main.dashboard' %}
         {% set sidebar_dashboard_active = request.endpoint == 'main.dashboard' %}
         {% if current_user.tipo_usuario == 'agente_endemias' %}
@@ -357,21 +367,21 @@
         {% endif %}
         <ul class="nav flex-column flex-grow-1">
           {% if current_user.tipo_usuario == 'ortomosaico' %}
-          <li class="nav-item"><button type="button" class="nav-link" data-screen-guide-open><i class="bi bi-book me-2" aria-hidden="true"></i><span>Guia prático</span></button></li>
-          <li class="nav-item">
-            <a class="nav-link {% if request.endpoint == 'main.treinamentos' %}active{% endif %}" href="{{ url_for('main.treinamentos') }}"{% if request.endpoint == 'main.treinamentos' %} aria-current="page"{% endif %}>
+          <li class="nav-item" data-menu-group="ajuda"><button type="button" class="nav-link" data-screen-guide-open><i class="bi bi-book me-2" aria-hidden="true"></i><span>Guia prático</span></button></li>
+          <li class="nav-item" data-menu-group="ajuda">
+            <a data-menu-key="treinamentos" class="nav-link {% if request.endpoint == 'main.treinamentos' %}active{% endif %}" href="{{ url_for('main.treinamentos') }}"{% if request.endpoint == 'main.treinamentos' %} aria-current="page"{% endif %}>
               <i class="bi bi-journal-bookmark-fill me-2" aria-hidden="true"></i><span>Treinamentos</span>
             </a>
           </li>
-          <li class="nav-item">
-            <a class="nav-link {% if request.endpoint != 'main.treinamentos' %}active{% endif %}" href="{{ url_for('main.ortomosaicos') }}">
+          <li class="nav-item" data-menu-group="territorio">
+            <a data-menu-key="ortomosaicos" class="nav-link {% if request.endpoint != 'main.treinamentos' %}active{% endif %}" href="{{ url_for('main.ortomosaicos') }}">
               <i class="bi bi-layers me-2"></i><span>Ortomosaicos e curvas</span>
             </a>
           </li>
           {% else %}
-          <li class="nav-item"><button type="button" class="nav-link" data-screen-guide-open><i class="bi bi-book me-2" aria-hidden="true"></i><span>Guia prático</span></button></li>
-          <li class="nav-item">
-            <a class="nav-link {% if request.endpoint in ['main.treinamentos', 'main.treinamentos_videos', 'main.agro_treinamentos', 'main.financeiro_treinamentos'] %}active{% endif %}"
+          <li class="nav-item" data-menu-group="ajuda"><button type="button" class="nav-link" data-screen-guide-open><i class="bi bi-book me-2" aria-hidden="true"></i><span>Guia prático</span></button></li>
+          <li class="nav-item" data-menu-group="ajuda">
+            <a data-menu-key="treinamentos" class="nav-link {% if request.endpoint in ['main.treinamentos', 'main.treinamentos_videos', 'main.agro_treinamentos', 'main.financeiro_treinamentos'] %}active{% endif %}"
                href="{{ url_for('main.financeiro_treinamentos' if is_financeiro_context else ('main.agro_treinamentos' if is_agro_context else 'main.treinamentos')) }}" {% if request.endpoint in ['main.treinamentos', 'main.treinamentos_videos', 'main.agro_treinamentos', 'main.financeiro_treinamentos'] %}aria-current="page"{% endif %}>
               <i class="bi bi-journal-bookmark-fill me-2" aria-hidden="true"></i><span>Treinamentos</span>
             </a>
@@ -387,8 +397,8 @@
             {% set suporte_alertas = suporte_alertas + [suporte_contadores.atualizacoes ~ (' atualização não lida' if suporte_contadores.atualizacoes == 1 else ' atualizações não lidas')] %}
           {% endif %}
           {% set suporte_label = 'Suporte e melhorias' ~ (' (' ~ suporte_alertas|join(', ') ~ ')' if suporte_total else '') %}
-          <li class="nav-item">
-            <a class="nav-link sidebar-suporte{% if request.blueprint == 'suporte_interno' %} active{% endif %}"
+          <li class="nav-item" data-menu-group="ajuda">
+            <a data-menu-key="suporte_interno" class="nav-link sidebar-suporte{% if request.blueprint == 'suporte_interno' %} active{% endif %}"
                href="{{ url_for('suporte_interno.fila' if is_dev_user(current_user) else 'suporte_interno.index') }}"
                aria-label="{{ suporte_label }}" title="{{ suporte_label }}"
                {% if request.blueprint == 'suporte_interno' %}aria-current="page"{% endif %}>
@@ -400,15 +410,15 @@
           </li>
           {% endif %}
           {% if current_user.tipo_usuario == 'dev' and can_manage_central_ti is defined and can_manage_central_ti(current_user) %}
-          <li class="nav-item">
-            <a class="nav-link {% if request.endpoint == 'main.central_ti' %}active{% endif %}" href="{{ url_for('main.central_ti') }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.central_ti')) if central_ti_url_allowed is defined else true) else 'false' }}">
+          <li class="nav-item" data-menu-group="administracao">
+            <a data-menu-key="central_ti" class="nav-link {% if request.endpoint == 'main.central_ti' %}active{% endif %}" href="{{ url_for('main.central_ti') }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.central_ti')) if central_ti_url_allowed is defined else true) else 'false' }}">
               <i class="bi bi-shield-check me-2"></i><span>Central de TI</span>
             </a>
           </li>
           {% endif %}
           {% if current_user.tipo_usuario != 'manutencao' or is_agro_context or is_financeiro_context %}
-          <li class="nav-item">
-            <a
+          <li class="nav-item" data-menu-group="inicio">
+            <a data-menu-key="dashboard"
               class="nav-link {% if sidebar_dashboard_active %}active{% endif %}"
               href="{{ url_for(sidebar_dashboard_endpoint) }}"
              data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for(sidebar_dashboard_endpoint)) if central_ti_url_allowed is defined else true) else 'false' }}">
@@ -418,8 +428,8 @@
           {% endif %}
           {% set larvascan_central_url = larvascan_sidebar_url() if larvascan_sidebar_url is defined else none %}
           {% if larvascan_central_url %}
-          <li class="nav-item">
-            <a class="nav-link {% if request.endpoint in ['main.larvascan_central', 'main.larvascan_os'] %}active{% endif %}"
+          <li class="nav-item" data-menu-group="operacao">
+            <a data-menu-key="larvascan_central" class="nav-link {% if request.endpoint in ['main.larvascan_central', 'main.larvascan_os'] %}active{% endif %}"
                href="{{ larvascan_central_url }}" {% if request.endpoint == 'main.larvascan_central' %}aria-current="page"{% endif %}>
               <i class="bi bi-bounding-box me-2" aria-hidden="true"></i><span>Central LarvaScan</span>
             </a>
@@ -427,8 +437,8 @@
           {% endif %}
           {% include '_manutencao_nav.html' %}
           {% if azul_page_url|default(none) %}
-          <li class="nav-item">
-            <a class="nav-link {% if request.endpoint == 'main.azul_chat' %}active{% endif %}"
+          <li class="nav-item" data-menu-group="ajuda">
+            <a data-menu-key="azul_chat" class="nav-link {% if request.endpoint == 'main.azul_chat' %}active{% endif %}"
                href="{{ azul_page_url }}" {% if request.endpoint == 'main.azul_chat' %}aria-current="page"{% endif %}>
               <i class="bi bi-stars me-2" aria-hidden="true"></i><span>{{ azul_agent_name|default('Azul') }}</span>
             </a>
@@ -438,8 +448,8 @@
           {% include '_configuracoes_nav.html' %}
           {% if is_financeiro_context %}
             {% if empresa_financeiro %}
-            <li class="nav-item">
-              <a class="nav-link {% if request.endpoint == 'main.financeiro_empresa' %}active{% endif %}" href="{{ url_for('main.financeiro_empresa', empresa_slug=empresa_financeiro.slug) }}" {% if request.endpoint == 'main.financeiro_empresa' %}aria-current="page"{% endif %} data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.financeiro_empresa', empresa_slug=empresa_financeiro.slug)) if central_ti_url_allowed is defined else true) else 'false' }}">
+            <li class="nav-item" data-menu-group="financeiro">
+              <a data-menu-key="financeiro_empresa" class="nav-link {% if request.endpoint == 'main.financeiro_empresa' %}active{% endif %}" href="{{ url_for('main.financeiro_empresa', empresa_slug=empresa_financeiro.slug) }}" {% if request.endpoint == 'main.financeiro_empresa' %}aria-current="page"{% endif %} data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.financeiro_empresa', empresa_slug=empresa_financeiro.slug)) if central_ti_url_allowed is defined else true) else 'false' }}">
                 <i class="bi bi-grid-fill me-2"></i><span>Visão geral</span>
               </a>
             </li>
@@ -447,23 +457,23 @@
             {% endif %}
           {% else %}
           {% if vigilancia_ui_enabled and can_access_relatos_saude is defined and can_access_relatos_saude(current_user) %}
-          <li class="nav-item">
-            <a class="nav-link {% if request.endpoint in ['main.relatos_saude_listar','main.relatos_saude_detalhe'] %}active{% endif %}" href="{{ url_for('main.relatos_saude_listar') }}">
+          <li class="nav-item" data-menu-group="vigilancia">
+            <a data-menu-key="relatos_saude_listar" class="nav-link {% if request.endpoint in ['main.relatos_saude_listar','main.relatos_saude_detalhe'] %}active{% endif %}" href="{{ url_for('main.relatos_saude_listar') }}">
               <i class="bi bi-heart-pulse me-2"></i><span>Suspeitas de adoecimento</span>
             </a>
           </li>
           {% endif %}
           {% if denuncias_sidebar_enabled and not is_agro_context and central_ti_profile_active|default(false) and not is_admin_panel_user and current_user.tipo_usuario != 'uvis' and central_ti_permission('prefeitura.denuncias.consultar') %}
-          <li class="nav-item">
-            <a class="nav-link {% if request.endpoint in ['main.denuncias_listar', 'main.denuncia_detalhe'] %}active{% endif %}" href="{{ url_for('main.denuncias_listar') }}">
+          <li class="nav-item" data-menu-group="vigilancia">
+            <a data-menu-key="denuncias_listar" class="nav-link {% if request.endpoint in ['main.denuncias_listar', 'main.denuncia_detalhe'] %}active{% endif %}" href="{{ url_for('main.denuncias_listar') }}">
               <i class="bi bi-megaphone-fill me-2"></i><span>Denúncias</span>
             </a>
           </li>
           {% endif %}
           {% if not is_agro_context and (is_admin_panel_user or (central_ti_profile_active|default(false) and current_user.tipo_usuario not in ['piloto', 'equipe_oceano', 'equipe_uvis', 'uvis'] and central_ti_permission('prefeitura.os.consultar'))) %}
           {% if denuncias_sidebar_enabled and can_access_denuncias(current_user) %}
-          <li class="nav-item">
-            <a
+          <li class="nav-item" data-menu-group="vigilancia">
+            <a data-menu-key="denuncias_listar"
               class="nav-link {% if request.endpoint in ['main.denuncias_listar', 'main.denuncia_detalhe', 'main.coordenadoria_denuncias_listar', 'main.coordenadoria_denuncia_detalhe'] %}active{% endif %}"
               href="{{ url_for('main.denuncias_listar') }}"
               data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.denuncias_listar')) if central_ti_url_allowed is defined else true) else 'false' }}"
@@ -475,8 +485,8 @@
             </a>
           </li>
           {% endif %}
-          <li class="nav-item">
-            <a
+          <li class="nav-item" data-menu-group="operacao">
+            <a data-menu-key="admin_historico_os"
               class="nav-link {% if request.endpoint == 'main.admin_historico_os' %}active{% endif %}"
               href="{{ url_for('main.admin_historico_os') }}"
              data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.admin_historico_os')) if central_ti_url_allowed is defined else true) else 'false' }}">
@@ -484,32 +494,32 @@
             </a>
           </li>
           {% if current_user.tipo_usuario == 'sup_veiculos' %}
-          <li class="nav-item">
-            <a
+          <li class="nav-item" data-menu-group="operacao">
+            <a data-menu-key="agenda"
               class="nav-link {% if request.endpoint == 'main.agenda' %}active{% endif %}"
               href="{{ url_for('main.agenda') }}"
              data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agenda')) if central_ti_url_allowed is defined else true) else 'false' }}">
               <i class="bi bi-calendar-event-fill me-2"></i><span>Agenda</span>
             </a>
           </li>
-          <li class="nav-item">
-            <a
+          <li class="nav-item" data-menu-group="campo">
+            <a data-menu-key="piloto_dosagem"
               class="nav-link {% if request.endpoint == 'main.piloto_dosagem' %}active{% endif %}"
               href="{{ url_for('main.piloto_dosagem') }}"
              data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.piloto_dosagem')) if central_ti_url_allowed is defined else true) else 'false' }}">
               <i class="bi bi-calculator-fill me-2"></i><span>Dosagem</span>
             </a>
           </li>
-          <li class="nav-item">
-            <a
+          <li class="nav-item" data-menu-group="campo">
+            <a data-menu-key="piloto_checklist_semanal"
               class="nav-link {% if request.endpoint == 'main.piloto_checklist_semanal' %}active{% endif %}"
               href="{{ url_for('main.piloto_checklist_semanal') }}"
              data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.piloto_checklist_semanal')) if central_ti_url_allowed is defined else true) else 'false' }}">
               <i class="bi bi-ui-checks-grid me-2"></i><span>Checklist Semanal</span>
             </a>
           </li>
-          <li class="nav-item">
-            <a
+          <li class="nav-item" data-menu-group="campo">
+            <a data-menu-key="piloto_veiculos_abrir_turno"
               class="nav-link {% if request.endpoint == 'main.piloto_veiculos' and request.args.get('acao') == 'abrir_turno' %}active{% endif %}"
               href="{{ url_for('main.piloto_veiculos', acao='abrir_turno') }}#veiculos-equipe"
             >
@@ -518,8 +528,8 @@
           </li>
           {% endif %}
           {% elif not is_agro_context and current_user.tipo_usuario == 'equipe_uvis' %}
-          <li class="nav-item">
-            <a
+          <li class="nav-item" data-menu-group="operacao">
+            <a data-menu-key="equipe_uvis_os_historico"
               class="nav-link {% if request.endpoint == 'main.equipe_uvis_os_historico' or (request.endpoint == 'main.equipe_uvis_os_formulario_view' and request.args.get('voltar') == 'historico') %}active{% endif %}"
               href="{{ url_for('main.equipe_uvis_os_historico') }}"
              data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.equipe_uvis_os_historico')) if central_ti_url_allowed is defined else true) else 'false' }}">
@@ -527,8 +537,8 @@
             </a>
           </li>
           {% elif not is_agro_context and current_user.tipo_usuario in ['piloto', 'equipe_oceano', 'sup_veiculos'] %}
-          <li class="nav-item">
-            <a
+          <li class="nav-item" data-menu-group="operacao">
+            <a data-menu-key="piloto_os_historico"
               class="nav-link {% if request.endpoint == 'main.piloto_os_historico' %}active{% endif %}"
               href="{{ url_for('main.piloto_os_historico') }}"
              data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.piloto_os_historico')) if central_ti_url_allowed is defined else true) else 'false' }}">
@@ -536,8 +546,8 @@
             </a>
           </li>
           {% if (central_ti_ui_guard(['main.piloto_caixa_entrada'], current_user.trabalha_oceano_azul) if central_ti_ui_guard is defined else current_user.trabalha_oceano_azul) %}
-          <li class="nav-item">
-            <a
+          <li class="nav-item" data-menu-group="operacao">
+            <a data-menu-key="piloto_caixa_entrada"
               class="nav-link {% if request.endpoint == 'main.piloto_caixa_entrada' %}active{% endif %}"
               href="{{ url_for('main.piloto_caixa_entrada') }}"
              data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.piloto_caixa_entrada')) if central_ti_url_allowed is defined else true) else 'false' }}">
@@ -550,40 +560,40 @@
             </a>
           </li>
           {% endif %}
-          <li class="nav-item">
-            <a
+          <li class="nav-item" data-menu-group="operacao">
+            <a data-menu-key="agenda"
               class="nav-link {% if request.endpoint == 'main.agenda' %}active{% endif %}"
               href="{{ url_for('main.agenda') }}"
              data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agenda')) if central_ti_url_allowed is defined else true) else 'false' }}">
               <i class="bi bi-calendar-event-fill me-2"></i><span>Agenda</span>
             </a>
           </li>
-          <li class="nav-item">
-            <a
+          <li class="nav-item" data-menu-group="campo">
+            <a data-menu-key="piloto_dosagem"
               class="nav-link {% if request.endpoint == 'main.piloto_dosagem' %}active{% endif %}"
               href="{{ url_for('main.piloto_dosagem') }}"
              data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.piloto_dosagem')) if central_ti_url_allowed is defined else true) else 'false' }}">
               <i class="bi bi-calculator-fill me-2"></i><span>Dosagem</span>
             </a>
           </li>
-          <li class="nav-item">
-            <a
+          <li class="nav-item" data-menu-group="campo">
+            <a data-menu-key="piloto_checklist_semanal"
               class="nav-link {% if request.endpoint == 'main.piloto_checklist_semanal' %}active{% endif %}"
               href="{{ url_for('main.piloto_checklist_semanal') }}"
              data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.piloto_checklist_semanal')) if central_ti_url_allowed is defined else true) else 'false' }}">
               <i class="bi bi-ui-checks-grid me-2"></i><span>Checklist Semanal</span>
             </a>
           </li>
-          <li class="nav-item">
-            <a
+          <li class="nav-item" data-menu-group="campo">
+            <a data-menu-key="piloto_veiculos_abrir_turno"
               class="nav-link {% if request.endpoint == 'main.piloto_veiculos' and request.args.get('acao') == 'abrir_turno' %}active{% endif %}"
               href="{{ url_for('main.piloto_veiculos', acao='abrir_turno') }}#veiculos-equipe"
             >
               <i class="bi bi-play-circle-fill me-2"></i><span>Abrir Turno</span>
             </a>
           </li>
-          <li class="nav-item">
-            <a
+          <li class="nav-item" data-menu-group="frota">
+            <a data-menu-key="piloto_veiculos"
               class="nav-link {% if request.endpoint == 'main.piloto_veiculos' and request.args.get('acao') != 'abrir_turno' %}active{% endif %}"
               href="{{ url_for('main.piloto_veiculos') }}"
              data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.piloto_veiculos')) if central_ti_url_allowed is defined else true) else 'false' }}">
@@ -591,8 +601,8 @@
             </a>
           </li>
           {% elif current_user.tipo_usuario == 'piloto_agro' and is_agro_context %}
-          <li class="nav-item">
-            <a
+          <li class="nav-item" data-menu-group="operacao">
+            <a data-menu-key="agro_piloto_os_listar"
               class="nav-link {% if request.endpoint in ['main.agro_piloto_os_listar', 'main.agro_os_nova', 'main.agro_os_editar'] %}active{% endif %}"
               href="{{ url_for('main.agro_piloto_os_listar') }}"
              data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_piloto_os_listar')) if central_ti_url_allowed is defined else true) else 'false' }}">
@@ -600,16 +610,16 @@
             </a>
           </li>
           {% set checklist_agro_url = url_for('main.agro_piloto_checklist_semanal') %}
-          <li class="nav-item">
-            <a class="nav-link {% if request.endpoint == 'main.agro_piloto_checklist_semanal' %}active{% endif %}"
+          <li class="nav-item" data-menu-group="campo">
+            <a data-menu-key="agro_piloto_checklist_semanal" class="nav-link {% if request.endpoint == 'main.agro_piloto_checklist_semanal' %}active{% endif %}"
                href="{{ checklist_agro_url }}"
                data-ti-allowed="{{ 'true' if (central_ti_url_allowed(checklist_agro_url, 'GET') if central_ti_url_allowed is defined else true) else 'false' }}">
               <i class="bi bi-ui-checks-grid me-2"></i><span>Checklist semanal</span>
             </a>
           </li>
           {% elif not is_agro_context and current_user.tipo_usuario == 'uvis' %}
-          <li class="nav-item">
-            <a
+          <li class="nav-item" data-menu-group="operacao">
+            <a data-menu-key="uvis_historico_os"
               class="nav-link {% if request.endpoint in ['main.uvis_historico_os', 'main.uvis_os_formulario_view'] %}active{% endif %}"
               href="{{ url_for('main.uvis_historico_os') }}"
              data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.uvis_historico_os')) if central_ti_url_allowed is defined else true) else 'false' }}">
@@ -617,8 +627,8 @@
             </a>
           </li>
           {% if denuncias_sidebar_enabled %}
-          <li class="nav-item">
-            <a
+          <li class="nav-item" data-menu-group="vigilancia">
+            <a data-menu-key="uvis_denuncias_listar"
               class="nav-link {% if request.endpoint in ['main.uvis_denuncias_listar', 'main.uvis_denuncia_detalhe'] %}active{% endif %}"
               href="{{ url_for('main.uvis_denuncias_listar') }}"
               data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.uvis_denuncias_listar')) if central_ti_url_allowed is defined else true) else 'false' }}"
@@ -633,9 +643,9 @@
           {% endif %}
 
           {% if (is_admin_panel_user or current_user.tipo_usuario|trim|lower in ['manutencao', 'piloto']) and not is_agro_context %}
-          <li class="nav-item">
+          <li class="nav-item" data-menu-group="operacao">
             {% set notificacoes_label %}Notificações{% if notif_count %} ({{ notif_count }} {{ 'não lida' if notif_count == 1 else 'não lidas' }}){% endif %}{% endset %}
-            <a
+            <a data-menu-key="notificacoes"
               class="nav-link sidebar-notificacoes {% if request.endpoint == 'main.notificacoes' %}active{% endif %}"
               href="{{ url_for('main.notificacoes') }}"
               title="{{ notificacoes_label }}" aria-label="{{ notificacoes_label }}"
@@ -697,7 +707,7 @@
             'main.agro_checklist_semanal_editar'
           ] %}
           {% if (central_ti_ui_guard(['main.agro_clientes_menu', 'main.agro_clientes_listar', 'main.agro_fornecedores_listar'], true) if central_ti_ui_guard is defined else (true)) %}
-          <li class="nav-item">
+          <li class="nav-item" data-menu-group="original">
             <button
               type="button"
               class="nav-link nav-link-toggle {% if agro_relacionamentos_menu_active %}active{% endif %}"
@@ -715,7 +725,7 @@
             <div class="collapse {% if agro_relacionamentos_menu_active %}show{% endif %}" id="menuRelacionamentosAgro">
               <ul class="nav flex-column sub-nav">
                 <li class="nav-item">
-                  <a
+                  <a data-menu-key="agro_clientes_menu"
                     class="nav-link sub-link {% if request.endpoint == 'main.agro_clientes_menu' %}active{% endif %}"
                     href="{{ url_for('main.agro_clientes_menu') }}"
                    data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_clientes_menu')) if central_ti_url_allowed is defined else true) else 'false' }}">
@@ -723,7 +733,7 @@
                   </a>
                 </li>
                 <li class="nav-item">
-                  <a
+                  <a data-menu-key="agro_clientes_listar"
                     class="nav-link sub-link {% if request.endpoint in ['main.agro_clientes_listar', 'main.agro_cliente_novo', 'main.agro_cliente_editar'] %}active{% endif %}"
                     href="{{ url_for('main.agro_clientes_listar') }}"
                    data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_clientes_listar')) if central_ti_url_allowed is defined else true) else 'false' }}">
@@ -731,10 +741,10 @@
                   </a>
                 </li>
                 <li class="nav-item">
-                  <a class="nav-link sub-link {{ 'active' if request.endpoint in ['main.agro_parceiros_listar','main.agro_parceiro_detalhe','main.agro_parceiro_novo'] else '' }}" href="{{ url_for('main.agro_parceiros_listar') }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_parceiros_listar')) if central_ti_url_allowed is defined else true) else 'false' }}"><i class="bi bi-person-lines-fill me-2"></i><span>Parceiros e oportunidades</span></a>
+                  <a data-menu-key="agro_parceiros_listar" class="nav-link sub-link {{ 'active' if request.endpoint in ['main.agro_parceiros_listar','main.agro_parceiro_detalhe','main.agro_parceiro_novo'] else '' }}" href="{{ url_for('main.agro_parceiros_listar') }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_parceiros_listar')) if central_ti_url_allowed is defined else true) else 'false' }}"><i class="bi bi-person-lines-fill me-2"></i><span>Parceiros e oportunidades</span></a>
                 </li>
                 <li class="nav-item">
-                  <a
+                  <a data-menu-key="agro_fornecedores_listar"
                     class="nav-link sub-link {% if request.endpoint in ['main.agro_fornecedores_listar', 'main.agro_fornecedor_novo', 'main.agro_fornecedor_editar'] %}active{% endif %}"
                     href="{{ url_for('main.agro_fornecedores_listar') }}"
                    data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_fornecedores_listar')) if central_ti_url_allowed is defined else true) else 'false' }}">
@@ -747,7 +757,7 @@
           {% endif %}
 
           {% if (central_ti_ui_guard(['main.agro_orcamentos_listar', 'main.agro_orcamentos_template_mapeamento', 'main.agro_contratos_listar'], true) if central_ti_ui_guard is defined else (true)) %}
-          <li class="nav-item">
+          <li class="nav-item" data-menu-group="original">
             <button
               type="button"
               class="nav-link nav-link-toggle {% if agro_comercial_menu_active %}active{% endif %}"
@@ -765,7 +775,7 @@
             <div class="collapse {% if agro_comercial_menu_active %}show{% endif %}" id="menuComercialAgro">
               <ul class="nav flex-column sub-nav">
                 <li class="nav-item">
-                  <a
+                  <a data-menu-key="agro_orcamentos_listar"
                     class="nav-link sub-link {% if request.endpoint in ['main.agro_orcamentos_listar', 'main.agro_orcamento_novo', 'main.agro_orcamento_editar'] %}active{% endif %}"
                     href="{{ url_for('main.agro_orcamentos_listar') }}"
                    data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_orcamentos_listar')) if central_ti_url_allowed is defined else true) else 'false' }}">
@@ -773,7 +783,7 @@
                   </a>
                 </li>
                 <li class="nav-item">
-                  <a
+                  <a data-menu-key="agro_orcamentos_template_mapeamento"
                     class="nav-link sub-link {% if request.endpoint in ['main.agro_orcamentos_template_mapeamento', 'main.agro_rd_mapeamento_editar'] %}active{% endif %}"
                     href="{{ url_for('main.agro_orcamentos_template_mapeamento') }}"
                    data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_orcamentos_template_mapeamento')) if central_ti_url_allowed is defined else true) else 'false' }}">
@@ -781,7 +791,7 @@
                   </a>
                 </li>
                 <li class="nav-item">
-                  <a
+                  <a data-menu-key="agro_contratos_listar"
                     class="nav-link sub-link {% if request.endpoint in ['main.agro_contratos_listar', 'main.agro_contrato_editar'] %}active{% endif %}"
                     href="{{ url_for('main.agro_contratos_listar') }}"
                    data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_contratos_listar')) if central_ti_url_allowed is defined else true) else 'false' }}">
@@ -793,7 +803,7 @@
           </li>
           {% endif %}
           {% if (central_ti_ui_guard(['main.agro_contratos_template', 'main.agro_os_listar', 'main.agro_logs_voo', 'main.agro_equipes_listar', 'main.agro_pilotos_listar', 'main.agro_talentos_listar', 'main.agro_equipamentos_listar', 'main.agro_checklists_semanais'], true) if central_ti_ui_guard is defined else (true)) %}
-          <li class="nav-item">
+          <li class="nav-item" data-menu-group="original">
             <button
               type="button"
               class="nav-link nav-link-toggle {% if agro_operacional_menu_active %}active{% endif %}"
@@ -812,7 +822,7 @@
               <ul class="nav flex-column sub-nav">
                 {% if (central_ti_ui_guard(['main.agro_contratos_template'], is_global_admin) if central_ti_ui_guard is defined else (is_global_admin)) %}
                 <li class="nav-item">
-                  <a
+                  <a data-menu-key="agro_contratos_template"
                     class="nav-link sub-link {% if request.endpoint == 'main.agro_contratos_template' %}active{% endif %}"
                     href="{{ url_for('main.agro_contratos_template') }}"
                    data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_contratos_template')) if central_ti_url_allowed is defined else true) else 'false' }}">
@@ -821,7 +831,7 @@
                 </li>
                 {% endif %}
                 <li class="nav-item">
-                  <a
+                  <a data-menu-key="agro_os_listar"
                     class="nav-link sub-link {% if request.endpoint in ['main.agro_os_listar', 'main.agro_os_nova', 'main.agro_os_enviar', 'main.agro_os_editar'] %}active{% endif %}"
                     href="{{ url_for('main.agro_os_listar') }}"
                    data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_os_listar')) if central_ti_url_allowed is defined else true) else 'false' }}">
@@ -829,7 +839,7 @@
                   </a>
                 </li>
                 <li class="nav-item">
-                  <a
+                  <a data-menu-key="agro_logs_voo"
                     class="nav-link sub-link {% if request.endpoint in ['main.agro_logs_voo', 'main.agro_logs_voo_exportar'] %}active{% endif %}"
                     href="{{ url_for('main.agro_logs_voo') }}"
                    data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_logs_voo')) if central_ti_url_allowed is defined else true) else 'false' }}">
@@ -837,7 +847,7 @@
                   </a>
                 </li>
                 <li class="nav-item">
-                  <a
+                  <a data-menu-key="agro_equipes_listar"
                     class="nav-link sub-link {% if request.endpoint in ['main.agro_equipes_listar', 'main.agro_equipe_nova', 'main.agro_equipe_editar'] %}active{% endif %}"
                     href="{{ url_for('main.agro_equipes_listar') }}"
                    data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_equipes_listar')) if central_ti_url_allowed is defined else true) else 'false' }}">
@@ -845,7 +855,7 @@
                   </a>
                 </li>
                 <li class="nav-item">
-                  <a
+                  <a data-menu-key="agro_pilotos_listar"
                     class="nav-link sub-link {% if request.endpoint in ['main.agro_pilotos_listar', 'main.agro_piloto_novo', 'main.agro_piloto_editar'] %}active{% endif %}"
                     href="{{ url_for('main.agro_pilotos_listar') }}"
                    data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_pilotos_listar')) if central_ti_url_allowed is defined else true) else 'false' }}">
@@ -854,7 +864,7 @@
                 </li>
                 {% if (central_ti_ui_guard(['main.agro_talentos_listar'], is_admin_panel_user) if central_ti_ui_guard is defined else (is_admin_panel_user)) %}
                 <li class="nav-item">
-                  <a
+                  <a data-menu-key="agro_talentos_listar"
                     class="nav-link sub-link {% if request.endpoint in ['main.agro_talentos_listar', 'main.agro_talento_novo', 'main.agro_talento_detalhe', 'main.agro_talento_pdf'] %}active{% endif %}"
                     href="{{ url_for('main.agro_talentos_listar') }}"
                    data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_talentos_listar')) if central_ti_url_allowed is defined else true) else 'false' }}">
@@ -863,7 +873,7 @@
                 </li>
                 {% endif %}
                 <li class="nav-item">
-                  <a
+                  <a data-menu-key="agro_equipamentos_listar"
                     class="nav-link sub-link {% if request.endpoint in ['main.agro_equipamentos_listar', 'main.agro_equipamento_novo', 'main.agro_equipamento_editar', 'main.agro_importar_planilha_drones'] %}active{% endif %}"
                     href="{{ url_for('main.agro_equipamentos_listar') }}"
                    data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_equipamentos_listar')) if central_ti_url_allowed is defined else true) else 'false' }}">
@@ -873,7 +883,7 @@
                 {% if current_user.tipo_usuario != 'piloto_agro' %}
                 {% set agro_checklists_url = url_for('main.agro_checklists_semanais') %}
                 <li class="nav-item">
-                  <a class="nav-link sub-link {% if request.endpoint in ['main.agro_checklists_semanais', 'main.agro_checklist_semanal_detalhe', 'main.agro_checklist_semanal_editar'] %}active{% endif %}"
+                  <a data-menu-key="agro_checklists_semanais" class="nav-link sub-link {% if request.endpoint in ['main.agro_checklists_semanais', 'main.agro_checklist_semanal_detalhe', 'main.agro_checklist_semanal_editar'] %}active{% endif %}"
                      href="{{ agro_checklists_url }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(agro_checklists_url, 'GET') if central_ti_url_allowed is defined else true) else 'false' }}">
                     <i class="bi bi-ui-checks-grid me-2"></i><span>Checklists semanais</span>
                   </a>
@@ -887,8 +897,8 @@
 
           {% if not is_agro_context %}
           {% if current_user.tipo_usuario == 'uvis' %}
-          <li class="nav-item">
-            <a
+          <li class="nav-item" data-menu-group="operacao">
+            <a data-menu-key="relatorios_coleta_imagens"
               class="nav-link {% if request.endpoint == 'main.relatorios_coleta_imagens' %}active{% endif %}"
               href="{{ url_for('main.relatorios_coleta_imagens') }}"
              data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.relatorios_coleta_imagens')) if central_ti_url_allowed is defined else true) else 'false' }}">
@@ -898,32 +908,32 @@
           {% endif %}
 
           {% if vigilancia_ui_enabled and acoes_publicas_ready|default(false) and acoes_publicas_can_view|default(false) %}
-          <li class="nav-item"><a class="nav-link {% if request.endpoint and request.endpoint.startswith('main.acoes_') %}active{% endif %}" href="{{ url_for('main.acoes_listar') }}"><i class="bi bi-megaphone me-2" aria-hidden="true"></i><span>Ações realizadas</span></a></li>
+          <li class="nav-item" data-menu-group="vigilancia"><a data-menu-key="acoes_listar" class="nav-link {% if request.endpoint and request.endpoint.startswith('main.acoes_') %}active{% endif %}" href="{{ url_for('main.acoes_listar') }}"><i class="bi bi-megaphone me-2" aria-hidden="true"></i><span>Ações realizadas</span></a></li>
           {% endif %}
           {% if vigilancia_ui_enabled %}
           {% if current_user.tipo_usuario == 'agente_endemias' %}
-          <li class="nav-item"><a class="nav-link {% if request.endpoint == 'main.vigilancia_agente' %}active{% endif %}" href="{{ url_for('main.vigilancia_agente') }}"><i class="bi bi-person-badge me-2" aria-hidden="true"></i><span>Meus levantamentos</span></a></li>
+          <li class="nav-item" data-menu-group="vigilancia"><a data-menu-key="vigilancia_agente" class="nav-link {% if request.endpoint == 'main.vigilancia_agente' %}active{% endif %}" href="{{ url_for('main.vigilancia_agente') }}"><i class="bi bi-person-badge me-2" aria-hidden="true"></i><span>Meus levantamentos</span></a></li>
           {% elif (central_ti_ui_guard(['main.vigilancia'], vigilancia_coordena_campo|default(false)) if central_ti_ui_guard is defined else vigilancia_coordena_campo|default(false)) %}
-          <li class="nav-item">
-            <a
+          <li class="nav-item" data-menu-group="vigilancia">
+            <a data-menu-key="vigilancia"
               class="nav-link {% if request.endpoint and request.endpoint.startswith('main.vigilancia') %}active{% endif %}"
               href="{{ url_for('main.vigilancia') }}"
               data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.vigilancia')) if central_ti_url_allowed is defined else true) else 'false' }}">
               <i class="bi bi-shield-check me-2" aria-hidden="true"></i><span>Vigilância</span>
             </a>
           </li>
-          <li class="nav-item">
-            <a class="nav-link {% if request.endpoint and request.endpoint.startswith('main.alertas') %}active{% endif %}" href="{{ url_for('main.alertas') }}">
+          <li class="nav-item" data-menu-group="vigilancia">
+            <a data-menu-key="alertas" class="nav-link {% if request.endpoint and request.endpoint.startswith('main.alertas') %}active{% endif %}" href="{{ url_for('main.alertas') }}">
               <i class="bi bi-bell me-2" aria-hidden="true"></i><span>Alertas</span>
             </a>
           </li>
-          <li class="nav-item">
-            <a class="nav-link {% if request.endpoint == 'main.vigilancia_agentes' %}active{% endif %}" href="{{ url_for('main.vigilancia_agentes') }}">
+          <li class="nav-item" data-menu-group="vigilancia">
+            <a data-menu-key="vigilancia_agentes" class="nav-link {% if request.endpoint == 'main.vigilancia_agentes' %}active{% endif %}" href="{{ url_for('main.vigilancia_agentes') }}">
               <i class="bi bi-geo-alt me-2" aria-hidden="true"></i><span>Agentes em campo</span>
             </a>
           </li>
-          <li class="nav-item">
-            <a class="nav-link {% if request.endpoint == 'main.vigilancia_pendentes' %}active{% endif %}" href="{{ url_for('main.vigilancia_pendentes') }}">
+          <li class="nav-item" data-menu-group="vigilancia">
+            <a data-menu-key="vigilancia_pendentes" class="nav-link {% if request.endpoint == 'main.vigilancia_pendentes' %}active{% endif %}" href="{{ url_for('main.vigilancia_pendentes') }}">
               <i class="bi bi-house-exclamation me-2" aria-hidden="true"></i><span>Imóveis pendentes</span>
             </a>
           </li>
@@ -932,8 +942,8 @@
           {% endif %}
 
           {% if is_global_admin or current_user.tipo_usuario in ['visualizar', 'cioest', 'operario', 'regional', 'prefeitura_admin', 'sup_veiculos'] or central_ti_profile_active|default(false) %}
-          <li class="nav-item">
-            <a
+          <li class="nav-item" data-menu-group="operacao">
+            <a data-menu-key="relatorios"
               class="nav-link {% if request.endpoint in ['main.relatorios', 'main.relatorios_solicitacoes', 'main.relatorios_os', 'main.relatorios_coleta_imagens'] %}active{% endif %}"
               href="{{ url_for('main.relatorios') }}"
              data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.relatorios')) if central_ti_url_allowed is defined else true) else 'false' }}">
@@ -941,8 +951,8 @@
             </a>
           </li>
           {% if not central_ti_profile_active|default(false) or current_user.tipo_usuario not in ['piloto', 'equipe_oceano', 'sup_veiculos', 'uvis'] %}
-          <li class="nav-item">
-            <a
+          <li class="nav-item" data-menu-group="operacao">
+            <a data-menu-key="agenda"
               class="nav-link {% if request.endpoint == 'main.agenda' %}active{% endif %}"
               href="{{ url_for('main.agenda') }}"
              data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agenda')) if central_ti_url_allowed is defined else true) else 'false' }}">
@@ -952,15 +962,15 @@
           {% endif %}
 
           {% if current_user.tipo_usuario in ['dev', 'diretor'] %}
-          <li class="nav-item">
-            <a class="nav-link {% if request.endpoint == 'main.ortomosaicos' %}active{% endif %}" href="{{ url_for('main.ortomosaicos') }}">
+          <li class="nav-item" data-menu-group="territorio">
+            <a data-menu-key="ortomosaicos" class="nav-link {% if request.endpoint == 'main.ortomosaicos' %}active{% endif %}" href="{{ url_for('main.ortomosaicos') }}">
               <i class="bi bi-layers me-2"></i><span>Ortomosaicos e curvas</span>
             </a>
           </li>
           {% endif %}
           {% if (central_ti_ui_guard(['main.painel_operacional'], current_user.tipo_usuario in ['dev', 'diretor']) if central_ti_ui_guard is defined else (current_user.tipo_usuario in ['dev', 'diretor'])) %}
-          <li class="nav-item">
-            <a
+          <li class="nav-item" data-menu-group="operacao">
+            <a data-menu-key="painel_operacional"
               class="nav-link {% if request.endpoint == 'main.painel_operacional' %}active{% endif %}"
               href="{{ url_for('main.painel_operacional') }}"
              data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.painel_operacional')) if central_ti_url_allowed is defined else true) else 'false' }}">
@@ -970,7 +980,7 @@
           {% endif %}
 {% if (central_ti_ui_guard(['main.admin_prefeituras', 'main.admin_usuarios_listar', 'main.admin_usuario_novo'], is_global_admin) if central_ti_ui_guard is defined else (is_global_admin)) %}
   {# ===================== USUÁRIOS ===================== #}       
-  <li class="nav-item">
+  <li class="nav-item" data-menu-group="administracao">
     <button type="button" class="nav-link nav-link-toggle" data-bs-toggle="collapse" data-bs-target="#menuUsuarios">
       <span><i class="bi bi-people-fill me-2"></i><span>Usuário</span></span>
       <i class="bi bi-chevron-down chevron"></i>
@@ -978,17 +988,17 @@
     <div class="collapse" id="menuUsuarios">
       <ul class="nav flex-column sub-nav">
         <li class="nav-item">
-          <a class="nav-link sub-link" href="{{ url_for('main.admin_prefeituras') }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.admin_prefeituras')) if central_ti_url_allowed is defined else true) else 'false' }}">
+          <a data-menu-key="admin_prefeituras" class="nav-link sub-link" href="{{ url_for('main.admin_prefeituras') }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.admin_prefeituras')) if central_ti_url_allowed is defined else true) else 'false' }}">
             <i class="bi bi-buildings me-2"></i><span>Prefeituras</span>
           </a>
         </li>
         <li class="nav-item">
-          <a class="nav-link sub-link" href="{{ url_for('main.admin_usuarios_listar') }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.admin_usuarios_listar')) if central_ti_url_allowed is defined else true) else 'false' }}">
+          <a data-menu-key="admin_usuarios_listar" class="nav-link sub-link" href="{{ url_for('main.admin_usuarios_listar') }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.admin_usuarios_listar')) if central_ti_url_allowed is defined else true) else 'false' }}">
             <i class="bi bi-list-ul me-2"></i><span>Listar</span>
           </a>
         </li>
         <li class="nav-item">
-          <a class="nav-link sub-link" href="{{ url_for('main.admin_usuario_novo') }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.admin_usuario_novo')) if central_ti_url_allowed is defined else true) else 'false' }}">
+          <a data-menu-key="admin_usuario_novo" class="nav-link sub-link" href="{{ url_for('main.admin_usuario_novo') }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.admin_usuario_novo')) if central_ti_url_allowed is defined else true) else 'false' }}">
             <i class="bi bi-person-plus-fill me-2"></i><span>Cadastrar</span>
           </a>
         </li>
@@ -999,8 +1009,8 @@
 
 {% if (central_ti_ui_guard(['main.clientes_menu'], is_global_admin or current_user.tipo_usuario == 'prefeitura_admin') if central_ti_ui_guard is defined else (is_global_admin or current_user.tipo_usuario == 'prefeitura_admin')) %}
   {# ===================== CLIENTES ===================== #} 
-  <li class="nav-item">
-    <a
+  <li class="nav-item" data-menu-group="administracao">
+    <a data-menu-key="clientes_menu"
       class="nav-link {% if request.endpoint in ['main.clientes_menu', 'main.listar_clientes', 'main.cadastrar_clientes', 'main.editar_cliente', 'main.admin_uvis_listar', 'main.admin_uvis_novo', 'main.admin_uvis_editar'] %}active{% endif %}"
       href="{{ url_for('main.clientes_menu') }}"
      data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.clientes_menu')) if central_ti_url_allowed is defined else true) else 'false' }}">
@@ -1010,8 +1020,8 @@
 {% endif %}
 
 {% if (central_ti_ui_guard(['main.admin_logs_usuarios'], is_dev_user(current_user)) if central_ti_ui_guard is defined else (is_dev_user(current_user))) %}
-  <li class="nav-item">
-    <a
+  <li class="nav-item" data-menu-group="administracao">
+    <a data-menu-key="admin_logs_usuarios"
       class="nav-link {% if request.endpoint == 'main.admin_logs_usuarios' %}active{% endif %}"
       href="{{ url_for('main.admin_logs_usuarios') }}"
      data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.admin_logs_usuarios')) if central_ti_url_allowed is defined else true) else 'false' }}">
@@ -1020,8 +1030,8 @@
   </li>
 {% endif %}
 {% if (central_ti_ui_guard(['main.dev_dashboard'], is_dev_user(current_user)) if central_ti_ui_guard is defined else (is_dev_user(current_user))) %}
-  <li class="nav-item">
-    <a
+  <li class="nav-item" data-menu-group="administracao">
+    <a data-menu-key="dev_dashboard"
       class="nav-link {% if request.endpoint == 'main.dev_dashboard' %}active{% endif %}"
       href="{{ url_for('main.dev_dashboard') }}"
      data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.dev_dashboard')) if central_ti_url_allowed is defined else true) else 'false' }}">
@@ -1031,16 +1041,16 @@
 {% endif %}
           {% endif %} 
 {% if is_dev_user(current_user) %}
-  <li class="nav-item">
-    <a class="nav-link {% if request.endpoint == 'main.dev_video_uploads' %}active{% endif %}"
+  <li class="nav-item" data-menu-group="administracao">
+    <a data-menu-key="dev_video_uploads" class="nav-link {% if request.endpoint == 'main.dev_video_uploads' %}active{% endif %}"
        href="{{ url_for('main.dev_video_uploads') }}">
       <i class="bi bi-cloud-arrow-up me-2" aria-hidden="true"></i><span>Envios de vídeos</span>
     </a>
   </li>
 {% endif %}
           {% if (central_ti_ui_guard(['main.estoque_listar'], current_user.tipo_usuario in ['dev', 'diretor', 'manutencao']) if central_ti_ui_guard is defined else (current_user.tipo_usuario in ['dev', 'diretor', 'manutencao'])) %}
-          <li class="nav-item">
-            <a
+          <li class="nav-item" data-menu-group="frota">
+            <a data-menu-key="estoque_listar"
               class="nav-link {% if request.endpoint in ['main.estoque_listar', 'main.estoque_novo', 'main.estoque_editar'] %}active{% endif %}"
               href="{{ url_for('main.estoque_listar') }}"
              data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.estoque_listar')) if central_ti_url_allowed is defined else true) else 'false' }}">
@@ -1050,7 +1060,7 @@
           {% endif %}
           {# ===================== PILOTOS ===================== #} 
           {% if (central_ti_ui_guard(['main.listar_pilotos', 'main.cadastrar_pilotos'], is_global_admin or current_user.tipo_usuario in ['visualizar', 'cioest', 'regional', 'operario', 'operador', 'prefeitura_admin', 'sup_veiculos']) if central_ti_ui_guard is defined else (is_global_admin or current_user.tipo_usuario in ['visualizar', 'cioest', 'regional', 'operario', 'operador', 'prefeitura_admin', 'sup_veiculos'])) %}
-          <li class="nav-item">
+          <li class="nav-item" data-menu-group="equipes">
             <button
               type="button"
               class="nav-link nav-link-toggle"
@@ -1067,7 +1077,7 @@
             <div class="collapse" id="menuPilotos">
               <ul class="nav flex-column sub-nav">
                 <li class="nav-item">
-                  <a
+                  <a data-menu-key="listar_pilotos"
                     class="nav-link sub-link"
                     href="{{ url_for('main.listar_pilotos') }}"
                    data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.listar_pilotos')) if central_ti_url_allowed is defined else true) else 'false' }}">
@@ -1076,7 +1086,7 @@
                 </li>
                 {% if (central_ti_ui_guard(['main.cadastrar_pilotos'], is_global_admin or current_user.tipo_usuario|lower in ['operario', 'operador', 'prefeitura_admin' , 'sup_veiculos']) if central_ti_ui_guard is defined else (is_global_admin or current_user.tipo_usuario|lower in ['operario', 'operador', 'prefeitura_admin' , 'sup_veiculos'])) %}
                 <li class="nav-item">
-                  <a
+                  <a data-menu-key="cadastrar_pilotos"
                     class="nav-link sub-link"
                     href="{{ url_for('main.cadastrar_pilotos') }}"
                    data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.cadastrar_pilotos')) if central_ti_url_allowed is defined else true) else 'false' }}">
@@ -1092,16 +1102,16 @@
 
           {# ===================== EQUIPAMNETOS ===================== #} 
           {% if (central_ti_ui_guard(['main.listar_equipamentos', 'main.veiculos_menu', 'main.veiculos_alertas_limpeza'], is_global_admin or current_user.tipo_usuario|lower in ['operario', 'operador', 'prefeitura_admin', 'sup_veiculos']) if central_ti_ui_guard is defined else (is_global_admin or current_user.tipo_usuario|lower in ['operario', 'operador', 'prefeitura_admin', 'sup_veiculos'])) %}
-          <li class="nav-item">
-            <a class="nav-link {% if request.endpoint in ['main.listar_equipamentos', 'main.importar_planilha_drones'] %}active{% endif %}"
+          <li class="nav-item" data-menu-group="frota">
+            <a data-menu-key="listar_equipamentos" class="nav-link {% if request.endpoint in ['main.listar_equipamentos', 'main.importar_planilha_drones'] %}active{% endif %}"
               href="{{ url_for('main.listar_equipamentos') }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.listar_equipamentos')) if central_ti_url_allowed is defined else true) else 'false' }}">
               <i class="bi bi-gear-fill me-2"></i><span>Equipamentos</span>
             </a> 
           </li>
           {% if (central_ti_ui_guard(['main.veiculos_menu', 'main.veiculos_alertas_limpeza'], is_global_admin or current_user.tipo_usuario|lower in ['operario', 'operador', 'prefeitura_admin', 'sup_veiculos']) if central_ti_ui_guard is defined else (is_global_admin or current_user.tipo_usuario|lower in ['operario', 'operador', 'prefeitura_admin', 'sup_veiculos'])) %}
           {# ===================== VEÍCULOS ===================== #}
-          <li class="nav-item">
-            <a class="nav-link {% if request.endpoint in ['main.veiculos_menu', 'main.listar_veiculos', 'main.veiculos_rastreamento', 'main.veiculos_logs', 'main.veiculos_limpezas', 'main.exportar_logs_veiculos_xlsx', 'main.admin_checklists_semanais', 'main.editar_veiculo', 'main.cadastrar_veiculo', 'main.veiculos_alertas_limpeza'] %}active{% endif %}"
+          <li class="nav-item" data-menu-group="frota">
+            <a data-menu-key="veiculos_menu" class="nav-link {% if request.endpoint in ['main.veiculos_menu', 'main.listar_veiculos', 'main.veiculos_rastreamento', 'main.veiculos_logs', 'main.veiculos_limpezas', 'main.exportar_logs_veiculos_xlsx', 'main.admin_checklists_semanais', 'main.editar_veiculo', 'main.cadastrar_veiculo', 'main.veiculos_alertas_limpeza'] %}active{% endif %}"
                href="{{ url_for('main.veiculos_menu') }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.veiculos_menu')) if central_ti_url_allowed is defined else true) else 'false' }}">
               <span>
                 <i class="bi bi-truck-front-fill me-2"></i>
@@ -1115,8 +1125,8 @@
             </a>
           </li>
           {% if (central_ti_ui_guard(['main.veiculos_alertas_limpeza'], current_user.trabalha_oceano_azul) if central_ti_ui_guard is defined else current_user.trabalha_oceano_azul) %}
-          <li class="nav-item">
-            <a class="nav-link {% if request.endpoint == 'main.veiculos_alertas_limpeza' %}active{% endif %}"
+          <li class="nav-item" data-menu-group="frota">
+            <a data-menu-key="veiculos_alertas_limpeza" class="nav-link {% if request.endpoint == 'main.veiculos_alertas_limpeza' %}active{% endif %}"
                href="{{ url_for('main.veiculos_alertas_limpeza') }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.veiculos_alertas_limpeza')) if central_ti_url_allowed is defined else true) else 'false' }}">
               <i class="bi bi-droplet-half me-2"></i><span>Alertas Limpeza</span>
               {% if limpeza_alertas_admin_count and limpeza_alertas_admin_count > 0 %}
@@ -1131,7 +1141,7 @@
 
           {% endif %} {# ===================== EQUIPES (ADMIN COMPLETO / UVIS SÓ LISTAR) ===================== #} 
           {% if (central_ti_ui_guard(['main.listar_equipes', 'main.cadastrar_equipes'], is_global_admin or current_user.tipo_usuario in ['uvis', 'regional', 'operario', 'operador', 'prefeitura_admin', 'sup_veiculos']) if central_ti_ui_guard is defined else (is_global_admin or current_user.tipo_usuario in ['uvis', 'regional', 'operario', 'operador', 'prefeitura_admin', 'sup_veiculos'])) %}
-          <li class="nav-item">
+          <li class="nav-item" data-menu-group="equipes">
             <button type="button" class="nav-link nav-link-toggle" data-bs-toggle="collapse" data-bs-target="#menuEquipes">
               <span>
                 <i class="bi bi-people-fill me-2"></i>
@@ -1143,7 +1153,7 @@
             <div class="collapse" id="menuEquipes">
               <ul class="nav flex-column sub-nav">
                 <li class="nav-item">
-                  <a class="nav-link sub-link" href="{{ url_for('main.listar_equipes') }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.listar_equipes')) if central_ti_url_allowed is defined else true) else 'false' }}">
+                  <a data-menu-key="listar_equipes" class="nav-link sub-link" href="{{ url_for('main.listar_equipes') }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.listar_equipes')) if central_ti_url_allowed is defined else true) else 'false' }}">
                     <i class="bi bi-list-ul me-2"></i><span>Listar</span>
                   </a>
                 </li>
@@ -1151,7 +1161,7 @@
                 {# ✅ Somente ADMIN pode cadastrar equipes da Oceano Azul #}
                 {% if (central_ti_ui_guard(['main.cadastrar_equipes'], is_global_admin or current_user.tipo_usuario|lower in ['operario', 'operador', 'prefeitura_admin', 'sup_veiculos']) if central_ti_ui_guard is defined else (is_global_admin or current_user.tipo_usuario|lower in ['operario', 'operador', 'prefeitura_admin', 'sup_veiculos'])) %}
                 <li class="nav-item">
-                  <a class="nav-link sub-link" href="{{ url_for('main.cadastrar_equipes') }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.cadastrar_equipes')) if central_ti_url_allowed is defined else true) else 'false' }}">
+                  <a data-menu-key="cadastrar_equipes" class="nav-link sub-link" href="{{ url_for('main.cadastrar_equipes') }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.cadastrar_equipes')) if central_ti_url_allowed is defined else true) else 'false' }}">
                     <i class="bi bi-person-plus-fill me-2"></i><span>Cadastrar</span>
                   </a>
                 </li>
@@ -1163,7 +1173,7 @@
 
           {# ===================== ACESSOS OPERACIONAIS (UVIS) ===================== #}
           {% if (central_ti_ui_guard(['main.admin_listar_equipes_uvis'], is_global_admin or current_user.tipo_usuario|lower in ['operario', 'operador']) if central_ti_ui_guard is defined else (is_global_admin or current_user.tipo_usuario|lower in ['operario', 'operador'])) %}
-          <li class="nav-item">
+          <li class="nav-item" data-menu-group="equipes">
             <button type="button" class="nav-link nav-link-toggle" data-bs-toggle="collapse" data-bs-target="#menuEquipesUvis">
               <span>
                 <i class="bi bi-person-workspace me-2"></i>
@@ -1178,7 +1188,7 @@
                 {# --- ADMIN: lista global --- #}
                 {% if (central_ti_ui_guard(['main.admin_listar_equipes_uvis'], is_global_admin or current_user.tipo_usuario|lower in ['operario', 'operador', 'prefeitura_admin']) if central_ti_ui_guard is defined else (is_global_admin or current_user.tipo_usuario|lower in ['operario', 'operador', 'prefeitura_admin'])) %}
                 <li class="nav-item">
-                  <a class="nav-link sub-link {% if request.endpoint in ['main.admin_listar_equipes_uvis','main.admin_listar_membros_equipe_uvis'] %}active{% endif %}"
+                  <a data-menu-key="admin_listar_equipes_uvis" class="nav-link sub-link {% if request.endpoint in ['main.admin_listar_equipes_uvis','main.admin_listar_membros_equipe_uvis'] %}active{% endif %}"
                     href="{{ url_for('main.admin_listar_equipes_uvis') }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.admin_listar_equipes_uvis')) if central_ti_url_allowed is defined else true) else 'false' }}">
                     <i class="bi bi-key-fill me-2"></i><span>Acessos</span>
                   </a>
@@ -1188,14 +1198,14 @@
                 {# --- UVIS: lista e cadastrar (dela) --- #}
                 {% if current_user.tipo_usuario == 'uvis' %}
                 <li class="nav-item">
-                  <a class="nav-link sub-link {% if request.endpoint in ['main.listar_equipes_uvis','main.listar_membros_equipe_uvis'] %}active{% endif %}"
+                  <a data-menu-key="listar_equipes_uvis" class="nav-link sub-link {% if request.endpoint in ['main.listar_equipes_uvis','main.listar_membros_equipe_uvis'] %}active{% endif %}"
                     href="{{ url_for('main.listar_equipes_uvis') }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.listar_equipes_uvis')) if central_ti_url_allowed is defined else true) else 'false' }}">
                     <i class="bi bi-list-ul me-2"></i><span>Listar</span>
                   </a>
                 </li>
 
                 <li class="nav-item">
-                  <a class="nav-link sub-link {% if request.endpoint == 'main.criar_equipe_uvis' %}active{% endif %}"
+                  <a data-menu-key="criar_equipe_uvis" class="nav-link sub-link {% if request.endpoint == 'main.criar_equipe_uvis' %}active{% endif %}"
                     href="{{ url_for('main.criar_equipe_uvis') }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.criar_equipe_uvis')) if central_ti_url_allowed is defined else true) else 'false' }}">
                     <i class="bi bi-person-plus-fill me-2"></i><span>Cadastrar</span>
                   </a>
@@ -1209,8 +1219,8 @@
 
 
           {% if current_user.tipo_usuario == 'uvis' %}
-          <li class="nav-item">
-            <a
+          <li class="nav-item" data-menu-group="equipes">
+            <a data-menu-key="uvis_acesso_operacional"
               class="nav-link {% if request.endpoint == 'main.uvis_acesso_operacional' %}active{% endif %}"
               href="{{ url_for('main.uvis_acesso_operacional') }}"
              data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.uvis_acesso_operacional')) if central_ti_url_allowed is defined else true) else 'false' }}">
@@ -1218,8 +1228,8 @@
             </a>
           </li>
 
-          <li class="nav-item">
-            <a
+          <li class="nav-item" data-menu-group="operacao">
+            <a data-menu-key="agenda"
               class="nav-link {% if request.endpoint == 'main.agenda' %}active{% endif %}"
               href="{{ url_for('main.agenda') }}"
              data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agenda')) if central_ti_url_allowed is defined else true) else 'false' }}">
@@ -1227,16 +1237,16 @@
             </a>
           </li>
           {% endif %}
-          <li class="nav-item">
-            <a href="{{ url_for('main.mapa_relatorio') }}" 
+          <li class="nav-item" data-menu-group="territorio">
+            <a data-menu-key="mapa_relatorio" href="{{ url_for('main.mapa_relatorio') }}"
               class="nav-link {{ 'active' if request.endpoint == 'main.mapa_relatorio' }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.mapa_relatorio')) if central_ti_url_allowed is defined else true) else 'false' }}">
               <i class="bi bi-geo-fill me-2"></i>
               <span>Mapas</span>
               <span class="badge rounded-pill bg-danger ms-auto small animate-pulse" style="font-size: 0.6rem;">LIVE</span>
             </a>
           </li>
-          <li class="nav-item">
-            <a
+          <li class="nav-item" data-menu-group="territorio">
+            <a data-menu-key="consultar_endereco_geolocalizacao"
               class="nav-link {% if request.endpoint == 'main.consultar_endereco_geolocalizacao' %}active{% endif %}"
               href="{{ url_for('main.consultar_endereco_geolocalizacao') }}"
              data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.consultar_endereco_geolocalizacao')) if central_ti_url_allowed is defined else true) else 'false' }}">
@@ -1244,8 +1254,8 @@
             </a>
           </li>
           {% if (central_ti_ui_guard(['main.backups_list_page'], is_dev_user(current_user)) if central_ti_ui_guard is defined else (is_dev_user(current_user))) %}
-            <li class="nav-item">
-              <a class="nav-link {% if request.endpoint in ['main.backups_list_page','main.backup_page'] %}active{% endif %}"
+            <li class="nav-item" data-menu-group="administracao">
+              <a data-menu-key="backups_list_page" class="nav-link {% if request.endpoint in ['main.backups_list_page','main.backup_page'] %}active{% endif %}"
                 href="{{ url_for('main.backups_list_page') }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.backups_list_page')) if central_ti_url_allowed is defined else true) else 'false' }}">
                 <i class="bi bi-database-down me-2"></i><span>Backups</span>
               </a>
@@ -1676,7 +1686,7 @@
 
 
             // ✅ Lógica Unificada Sidebar
-            if (sidebarToggle) {
+            if (sidebarToggle && !document.getElementById("appSidebar")?.classList.contains("sidebar-ready")) {
                 sidebarToggle.addEventListener("click", () => {
                     if (window.innerWidth < 992) {
                         body.classList.toggle("sidebar-open");
