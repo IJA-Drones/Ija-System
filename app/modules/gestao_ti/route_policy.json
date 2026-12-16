@@ -543,9 +543,6 @@
   "main.listar_drones": {
     "GET": "prefeitura.equipamentos.consultar"
   },
-  "main.hangar_digital": {
-    "GET": "prefeitura.equipamentos.consultar"
-  },
   "main.listar_baterias": {
     "GET": "prefeitura.equipamentos.consultar"
   },
@@ -735,12 +732,6 @@
     "GET": "prefeitura.mapas.consultar"
   },
   "main.mapa_operacional_historico": {
-    "GET": "prefeitura.mapas.consultar"
-  },
-  "main.replay_operacional": {
-    "GET": "prefeitura.mapas.consultar"
-  },
-  "main.replay_operacional_dados": {
     "GET": "prefeitura.mapas.consultar"
   },
   "main.heatmap_data": {

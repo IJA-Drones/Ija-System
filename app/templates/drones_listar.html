@@ -19,9 +19,6 @@
         </h2>
 
         <div class="header-actions">
-            {% if can_view_hangar %}
-            <a href="{{ url_for('main.hangar_digital') }}" class="btn btn-outline-primary"><i class="bi bi-box me-1" aria-hidden="true"></i>Hangar digital</a>
-            {% endif %}
             <a href="{{ url_for('main.listar_controles') }}" class="btn btn-outline-primary"><i class="bi bi-controller me-1" aria-hidden="true"></i>Controles remotos</a>
             <a href="{{ url_for('main.listar_equipamentos') }}" class="btn btn-outline-secondary d-flex align-items-center" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.listar_equipamentos')) if central_ti_url_allowed is defined else true) else 'false' }}">
                 <i class="bi bi-arrow-left"></i> Voltar

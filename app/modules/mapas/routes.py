@@ -1,12 +1,10 @@
-from datetime import date, datetime
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
-from flask import abort, current_app, jsonify, render_template, request
+from flask import current_app, jsonify, render_template, request
 from flask_login import current_user, login_required
-from sqlalchemy.exc import SQLAlchemyError
 
 from app.clients.google_maps_client import geocode_endereco_google
-from app.extensions import db
-from app.modules.mapas import replay
 from app.modules.mapas.service import (
     build_heatmap_points,
     build_uvis_disponiveis,
@@ -15,7 +13,8 @@ from app.modules.mapas.service import (
     get_mapa_relatorio_key,
 )
 from app.shared.query_filters import normalize_larva_filter
-from app.shared.timezone import BRAZIL_TZ, current_brazil_date
+
+BRAZIL_TZ = ZoneInfo("America/Sao_Paulo")
 
 
 def _optional_integer_filter(name, *, minimum, maximum=None):
@@ -31,43 +30,6 @@ def _optional_integer_filter(name, *, minimum, maximum=None):
 
 
 def register_routes(bp):
-    replay_endpoints = {f"{bp.name}.replay_operacional", f"{bp.name}.replay_operacional_dados"}
-
-    @bp.after_request
-    def prevent_replay_cache(response):
-        if request.endpoint in replay_endpoints:
-            response.headers["Cache-Control"] = "private, no-store"
-        return response
-
-    @bp.get("/mapas/replay", endpoint="replay_operacional")
-    @login_required
-    def replay_operacional():
-        if not replay.can_view_replay(current_user):
-            abort(403)
-        return render_template("replay_operacional.html", today_iso=current_brazil_date().isoformat())
-
-    @bp.get("/api/mapas/replay", endpoint="replay_operacional_dados")
-    @login_required
-    def replay_operacional_dados():
-        if not replay.can_view_replay(current_user):
-            return jsonify(message="Sem acesso ao replay operacional."), 403
-        values = request.args.getlist("date")
-        if set(request.args) != {"date"} or len(values) != 1:
-            return jsonify(message="Informe uma única data no formato AAAA-MM-DD."), 400
-        try:
-            day = date.fromisoformat(values[0])
-            if day.isoformat() != values[0] or day > current_brazil_date():
-                raise ValueError
-            return jsonify(replay.build_replay(day, current_user))
-        except (ValueError, OverflowError):
-            return jsonify(message="Escolha uma data válida até hoje, no formato AAAA-MM-DD."), 400
-        except PermissionError:
-            return jsonify(message="Sem acesso ao replay operacional."), 403
-        except SQLAlchemyError as exc:
-            db.session.rollback()
-            current_app.logger.error("Falha na consulta do replay operacional (%s).", type(exc).__name__)
-            return jsonify(message="Não foi possível consultar o replay agora. Tente novamente."), 503
-
     @bp.route("/api/geocode", methods=["POST"], endpoint="api_geocode")
     @login_required
     def api_geocode():
@@ -183,7 +145,6 @@ def register_routes(bp):
             "mapa_relatorio.html",
             uvis_disponiveis=available,
             uvis_territory_links=build_uvis_territory_links(available),
-            can_view_replay=replay.can_view_replay(current_user),
             google_maps_key=google_maps_key,
             mes_atual=hoje_brasil.month,
             ano_atual=hoje_brasil.year,
