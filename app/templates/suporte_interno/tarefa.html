@@ -1,9 +1,9 @@
 {% extends 'suporte_interno/base.html' %}
 {% import 'suporte_interno/_componentes.html' as ui %}
 {% set dados = form or {} %}
-{% set titulo = tarefa.titulo if tarefa else ('Nova tarefa vinculada' if ticket else 'Nova tarefa interna') %}
-{% set chamado_id = tarefa.chamado_id if tarefa else (ticket.id if ticket else none) %}
-{% set voltar = url_for('suporte_interno.detalhe', ticket_id=ticket.id) if ticket else url_for('suporte_interno.quadro') %}
+{% set titulo = tarefa.titulo if tarefa else 'Nova tarefa interna' %}
+{% set chamado_id = tarefa.chamado_id if tarefa else none %}
+{% set voltar = url_for('suporte_interno.quadro') %}
 {% set prioridade = dados.get('prioridade', tarefa.prioridade if tarefa else 'medium') if gerencia_quadro else (tarefa.prioridade if tarefa else 'medium') %}
 {% set disponivel = tarefa and not gerencia_quadro and not tarefa.responsavel_id %}
 {% block title %}{{ titulo }} · Quadro da equipe{% endblock %}
@@ -27,7 +27,7 @@
 <div class="sup-tarefa">
   <header class="sup-tarefa-cabecalho">
     <div class="sup-details-meta">
-      {{ ui.voltar(voltar, 'Voltar ao chamado' if ticket else 'Quadro da equipe') }}
+      {{ ui.voltar(voltar, 'Quadro da equipe') }}
       {% if tarefa %}<span class="sup-id">Tarefa #{{ tarefa.id }}</span>{% endif %}
       {% if chamado_id and is_dev %}
       <a class="sup-canal sup-link" data-canal="chamado" href="{{ url_for('suporte_interno.detalhe', ticket_id=chamado_id) }}">{{ ui.icon('link-45deg') }} Chamado #{{ chamado_id }}</a>
@@ -154,6 +154,9 @@
       <dl class="sup-summary sup-tarefa-historico">
         {% if tarefa.criador %}
         <div><dt>{{ ui.icon('person') }} Criada por</dt><dd>{{ tarefa.criador.nome_uvis }} <time datetime="{{ tarefa.criado_em.isoformat() }}">{{ tarefa.criado_em.strftime('%d/%m/%Y') }}</time></dd></div>
+        {% elif chamado_id %}
+        <div><dt>{{ ui.icon('headset') }} Origem</dt><dd>Gerada pelo chamado #{{ chamado_id }} de <time datetime="{{ tarefa.criado_em.isoformat() }}">{{ tarefa.criado_em.strftime('%d/%m/%Y') }}</time>
+          <small>Para responder ao solicitante, <a class="sup-link" href="{{ url_for('suporte_interno.detalhe', ticket_id=chamado_id) }}">abra o chamado</a>.</small></dd></div>
         {% endif %}
         {% if tarefa.revisado_em %}
         <div><dt>{{ ui.icon('check-circle') }} Revisão aprovada</dt><dd>{{ tarefa.revisor.nome_uvis if tarefa.revisor else '' }} <time datetime="{{ tarefa.revisado_em.isoformat() }}">{{ tarefa.revisado_em.strftime('%d/%m/%Y') }}</time></dd></div>

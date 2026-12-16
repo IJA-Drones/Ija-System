@@ -263,14 +263,13 @@ def _notify_task_changes(task, user, *, old_owner=None, old_status=None):
 
 
 @_transaction
-def create_team_task(user, form, *, ticket=None):
+def create_team_task(user, form):
     if not is_dev(user):
         raise ValueError('Você não tem acesso para criar esta tarefa.')
     manager = can_manage_team_board(user)
-    task = TarefaEquipe(criado_por_id=user.id, chamado_id=ticket.id if ticket else None)
+    task = TarefaEquipe(criado_por_id=user.id)
     _task_details(task, form)
-    if ticket is None:
-        _task_channel(task, form)
+    _task_channel(task, form)
     if manager:
         _task_priority(task, form)
     _task_assignee(task, user, form.get('responsavel_id', '' if manager else user.id))
@@ -378,6 +377,13 @@ def create_ticket(user, *, titulo, categoria, descricao, tela='', impacto='', im
     db.session.add(ticket)
     db.session.flush()
     _event(ticket, user, 'Chamado aberto e encaminhado à triagem.')
+    # O cartão nasce na mesma transação. Depois, atendimento e trabalho interno
+    # têm responsáveis, etapas e prioridades independentes.
+    db.session.add(TarefaEquipe(
+        chamado_id=ticket.id, titulo=ticket.titulo, descricao=ticket.descricao,
+        prioridade=ticket.prioridade, status='a_fazer', criado_em=ticket.criado_em,
+        atualizado_em=ticket.atualizado_em,
+    ))
     return ticket
 
 

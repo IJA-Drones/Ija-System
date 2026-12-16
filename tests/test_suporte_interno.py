@@ -4,11 +4,15 @@ from contextlib import nullcontext
 from datetime import date
 from io import BytesIO
 import json
+from pathlib import Path
 from threading import Barrier
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 from PIL import Image
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from alembic.script import ScriptDirectory
 from pypdf import PdfWriter
 import pytest
 
@@ -212,48 +216,53 @@ def test_estagiario_dev_faz_triagem_mas_segue_regras_do_quadro(app, dev_intern):
     board = BASE + '/quadro'
     ticket = open_ticket(member, 'Relatório em branco').location
     assert ticket in intern.get(BASE + '/fila').text
-    assert triage(app, intern, ticket, status='em_andamento', estimativa_dias=1,
+    assert triage(app, intern, ticket, status='em_andamento', estimativa_dias=1, prioridade='high',
                   responsavel_id=user_id, _csrf_token=token).status_code == 303
-    create = ticket + '/tarefas/nova'
-    assert create in intern.get(ticket).text
-    creation = intern.get(create)
-    assert creation.status_code == 200 and 'name="prioridade"' not in creation.text
-    form = {'titulo': 'Testar exportação', 'descricao': 'Conferir as linhas.', 'prioridade': 'high'}
-    created = intern.post(create, data={**form, '_csrf_token': token})
-    assert created.status_code == 303
-    task = created.location
-    assert task in intern.get(board + '?minhas=1').text
-    assert ticket in intern.get(task).text
-    assert task in intern.get(ticket).text
     with app.app_context():
         linked = TarefaEquipe.query.one()
         assert linked.chamado_id == ChamadoInterno.query.one().id
-        assert (linked.responsavel_id, linked.prioridade) == (user_id, 'medium')
+        assert (linked.status, linked.responsavel_id, linked.prioridade) == ('a_fazer', None, 'medium')
+        history = ChamadoInternoEvento.query.count()
+        task = f'{board}/tarefas/{linked.id}'
+    assert task in intern.get(board + '?minhas=sem').text
+    assert task in intern.get(ticket).text
+    assert ticket in intern.get(task).text
+    assert intern.post(task + '/responsavel', data={
+        'versao': '1', 'responsavel_id': user_id, '_csrf_token': token,
+    }).status_code == 303
+    assert task in intern.get(board + '?minhas=1').text
+    assert 'name="prioridade"' not in intern.get(task).text
     move = task + '/mover'
-    for version, status in enumerate(('em_andamento', 'em_revisao'), start=1):
-        assert intern.post(move, data={'versao': version, 'status': status, '_csrf_token': token}).status_code == 303
-    approve = {'versao': '3', 'status': 'concluido', '_csrf_token': token}
+    assert intern.post(move, data={'versao': '2', 'status': 'em_andamento', '_csrf_token': token}).status_code == 303
+    assert intern.post(task, data={
+        'versao': '3', 'status': 'em_revisao', 'entrega': 'Teste reservado da equipe',
+        'prioridade': 'low', '_csrf_token': token,
+    }).status_code == 303
+    approve = {'versao': '4', 'status': 'concluido', '_csrf_token': token}
     assert intern.post(move, data=approve).status_code == 422
     assert intern.post(task, data=approve).status_code == 422
     assert dev.post(move, data={**approve, '_csrf_token': TOKEN}).status_code == 303
+    with app.app_context():
+        linked, case = TarefaEquipe.query.one(), ChamadoInterno.query.one()
+        assert (linked.status, linked.prioridade) == ('concluido', 'medium')
+        assert (case.status, case.responsavel_id, case.prioridade) == ('em_andamento', user_id, 'high')
+        assert ChamadoInternoEvento.query.count() == history
+    for actor in (member, dev):
+        assert 'Teste reservado da equipe' not in actor.get(ticket).text
 
     other = open_ticket(member, 'Falha no filtro').location
     other_create = other + '/tarefas/nova'
-    hidden = dev.post(other_create, data={
-        **form, 'titulo': 'Tarefa da Ester', 'responsavel_id': '5', '_csrf_token': TOKEN,
-    }).location
-    available = dev.post(board + '/tarefas/nova', data={**form, '_csrf_token': TOKEN}).location
-    page = intern.get(board).text
-    assert available in page and hidden not in page
+    hidden = dev.get(other_create).location
+    assert dev.post(hidden, data={
+        'titulo': 'Tarefa da Ester', 'descricao': 'Conferir o filtro.', 'prioridade': 'high',
+        'responsavel_id': '5', 'versao': '1', '_csrf_token': TOKEN,
+    }).status_code == 303
+    assert hidden not in intern.get(board).text
     assert intern.get(hidden).status_code == 404
     detail = intern.get(other)
     assert detail.status_code == 200 and hidden not in detail.text and 'Tarefa da Ester' not in detail.text
-    for response in (intern.get(other_create), intern.post(other_create, data={**form, '_csrf_token': token})):
-        assert response.location != hidden and 'Tarefa da Ester' not in response.text
-    assert intern.post(available + '/responsavel', data={
-        'versao': '1', 'responsavel_id': user_id, '_csrf_token': token,
-    }).status_code == 303
-    assert available in intern.get(board + '?minhas=1').text
+    for response in (intern.get(other_create), intern.post(other_create, data={'_csrf_token': token})):
+        assert response.status_code == 404 and 'Tarefa da Ester' not in response.text
 
 
 def test_quadro_atribuicao_entrega_revisao_e_acesso_limitado(app):
@@ -605,28 +614,75 @@ def test_quadro_estagiario_distribui_tarefa_sem_responsavel(app, board_members, 
 
 def test_quadro_vinculo_com_chamado_fica_interno_e_nao_duplica(app):
     member, dev = logged_in(app, 1), logged_in(app, 3)
+    board = BASE + '/quadro'
+    updates = board + '/atualizacoes?origem=chamados'
+    before = dev.get(updates).headers['ETag']
     path = open_ticket(member, 'Erro na exportação').location
-    create = path + '/tarefas/nova'
-    assert create in dev.get(path).text
-    assert member.get(create).status_code == 403
-    assert 'Criar tarefa vinculada' not in member.get(path).text
-    assert 'Erro na exportação' in dev.get(create).text
-    form = {'titulo': 'Investigar planilha', 'descricao': 'Registre o resultado do teste.',
-            'prioridade': 'high', 'canal_origem': 'whatsapp', '_csrf_token': TOKEN}
-    created = dev.post(create, data=form)
-    assert created.status_code == 303
-    task = created.location
-    assert dev.post(create, data=form).location == task
-    assert task in dev.get(path).text
-    assert path in dev.get(task).text
-    assert 'Investigar planilha' in dev.get(BASE + '/quadro?origem=chamados').text
-    assert 'Investigar planilha' not in member.get(path).text
     with app.app_context():
-        linked = TarefaEquipe.query.one()
-        assert linked.chamado_id == int(path.rsplit('/', 1)[1]) and linked.canal_origem is None
-        ticket = ChamadoInterno.query.one()
-        assert ticket.status == 'em_analise'
-        assert not ticket.novidade
+        ticket, linked = ChamadoInterno.query.one(), TarefaEquipe.query.one()
+        assert linked.chamado_id == ticket.id and linked.canal_origem is None
+        assert (linked.status, linked.responsavel_id) == ('a_fazer', None)
+        assert (linked.titulo, linked.descricao, linked.prioridade) == (ticket.titulo, ticket.descricao, ticket.prioridade)
+        task = f'{board}/tarefas/{linked.id}'
+    changed = dev.get(updates, headers={'If-None-Match': before})
+    assert changed.status_code == 200 and task in changed.json['colunas']
+    assert changed.headers['X-Quadro-Avisos'] == '0:0'
+    assert task not in dev.get(board + '?origem=internas').text
+    legacy = path + '/tarefas/nova'
+    detail = dev.get(path).text
+    assert task in detail and legacy not in detail and 'Criar tarefa vinculada' not in detail
+    assert path in dev.get(task).text
+    assert task not in member.get(path).text
+    form = {'titulo': 'Alteração indevida', 'descricao': 'Texto enviado pelo formulário antigo.',
+            'prioridade': 'high', 'responsavel_id': '3', '_csrf_token': TOKEN}
+    for response in (dev.get(legacy), dev.post(legacy, data=form)):
+        assert response.status_code == 303 and response.location == task
+    assert member.get(legacy).status_code == member.post(legacy, data=form).status_code == 403
+    assert dev.get(updates, headers={'If-None-Match': changed.headers['ETag']}).status_code == 304
+    assert dev.post(task, data={**form, 'versao': '1', 'status': 'em_andamento'}).status_code == 303
+    with app.app_context():
+        ticket, linked = ChamadoInterno.query.one(), TarefaEquipe.query.one()
+        assert (linked.status, linked.responsavel_id, linked.prioridade) == ('em_andamento', 3, 'high')
+        assert (ticket.status, ticket.responsavel_id, ticket.prioridade) == ('em_analise', None, 'medium')
+        assert ticket.titulo == 'Erro na exportação' and not ticket.novidade
+        assert ChamadoInternoEvento.query.count() == 1
+        assert not Notificacao.query.filter_by(tarefa_equipe_id=linked.id).first()
+    assert form['titulo'] not in member.get(path).text
+    assert form['descricao'] not in dev.get(path).text
+
+
+def test_migracao_quadro_importa_a_fila_sem_sobrescrever_trabalho_da_equipe(app):
+    migration = ScriptDirectory(str(Path(__file__).resolve().parents[1] / 'migrations')).get_revision('f860ab236ea1')
+    with app.app_context():
+        for i, status in enumerate(('em_analise', 'em_andamento', 'aguardando_solicitante',
+                                    'planejada', 'concluido', 'duplicado', 'em_analise'), 1):
+            db.session.add(ChamadoInterno(
+                id=i, solicitante_nome='Solicitante', solicitante_tipo='operario', categoria='ajuste',
+                titulo=f'Chamado {i}', descricao='Relato original', prioridade='low', status=status,
+                responsavel_id=4 if i == 1 else 3, vaga=1 if status in service.STATUS_ATIVOS else None,
+            ))
+        db.session.flush()
+        db.session.add_all([
+            TarefaEquipe(chamado_id=7, titulo='Card manual', descricao='Análise interna', status='em_revisao',
+                         prioridade='high', responsavel_id=5, entrega='Entrega da equipe'),
+            TarefaEquipe(titulo='Tarefa avulsa', descricao='Pedido por telefone', canal_origem='ligacao'),
+        ])
+        db.session.commit()
+        with db.engine.begin() as conn, Operations.context(MigrationContext.configure(conn)):
+            migration.module.upgrade()
+            migration.module.upgrade()
+        assert TarefaEquipe.query.count() == 8
+        assert TarefaEquipe.query.filter_by(chamado_id=None).one().titulo == 'Tarefa avulsa'
+        cards = TarefaEquipe.query.filter(TarefaEquipe.chamado_id.isnot(None)).order_by(TarefaEquipe.chamado_id).all()
+        assert [t.status for t in cards] == [
+            'a_fazer', 'em_andamento', 'em_andamento', 'a_fazer', 'concluido', 'concluido', 'em_revisao',
+        ]
+        assert cards[0].responsavel_id is None  # Dev que não pertence à OA.
+        assert all(t.responsavel_id == 3 for t in cards[1:6])
+        assert all(t.prioridade == 'low' and t.revisado_em is None for t in cards[:6])
+        manual = cards[-1]
+        assert (manual.titulo, manual.entrega, manual.responsavel_id) == ('Card manual', 'Entrega da equipe', 5)
+        assert not ChamadoInternoEvento.query.count() and not Notificacao.query.count()
 
 
 def test_dev_priorities_precede_management_and_link_to_scoped_work(app):
@@ -856,9 +912,6 @@ def test_completion_report_is_private_and_notifies_requester(app, monkeypatch, u
 def test_two_slots_queue_order_and_planned_suggestions(app):
     member, dev = logged_in(app, 1), logged_in(app, 3)
     suggestion = open_ticket(member, "Adicionar filtro de equipe", "sugestao").location
-    task = {'titulo': 'Verificar filtro', 'descricao': 'Conferir a lista de equipes.',
-            'prioridade': 'medium', '_csrf_token': TOKEN}
-    assert dev.post(suggestion + '/tarefas/nova', data=task).status_code == 303
     assert '1 de 2 chamados ativos' in member.get(BASE + '/').text
     bug = open_ticket(member, "Erro na tela de filtros").location
     page = member.get(BASE + '/').text
@@ -879,7 +932,7 @@ def test_two_slots_queue_order_and_planned_suggestions(app):
     assert "Adicionar filtro de equipe" in recovery.text and "Outro chamado da equipe" not in recovery.text
     with app.app_context():
         assert ChamadoInterno.query.filter(ChamadoInterno.vaga.is_not(None)).count() == 2
-        assert ChamadoInterno.query.count() == 3
+        assert ChamadoInterno.query.count() == TarefaEquipe.query.count() == 3
 
 
 def test_duplicate_requester_receives_resolution_privately(app):
@@ -916,6 +969,7 @@ def test_concurrent_requests_for_the_last_slot(app):
         assert sum(executor.map(submit, range(4))) == 1
     with app.app_context():
         assert sorted(row.vaga for row in ChamadoInterno.query.all()) == [1, 2]
+        assert sorted(t.chamado_id for t in TarefaEquipe.query.all()) == sorted(c.id for c in ChamadoInterno.query.all())
 
 
 def test_requester_sidebar_counts_each_unread_public_update(app):
