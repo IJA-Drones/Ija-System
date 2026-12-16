@@ -1,5 +1,5 @@
 from app.modules.gestao_ti.permissions import can_access_endpoint, route_access
-from flask import abort, current_app, flash, jsonify, redirect, render_template, request, send_file, url_for
+from flask import abort, current_app, flash, jsonify, make_response, redirect, render_template, request, send_file, url_for
 from flask_login import current_user, login_required
 from requests.exceptions import RequestException
 
@@ -59,6 +59,7 @@ from app.modules.equipamentos.manutencao import (
     CONDICOES_CHEGADA, CONDICOES_FINAIS, TIPOS_MANUTENCAO,
 )
 from app.modules.equipamentos.service import list_pecas_compativeis_manutencao
+from app.modules.equipamentos.hangar import build_fleet, can_view_hangar
 
 
 def _require_admin_or_operario():
@@ -172,6 +173,7 @@ def register_routes(bp):
         tipo_usuario = normalize_role(getattr(current_user, "tipo_usuario", None))
         return render_template(
             "drones_listar.html",
+            can_view_hangar=can_view_hangar(current_user),
             controles_por_drone=controles_por_drone,
             drones=drones,
             responsabilidades=equipment_team_assignments(drones, user=current_user),
@@ -181,6 +183,16 @@ def register_routes(bp):
             is_admin=tipo_usuario in {"dev", "diretor", "admin"} or is_veiculos_supervisor(current_user),
             can_manage=tipo_usuario in {"dev", "diretor", "admin", "operario", "operador", "prefeitura_admin"} or is_veiculos_supervisor(current_user),
         )
+
+    @bp.route("/equipamentos/hangar", methods=["GET"], endpoint="hangar_digital")
+    @login_required
+    def hangar_digital():
+        if not can_view_hangar(current_user):
+            abort(403)
+        response = make_response(render_template("hangar_digital.html", fleet=build_fleet(current_user)))
+        response.cache_control.private = True
+        response.cache_control.no_store = True
+        return response
 
     @bp.route("/equipamentos/baterias", methods=["GET"], endpoint="listar_baterias")
     @login_required

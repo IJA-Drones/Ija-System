@@ -543,6 +543,9 @@
   "main.listar_drones": {
     "GET": "prefeitura.equipamentos.consultar"
   },
+  "main.hangar_digital": {
+    "GET": "prefeitura.equipamentos.consultar"
+  },
   "main.listar_baterias": {
     "GET": "prefeitura.equipamentos.consultar"
   },
