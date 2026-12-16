@@ -1,0 +1,94 @@
+{# Progressive enhancement. Without sidebar.js the original navigation stays intact. #}
+<template id="sidebarTools">
+  <div class="sidebar-tools">
+    <div class="sidebar-search">
+      <button class="sidebar-icon-button" data-sidebar-search-button type="button"
+              aria-label="Buscar no menu" title="Buscar no menu">
+        <i class="bi bi-search" aria-hidden="true"></i>
+      </button>
+      <input type="search" id="sidebarSearch" placeholder="Buscar no menu" aria-label="Buscar no menu"
+             autocomplete="off" spellcheck="false" aria-keyshortcuts="Control+k Meta+k"
+             aria-controls="sidebarResults">
+      <kbd aria-hidden="true">Ctrl K</kbd>
+      <button class="sidebar-icon-button" data-sidebar-clear type="button" aria-label="Limpar busca" hidden>
+        <i class="bi bi-x-lg" aria-hidden="true"></i>
+      </button>
+    </div>
+    <button type="button" class="sidebar-icon-button sidebar-close" aria-label="Fechar menu">
+      <i class="bi bi-x-lg" aria-hidden="true"></i>
+    </button>
+  </div>
+  <div class="sidebar-scroll">
+    <div data-sidebar-normal>
+      <ul class="nav flex-column" data-sidebar-home></ul>
+      <section data-sidebar-pins aria-labelledby="sidebarFavoritesTitle">
+        <div class="sidebar-section-title">
+          <span id="sidebarFavoritesTitle">Favoritos</span>
+          <button class="sidebar-icon-button" data-sidebar-edit type="button"
+                  aria-label="Editar favoritos" title="Editar favoritos" aria-controls="sidebarResults">
+            <i class="bi bi-pencil" aria-hidden="true"></i>
+          </button>
+        </div>
+        <ul class="nav flex-column" data-sidebar-favorites></ul>
+      </section>
+      <section data-sidebar-frequent hidden aria-labelledby="sidebarFrequentTitle">
+        <div class="sidebar-section-title" id="sidebarFrequentTitle">Mais acessados</div>
+        <ul class="nav flex-column"></ul>
+      </section>
+      <div class="sidebar-section-title sidebar-modules-title">Módulos</div>
+    </div>
+    <section id="sidebarResults" hidden>
+      <div class="sidebar-section-title">
+        <span data-sidebar-result-title aria-live="polite"></span>
+        <button class="sidebar-done" type="button" data-sidebar-done>Voltar</button>
+      </div>
+      <ul class="nav flex-column"></ul>
+      <p class="sidebar-empty" hidden>Nenhuma tela encontrada.</p>
+    </section>
+  </div>
+  <div class="sidebar-bottom">
+    <ul class="nav flex-column" data-sidebar-help></ul>
+    <div class="sidebar-customize">
+      <button class="nav-link" type="button" data-sidebar-customize aria-haspopup="dialog"
+              aria-label="Personalizar menu" title="Personalizar menu">
+        <i class="bi bi-sliders" aria-hidden="true"></i><span>Personalizar menu</span>
+      </button>
+      <button class="sidebar-icon-button" type="button" data-sidebar-edit aria-label="Escolher favoritos"
+              title="Escolher favoritos" aria-controls="sidebarResults">
+        <i class="bi bi-star" aria-hidden="true"></i>
+      </button>
+    </div>
+  </div>
+  <dialog class="sidebar-settings" aria-labelledby="sidebarSettingsTitle">
+    <header>
+      <div>
+        <h2 id="sidebarSettingsTitle">Personalizar menu</h2>
+        <p>As mudanças valem só para você nesta central.</p>
+      </div>
+      <button type="button" class="sidebar-icon-button" data-sidebar-cancel aria-label="Fechar personalização">
+        <i class="bi bi-x-lg" aria-hidden="true"></i>
+      </button>
+    </header>
+    <div class="sidebar-settings-body">
+      <label class="form-check form-switch">
+        <input class="form-check-input" type="checkbox" role="switch" data-sidebar-grouped>
+        Organizar por grupos
+      </label>
+      <label class="form-check form-switch">
+        <input class="form-check-input" type="checkbox" role="switch" data-sidebar-frequent-toggle>
+        Mostrar mais acessados
+      </label>
+      <div class="sidebar-order-title">
+        <strong>Ordem do menu</strong>
+        <button type="button" class="sidebar-done" data-sidebar-restore>Restaurar padrão</button>
+      </div>
+      <ol class="sidebar-order"></ol>
+    </div>
+    <p role="alert" data-sidebar-settings-error hidden></p>
+    <footer>
+      <button type="button" class="btn btn-outline-primary btn-sm" data-sidebar-cancel>Cancelar</button>
+      <button type="button" class="btn btn-primary btn-sm" data-sidebar-save>Salvar</button>
+    </footer>
+  </dialog>
+  <div class="sidebar-status" role="status" aria-live="polite"></div>
+</template>

@@ -32,6 +32,7 @@ def should_track_presence():
     return not (
         path.startswith("/static/")
         or endpoint.startswith("static")
+        or endpoint == "main.sidebar_preferences"
         or path in {"/healthz", "/healthz/full"}
     )
 

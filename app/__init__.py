@@ -139,14 +139,18 @@ def create_app():
             )
         )
 
-    @app.context_processor
-    def inject_style_bundle_version():
-        bundle_path = os.path.join(app.static_folder, "css", "style.bundle.css")
+    def static_version(filename):
         try:
-            version = os.stat(bundle_path).st_mtime_ns
+            return os.stat(os.path.join(app.static_folder, filename)).st_mtime_ns
         except OSError:
-            version = "missing"
-        return {"style_bundle_version": version}
+            return "missing"
+
+    @app.context_processor
+    def inject_asset_versions():
+        return {
+            "style_bundle_version": static_version("css/style.bundle.css"),
+            "sidebar_version": static_version("js/sidebar.js"),
+        }
 
     @app.context_processor
     def inject_global_vars():

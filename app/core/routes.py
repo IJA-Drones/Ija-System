@@ -1,6 +1,7 @@
 from flask import abort, current_app, redirect, render_template, url_for
 from flask_login import current_user, login_required
 
+from app.core.sidebar import sidebar_preferences
 from app.shared.access import is_dev_user
 
 
@@ -10,6 +11,14 @@ def _dev_only():
 
 
 def register_core_routes(bp):
+    bp.add_url_rule("/api/sidebar/preferencias", view_func=sidebar_preferences, methods=["GET", "POST"])
+
+    @bp.app_context_processor
+    def sidebar_context():
+        if current_user.is_authenticated:
+            return {"sidebar_preferences_url": url_for("main.sidebar_preferences")}
+        return {}
+
     @bp.get("/favicon.ico", endpoint="site_icon")
     @bp.get("/apple-touch-icon.png", endpoint="site_icon")
     @bp.get("/apple-touch-icon-precomposed.png", endpoint="site_icon")

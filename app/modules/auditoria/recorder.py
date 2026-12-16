@@ -15,6 +15,7 @@ from app.models import AuditoriaUsuario
 INTERNAL_TABLES = {
     'auditoria_usuarios', 'auditoria_arquivos', 'auditoria_instalacao',
     'auditoria_syslog_entregas', 'arquivo_operacoes',
+    'usuario_preferencias_menu',
     'edicao_reservas', 'login_bloqueios', 'login_eventos', 'usuario_presencas', 'watchdog_deploy_events',
     'rastreamento_sincronizacao', 'rastreamento_posicoes', 'rastreamento_historicos',
 }
@@ -32,7 +33,7 @@ VISIBLE_FIELDS = {
 LOGIN_ENDPOINTS = {'auth.login', 'auth.login_piloto_agro', 'auth.login_uvis_operacional'}
 QUIET_ENDPOINTS = {
     'static', 'healthz', 'healthz_full', 'main.site_icon',
-    'main.larvascan_asset', 'main.larvascan_status',
+    'main.larvascan_asset', 'main.larvascan_status', 'main.sidebar_preferences',
 }
 
 

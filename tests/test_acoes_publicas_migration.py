@@ -48,5 +48,6 @@ def test_postgres_ddl_and_single_revision_chain():
     config = Config()
     config.set_main_option('script_location',str(ROOT/'migrations'))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == [migration.revision]
+    assert len(scripts.get_heads()) == 1
+    assert migration.revision in {revision.revision for revision in scripts.walk_revisions()}
     assert scripts.get_revision(migration.revision).down_revision == 'f2a6d9c1074e'
