@@ -192,9 +192,16 @@ body.dark-mode #appSidebar.sidebar-ready {
 }
 #appSidebar.sidebar-ready .nav-link:is(:hover, .active, [aria-expanded=true]) .bi,
 #appSidebar.sidebar-ready .sidebar-current > .nav-link .bi { color: var(--color-accent); }
-#appSidebar.sidebar-ready .sidebar-add {
+#appSidebar .sidebar-customize {
+  display: flex;
+  align-items: center;
+}
+#appSidebar.sidebar-ready .sidebar-customize .nav-link {
   color: var(--menu-icon);
   font-size: .8125rem;
+  min-width: 0;
+  padding-inline: .5rem .125rem;
+  gap: .5rem;
 }
 #appSidebar.sidebar-ready :is(.sidebar-children, .sub-nav) {
   margin: .1rem 0 .35rem 1.08rem;
@@ -252,6 +259,63 @@ body.dark-mode #appSidebar.sidebar-ready .sidebar-live {
 #appSidebar .sidebar-bottom .chevron { transform: rotate(180deg); }
 #appSidebar .sidebar-bottom [aria-expanded=true] .chevron { transform: none; }
 
+#appSidebar .sidebar-settings {
+  width: min(29rem, calc(100% - 1.5rem));
+  max-height: min(85dvh, 42rem);
+  padding: 0;
+  border: 1px solid var(--menu-line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  background: var(--color-bg-white);
+  color: var(--color-text-main);
+  font: inherit;
+  text-align: left;
+}
+#appSidebar .sidebar-settings[open] { display: flex; flex-direction: column; }
+#appSidebar .sidebar-settings::backdrop { background: rgb(8 22 40 / .52); }
+#appSidebar .sidebar-settings :is(header, footer), .sidebar-order-title, .sidebar-order li {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+}
+#appSidebar .sidebar-settings header {
+  padding: 1.125rem 1.25rem;
+  border-bottom: 1px solid var(--menu-line);
+  justify-content: space-between;
+}
+#appSidebar .sidebar-settings h2 {
+  color: var(--menu-active);
+  font-size: 1.125rem;
+  font-weight: 600;
+  margin: 0;
+}
+#appSidebar .sidebar-settings p { color: var(--menu-icon); font-size: .8125rem; margin: .25rem 0 0; }
+#appSidebar .sidebar-settings [role=alert] { color: var(--color-danger); padding: 0 1.25rem .5rem; }
+#appSidebar .sidebar-settings-body {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 1rem 1.25rem;
+}
+#appSidebar .sidebar-settings .form-switch { margin: 0 0 .6rem; cursor: pointer; }
+#appSidebar .sidebar-settings .form-check-input { cursor: pointer; }
+#appSidebar .sidebar-order-title {
+  border-top: 1px solid var(--menu-line);
+  justify-content: space-between;
+  padding: .6rem 0;
+  margin-top: 1rem;
+}
+#appSidebar .sidebar-order { list-style: none; padding: 0; margin: 0; }
+#appSidebar .sidebar-order li { min-height: 2.75rem; gap: .35rem; }
+#appSidebar .sidebar-order li + li { border-top: 1px solid var(--menu-line); }
+#appSidebar .sidebar-order li > .bi { color: var(--menu-icon); width: 1.5rem; font-size: 1rem; }
+#appSidebar .sidebar-order button:disabled { opacity: .3; pointer-events: none; }
+#appSidebar .sidebar-settings footer {
+  border-top: 1px solid var(--menu-line);
+  padding: .875rem 1.25rem;
+  justify-content: flex-end;
+}
+body:has(.sidebar-settings[open]) { overflow: hidden; }
+
 #appSidebar.sidebar-ready #sidebarResults .sidebar-shortcut { display: flex; align-items: center; }
 #appSidebar.sidebar-ready #sidebarResults .nav-link { flex: 1; min-width: 0; padding-block: .6rem; }
 #appSidebar .sidebar-shortcut small { display: block; font-size: .7rem; color: var(--menu-icon); }
@@ -276,9 +340,11 @@ body.dark-mode #appSidebar.sidebar-ready .sidebar-live {
 /* Only the desktop rail collapses. Tapping a group expands it with its labels. */
 @media (min-width: 992px) {
   body.sidebar-collapsed #appSidebar.sidebar-ready { --menu-inset: .5rem; }
-  body.sidebar-collapsed #appSidebar.sidebar-ready :is(.sidebar-children, .sub-nav, .sidebar-add, .sidebar-section-title, .sidebar-search input, kbd, .sidebar-live) {
+  body.sidebar-collapsed #appSidebar.sidebar-ready :is(.sidebar-children, .sub-nav, .sidebar-section-title, .sidebar-search input, kbd, .sidebar-live) {
     display: none;
   }
+  body.sidebar-collapsed #appSidebar .sidebar-customize { flex-direction: column; }
+  body.sidebar-collapsed #appSidebar.sidebar-ready .sidebar-customize .nav-link { padding-inline: 0; }
   body.sidebar-collapsed #appSidebar.sidebar-ready .sidebar-search { border: none; padding: 0; background: none; }
   body.sidebar-collapsed #appSidebar.sidebar-ready .sidebar-search button { width: 100%; }
   body.sidebar-collapsed #appSidebar.sidebar-ready .nav-link {

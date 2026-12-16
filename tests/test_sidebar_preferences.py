@@ -20,7 +20,8 @@ from config import Config
 
 URL = "/api/sidebar/preferencias"
 HEADERS = {"X-CSRFToken": "sidebar-test-token", "Accept": "application/json"}
-VAZIO = {"favoritos": [], "frequentes": [], "limite_favoritos": 8}
+PADRAO = {"agrupar": False, "mostrar_frequentes": False, "ordem": []}
+VAZIO = {"favoritos": [], "frequentes": [], "limite_favoritos": 8, "organizacao": PADRAO}
 
 
 @pytest.fixture
@@ -84,6 +85,56 @@ def test_favorites_are_personal_ordered_and_scoped_to_central(app):
     with app.app_context():
         assert UsuarioPresenca.query.count() == 0
         assert AuditoriaUsuario.query.filter_by(endpoint="main.sidebar_preferences").count() == 0
+
+
+def test_organization_preserves_existing_favorites_and_usage_per_user_and_central(app):
+    with app.app_context():
+        db.session.add(PreferenciasMenu(
+            usuario_id=1, contexto="prefeitura", favoritos=["agenda"], acessos={"mapas": [2, sidebar.time()]},
+        ))
+        db.session.commit()
+    c = client(app)
+    original = {**VAZIO, "favoritos": ["agenda"], "frequentes": ["mapas"]}
+    assert read(c) == original
+    with app.app_context():
+        assert db.session.get(PreferenciasMenu, (1, "prefeitura")).organizacao is None
+
+    chosen = {"agrupar": True, "mostrar_frequentes": True, "ordem": ["mapas", "historico-os", "agenda"]}
+    assert update(c, organizacao=chosen).json == {**original, "organizacao": chosen}
+    assert read(client(app))["organizacao"] == chosen
+    assert read(client(app, 2)) == read(c, "agro") == read(c, "financeiro") == VAZIO
+    assert update(c, acesso="mapas").json["organizacao"] == chosen
+    assert update(c, favorito="historico-os", ativo=True).json["organizacao"] == chosen
+    assert update(c, "agro", organizacao={**PADRAO, "agrupar": True}).status_code == 200
+    assert read(c)["organizacao"] == chosen
+
+    reset_order = {**chosen, "ordem": []}
+    assert update(c, organizacao=reset_order).json["organizacao"] == reset_order
+    assert read(c)["organizacao"] == reset_order
+    assert update(c, organizacao=PADRAO).json == {**original, "favoritos": ["agenda", "historico-os"]}
+    assert read(c, "agro")["organizacao"] == {**PADRAO, "agrupar": True}
+
+
+def test_organization_accepts_full_order_and_rejects_invalid_updates(app):
+    c = client(app)
+    order = [f"item.{i:091}" for i in range(128)]
+    chosen = {**PADRAO, "mostrar_frequentes": True, "ordem": order}
+    assert update(c, organizacao=chosen).json == {**VAZIO, "organizacao": chosen}
+    for invalid in (
+        None, [], {}, {"agrupar": True, "ordem": []}, {**PADRAO, "usuario_id": 2},
+        {**PADRAO, "agrupar": 0}, {**PADRAO, "mostrar_frequentes": "true"},
+    ):
+        assert update(c, organizacao=invalid).status_code == 400
+    for invalid_order in (
+        None, {}, "agenda", ["agenda", "agenda"], [".."], ["a/b"], ["a?q=x"], ["a" * 97],
+        ["main..mapas"], [None], [False], [1], [{}], [[]], [*order, "extra"],
+    ):
+        assert update(c, organizacao={**PADRAO, "ordem": invalid_order}).status_code == 400
+    assert update(c, organizacao=PADRAO, acesso="x").status_code == 400
+    assert update(c, organizacao=PADRAO, favorito="x", ativo=True).status_code == 400
+    assert update(c, organizacao={**PADRAO, "ordem": ["a" * 16384]}).status_code == 413
+    assert c.post(URL, json={"contexto": "agro", "organizacao": chosen}).status_code == 403
+    assert read(c) == {**VAZIO, "organizacao": chosen}
 
 
 def test_frequency_decay_reload_and_favorite_exclusion(app, monkeypatch):
@@ -224,3 +275,35 @@ def test_menu_migration_round_trip_and_postgres_sql():
         migration.upgrade()
     assert "PRIMARY KEY (usuario_id, contexto)" in sql.getvalue()
     assert "ON DELETE CASCADE" in sql.getvalue()
+
+
+def test_organization_migration_keeps_preexisting_rows_and_only_adds_nullable_json():
+    scripts = ScriptDirectory(str(Path(__file__).resolve().parents[1] / "migrations"))
+    revision = scripts.get_revision("7823bcf1496e")
+    assert revision.down_revision == "2eaa1368b70f"
+    assert revision in scripts.walk_revisions()
+    migration = revision.module
+    with sa.create_engine("sqlite://").begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE usuarios (id INTEGER PRIMARY KEY)")
+        conn.exec_driver_sql("INSERT INTO usuarios VALUES (1)")
+        with Operations.context(MigrationContext.configure(conn)):
+            scripts.get_revision(revision.down_revision).module.upgrade()
+            table = PreferenciasMenu.__table__
+            legacy = sa.Table(table.name, sa.MetaData(), autoload_with=conn)
+            conn.execute(legacy.insert().values(
+                usuario_id=1, contexto="agro", favoritos=["agenda"], acessos={"x": [2, 123]},
+            ))
+            old_row = conn.execute(sa.select(legacy)).one()
+            migration.upgrade()
+            assert conn.execute(sa.select(legacy)).one() == old_row
+            assert conn.scalar(sa.select(table.c.organizacao.is_(None)))
+            conn.execute(table.update().values(organizacao={**PADRAO, "agrupar": True}))
+            migration.downgrade()
+            assert "organizacao" not in {col["name"] for col in sa.inspect(conn).get_columns(table.name)}
+            assert conn.execute(sa.select(legacy)).one() == old_row
+    sql = StringIO()
+    with Operations.context(MigrationContext.configure(
+        dialect_name="postgresql", opts={"as_sql": True, "output_buffer": sql},
+    )):
+        migration.upgrade()
+    assert sql.getvalue().strip() == "ALTER TABLE usuario_preferencias_menu ADD COLUMN organizacao JSON;"

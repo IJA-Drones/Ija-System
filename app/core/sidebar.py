@@ -19,8 +19,27 @@ CENTRAIS = ("prefeitura", "agro", "financeiro")
 CHAVE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,95}")
 MAX_FAVORITOS = 8
 MAX_ATALHOS = 128
+MAX_CORPO = 16 * 1024  # Comporta 128 chaves de 96 caracteres e a estrutura JSON.
 MEIA_VIDA = 14 * 86400
 INTERVALO_ACESSO = 60
+
+
+def _chave_valida(chave):
+    return isinstance(chave, str) and ".." not in chave and bool(CHAVE.fullmatch(chave))
+
+
+def _organizacao_valida(valor):
+    if not isinstance(valor, dict) or valor.keys() != {"agrupar", "mostrar_frequentes", "ordem"}:
+        return False
+    ordem = valor["ordem"]
+    return (
+        isinstance(valor["agrupar"], bool)
+        and isinstance(valor["mostrar_frequentes"], bool)
+        and isinstance(ordem, list)
+        and len(ordem) <= MAX_ATALHOS
+        and all(_chave_valida(chave) for chave in ordem)
+        and len(set(ordem)) == len(ordem)
+    )
 
 
 def _pontos(registro, agora):
@@ -47,13 +66,18 @@ def _registrar_acesso(preferencias, chave, agora):
 def _resposta(preferencias, agora):
     favoritos = preferencias.favoritos if preferencias else []
     acessos = preferencias.acessos if preferencias else {}
+    organizacao = preferencias.organizacao if preferencias else None
+    if not _organizacao_valida(organizacao):
+        organizacao = {"agrupar": False, "mostrar_frequentes": False, "ordem": []}
     # Na primeira visita o total salvo é exatamente 1. O menu pode filtrar
     # atalhos indisponíveis sem expor datas, contagens ou dados do usuário.
     frequentes = [
         k for k in _ordenados(acessos, agora)
         if k not in favoritos and acessos[k][0] > 1
     ]
-    resposta = jsonify(favoritos=favoritos, frequentes=frequentes, limite_favoritos=MAX_FAVORITOS)
+    resposta = jsonify(
+        favoritos=favoritos, frequentes=frequentes, limite_favoritos=MAX_FAVORITOS, organizacao=organizacao,
+    )
     resposta.headers["Cache-Control"] = "private, no-store"
     return resposta
 
@@ -78,8 +102,8 @@ def _alterar(usuario_id):
         return jsonify(error="Recarregue a página e tente novamente."), 403
     if not request.is_json:
         return jsonify(error="Envie as preferências em JSON."), 415
-    corpo = request.stream.read(1025)
-    if len(corpo) > 1024:
+    corpo = request.stream.read(MAX_CORPO + 1)
+    if len(corpo) > MAX_CORPO:
         return jsonify(error="Preferência muito longa."), 413
     try:
         dados = json.loads(corpo)
@@ -87,18 +111,26 @@ def _alterar(usuario_id):
         dados = None
     if not isinstance(dados, dict) or dados.get("contexto") not in CENTRAIS or request.args:
         return jsonify(error="Central ou preferência inválida."), 400
-    if dados.keys() == {"contexto", "acesso"}:
-        chave = dados["acesso"]
-    elif dados.keys() == {"contexto", "favorito", "ativo"} and isinstance(dados["ativo"], bool):
-        chave = dados["favorito"]
+    if "organizacao" in dados:
+        if dados.keys() != {"contexto", "organizacao"} or not _organizacao_valida(dados["organizacao"]):
+            return jsonify(error="Organização do menu inválida."), 400
     else:
-        return jsonify(error="Preferência inválida."), 400
-    if not isinstance(chave, str) or not CHAVE.fullmatch(chave) or ".." in chave:
-        return jsonify(error="Atalho inválido."), 400
+        if len(corpo) > 1024:
+            return jsonify(error="Preferência muito longa."), 413
+        if dados.keys() == {"contexto", "acesso"}:
+            chave = dados["acesso"]
+        elif dados.keys() == {"contexto", "favorito", "ativo"} and isinstance(dados["ativo"], bool):
+            chave = dados["favorito"]
+        else:
+            return jsonify(error="Preferência inválida."), 400
+        if not _chave_valida(chave):
+            return jsonify(error="Atalho inválido."), 400
 
     preferencias = _para_edicao(usuario_id, dados["contexto"])
     agora = time()
-    if "acesso" in dados:
+    if "organizacao" in dados:
+        preferencias.organizacao = dados["organizacao"]
+    elif "acesso" in dados:
         _registrar_acesso(preferencias, chave, agora)
     elif not dados["ativo"]:
         preferencias.favoritos = [k for k in preferencias.favoritos if k != chave]

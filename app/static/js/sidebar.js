@@ -32,6 +32,25 @@
     return { favorites, frequent };
   }
 
+  const defaultLayout = () => ({ agrupar: false, mostrar_frequentes: false, ordem: [] });
+
+  function orderedKeys(menu, order) {
+    // The profile defines membership and the initial order. New destinations keep their relative order.
+    return [...new Set([...order.filter(key => menu.has(key)), ...menu.keys()])];
+  }
+
+  function moveItem(menu, order, key, step) {
+    const keys = orderedKeys(menu, order);
+    const from = keys.indexOf(key);
+    const to = from + step;
+    if (from < 0 || to < 0 || to >= keys.length) return order;
+    keys.splice(to, 0, ...keys.splice(from, 1));
+    // Keep positions in the other layout and any temporarily unavailable destinations.
+    const saved = [...new Set([...order, ...keys])];
+    let i = 0;
+    return saved.map(id => menu.has(id) ? keys[i++] : id);
+  }
+
   function searchIndex(name, group) {
     const aliases = [];
     if (/histórico (?:de )?os/i.test(name)) aliases.push('ordens de serviço');
@@ -93,7 +112,7 @@
     const toggle = document.getElementById('sidebarToggle');
     if (!list || !tools || !toggle || root.classList.contains('sidebar-ready')) return;
     const { sidebarContext: contexto, sidebarUser: user, sidebarUrl: endpoint, sidebarCsrf: csrf } = root.dataset;
-    const cacheKey = 'ija.sidebar.v1:' + user + ':' + contexto;
+    const cacheKey = 'ija.sidebar.v2:' + user + ':' + contexto;
     const all = new Map();
     const eligible = new Set();
     const byGroup = new Map();
@@ -109,6 +128,7 @@
     let frequent = [];
     let unavailable = [];
     let favoriteCount = '';
+    let layout = defaultLayout();
     let activeKey;
     let remoteRevision = 0;
 
@@ -172,7 +192,10 @@
     if (previousMenu) bottom.prepend(previousMenu);
     normal.append(list);
     list.classList.add('sidebar-modules');
-    $('[data-sidebar-home]').append(...(byGroup.get('inicio') || []));
+    const homeList = $('[data-sidebar-home]');
+    const helpList = $('[data-sidebar-help]');
+    const settings = $('.sidebar-settings');
+    const customize = $('[data-sidebar-customize]');
     if (/Mac|iPhone|iPad/.test(navigator.platform)) $('.sidebar-search kbd').textContent = '⌘ K';
 
     function expanded(button, show) {
@@ -222,6 +245,12 @@
       disclose(button, panel, isActive || panel.classList.contains('show'));
     });
 
+    // Capture only the allowed, deduplicated top level, before grouping or sorting.
+    const itemKey = item => item.querySelector(':scope > a')?.dataset.menuKey ||
+      item.querySelector(':scope > .collapse')?.id || 'guia-pratico';
+    const original = new Map([...list.children].map(item => [itemKey(item), item]));
+    const grouped = new Map((byGroup.get('original') || []).map(item => ['grupo.' + itemKey(item), item]));
+    const panels = new Map();
     for (const [name, [label, glyph]] of Object.entries(groups)) {
       const items = byGroup.get(name);
       if (!items) continue;
@@ -244,9 +273,30 @@
       const isCurrent = !!active && panel.contains(active);
       li.classList.toggle('sidebar-current', isCurrent);
       disclose(button, panel, isCurrent || !!panel.querySelector('.collapse.show'));
-      (name === 'ajuda' ? $('[data-sidebar-help]') : list).append(li);
+      panels.set(name, panel);
+      if (name !== 'ajuda') grouped.set('grupo.' + name, li);
     }
-    $('.sidebar-modules-title').hidden = !list.children.length;
+
+    let displayed;
+    function renderMenu() {
+      const menu = layout.agrupar ? grouped : original;
+      const order = orderedKeys(menu, layout.ordem);
+      const signature = JSON.stringify([layout.agrupar, order]);
+      if (displayed === signature) return;
+      displayed = signature;
+      homeList.replaceChildren();
+      helpList.replaceChildren();
+      if (layout.agrupar) {
+        homeList.append(...(byGroup.get('inicio') || []));
+        for (const [name, panel] of panels) panel.append(...byGroup.get(name));
+        const help = panels.get('ajuda');
+        if (help) helpList.append(help.parentElement);
+      }
+      list.replaceChildren(...order.map(key => menu.get(key)));
+      $('.sidebar-modules-title').hidden = !layout.agrupar || !list.children.length;
+    }
+
+    renderMenu();
     if (active) {
       active.classList.add('active');
       active.setAttribute('aria-current', 'page');
@@ -304,8 +354,8 @@
 
     function renderShortcuts() {
       favoriteList.replaceChildren(...favorites.map(key => shortcut(key)));
-      $('.sidebar-add').hidden = !!favorites.length;
-      frequentSection.hidden = !frequent.length;
+      pins.hidden = !favorites.length;
+      frequentSection.hidden = !layout.mostrar_frequentes || !frequent.length;
       frequentSection.querySelector('ul').replaceChildren(...frequent.map(key => shortcut(key)));
       root.querySelectorAll('[data-sidebar-star]').forEach(button =>
         updateStar(button, button.dataset.sidebarStar));
@@ -350,7 +400,7 @@
     }
 
     function resetSearch() {
-      const target = editing ? $('[data-sidebar-edit]') : field;
+      const target = editing ? $('.sidebar-customize [data-sidebar-edit]') : field;
       field.value = '';
       editing = false;
       showResults();
@@ -360,13 +410,17 @@
     function applyPreferences(data) {
       if (!Array.isArray(data?.favoritos) || !Array.isArray(data?.frequentes)) return;
       ({ favorites, frequent } = shortcuts(data, eligible));
+      if (Array.isArray(data.organizacao?.ordem)) layout = data.organizacao;
       if (data.limite_favoritos) {
         unavailable = data.favoritos.filter(key => !eligible.has(key));
         favoriteCount = ' (' + data.favoritos.length + '/' + data.limite_favoritos + ')';
       }
+      renderMenu();
       renderShortcuts();
       try {
-        sessionStorage.setItem(cacheKey, JSON.stringify({ favoritos: favorites, frequentes: frequent }));
+        sessionStorage.setItem(cacheKey, JSON.stringify({
+          favoritos: favorites, frequentes: frequent, organizacao: layout,
+        }));
       } catch (_) { /* Session storage is optional. */ }
     }
 
@@ -420,8 +474,94 @@
       }
     }
 
+    // Order and grouping are a draft until Save. Esc and Cancel leave the account untouched.
+    const groupSwitch = $('[data-sidebar-grouped]');
+    const frequentSwitch = $('[data-sidebar-frequent-toggle]');
+    const orderList = $('.sidebar-order');
+    const settingsError = $('[data-sidebar-settings-error]');
+    const save = $('[data-sidebar-save]');
+    let draftOrder;
+
+    function editOrder() {
+      const menu = groupSwitch.checked ? grouped : original;
+      const keys = orderedKeys(menu, draftOrder);
+      orderList.replaceChildren(...keys.map((key, index) => {
+        const link = menu.get(key).querySelector(':scope > .nav-link');
+        const label = caption(link);
+        const row = element('li');
+        const glyph = link.querySelector('.bi');
+        if (glyph) row.append(glyph.cloneNode(true));
+        row.append(element('span', 'sidebar-label', label));
+        for (const step of [-1, 1]) {
+          const up = step < 0;
+          const move = control('sidebar-icon-button', (up ? 'Subir' : 'Descer') + ' · ' + label);
+          move.append(icon(up ? 'arrow-up' : 'arrow-down'));
+          move.disabled = up ? index === 0 : index === keys.length - 1;
+          move.addEventListener('click', () => {
+            draftOrder = moveItem(menu, draftOrder, key, step);
+            editOrder();
+            const buttons = orderList.children[index + step].querySelectorAll('button');
+            const next = buttons[up ? 0 : 1];
+            (next.disabled ? buttons[up ? 1 : 0] : next).focus();
+          });
+          row.append(move);
+        }
+        return row;
+      }));
+    }
+
+    function editLayout(value) {
+      draftOrder = value.ordem;
+      groupSwitch.checked = value.agrupar;
+      frequentSwitch.checked = value.mostrar_frequentes;
+      settingsError.hidden = true;
+      editOrder();
+    }
+
+    customize.addEventListener('click', () => {
+      editLayout(layout);
+      settings.showModal();
+      $('.sidebar-settings-body').scrollTop = 0;
+    });
+    groupSwitch.addEventListener('change', editOrder);
+    $('[data-sidebar-restore]').addEventListener('click', () => editLayout(defaultLayout()));
+    settings.querySelectorAll('[data-sidebar-cancel]').forEach(button =>
+      button.addEventListener('click', () => settings.close()));
+    settings.addEventListener('cancel', event => { if (saving) event.preventDefault(); });
+    save.addEventListener('click', async () => {
+      if (saving) return;
+      const organizacao = {
+        agrupar: groupSwitch.checked, mostrar_frequentes: frequentSwitch.checked, ordem: draftOrder,
+      };
+      saving = true;
+      remoteRevision++;
+      settingsError.hidden = true;
+      save.disabled = true;
+      settings.querySelector('header').inert = true;
+      $('.sidebar-settings-body').inert = true;
+      settings.querySelector('footer [data-sidebar-cancel]').disabled = true;
+      try {
+        const data = await preferences({ organizacao });
+        if (!data.organizacao) throw new Error();
+        applyPreferences(data);
+        settings.close();
+        scroll.scrollTop = 0;
+        announce('Menu atualizado.');
+      } catch (error) {
+        settingsError.textContent = error.notice || 'Não foi possível salvar. Tente novamente.';
+        settingsError.hidden = false;
+      } finally {
+        saving = false;
+        save.disabled = false;
+        settings.querySelector('header').inert = false;
+        $('.sidebar-settings-body').inert = false;
+        settings.querySelector('footer [data-sidebar-cancel]').disabled = false;
+      }
+    });
+
     const canPersonalize = !!(eligible.size && endpoint && csrf);
-    pins.hidden = !canPersonalize;
+    pins.hidden = true;
+    $('.sidebar-customize').hidden = !canPersonalize;
     if (canPersonalize) {
       try {
         applyPreferences(JSON.parse(sessionStorage.getItem(cacheKey)));
@@ -433,6 +573,7 @@
 
     function sync() {
       const open = desktop.matches ? !compact() : document.body.classList.contains('sidebar-open');
+      if (!desktop.matches && !open && settings.open) settings.close();
       toggle.setAttribute('aria-expanded', String(open));
       toggle.setAttribute('aria-label', open ? 'Recolher menu' : 'Abrir menu');
       root.inert = !desktop.matches && !open;
@@ -510,8 +651,9 @@
     sync();
   }
 
-  if (typeof module !== 'undefined' && module.exports) module.exports = { searchIndex, matches, shortcuts, resultKeys };
-  else {
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = { searchIndex, matches, shortcuts, resultKeys, defaultLayout, orderedKeys, moveItem };
+  } else {
     const root = document.getElementById('appSidebar');
     if (root) init(root);
   }

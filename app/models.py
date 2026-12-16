@@ -576,6 +576,7 @@ class PreferenciasMenu(db.Model):
     contexto = db.Column(db.String(16), primary_key=True)
     favoritos = db.Column(db.JSON, nullable=False, default=list)
     acessos = db.Column(db.JSON, nullable=False, default=dict)
+    organizacao = db.Column(db.JSON, nullable=True)
 
 
 class UsuarioPresenca(db.Model):
