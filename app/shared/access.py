@@ -226,6 +226,24 @@ def central_ti_team_ids(user):
     return cache[key]
 
 
+def equipe_atende_cioest(equipe_id, prefeitura_id):
+    from app.models import Prefeitura, cioest_prefeituras, equipe_cioest_atendimento
+
+    grants = equipe_cioest_atendimento
+    links = cioest_prefeituras
+    municipality = Prefeitura.__table__.alias("municipio_atendido")
+    return (
+        select(grants.c.equipe_id)
+        .join(Usuario.__table__, Usuario.id == grants.c.cioest_id)
+        .join(links, links.c.usuario_id == grants.c.cioest_id)
+        .join(municipality, municipality.c.id == links.c.prefeitura_id)
+        .where(grants.c.equipe_id == equipe_id, links.c.prefeitura_id == prefeitura_id,
+               Usuario.tipo_usuario == CIOEST_USER_TYPE, municipality.c.ativa.is_(True))
+        .correlate_except(grants, Usuario.__table__, links, municipality)
+        .exists()
+    )
+
+
 def _drone_link_scope(model, drone_condition):
     """Resolve linked children for both their own list and the equipment overview."""
     from app.models import Baterias, ControlesRemotos, Equipamentos
@@ -332,7 +350,11 @@ def apply_prefeitura_scope(query, user, column):
         prefeitura_ija = empresa.get("prefeitura_ija_do_usuario")
         if prefeitura_ija is not None:
             query = query.filter(column == prefeitura_ija)
-    return query.filter(column.in_(prefeitura_ids))
+    tenant_condition = column.in_(prefeitura_ids)
+    if model is Solicitacao and teams is not None:
+        # Operational access to another city is limited to work assigned to the user's own teams.
+        tenant_condition |= equipe_atende_cioest(Solicitacao.equipe_id, Solicitacao.prefeitura_id)
+    return query.filter(tenant_condition)
 
 
 def apply_solicitacao_prefeitura_scope(query, user):
