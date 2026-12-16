@@ -2,7 +2,7 @@ from app.modules.gestao_ti.permissions import route_access
 import hmac
 import os
 
-from flask import abort, current_app, jsonify, render_template, request, session
+from flask import abort, current_app, jsonify, make_response, render_template, request, session
 from flask_login import current_user, login_required
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -17,6 +17,27 @@ from app.modules.dev_dashboard.service import (
     run_manual_check,
 )
 from app.shared.access import is_dev_user, is_admin_global_user
+
+
+def _presence_3d_payload(presence):
+    fields = ("user_id", "type", "avatar", "room", "appearance", "status")
+    users = []
+    for person in presence["users"]:
+        if person["status"] != "online":
+            continue
+        # The dashboard uses the login as a fallback name. Keep it out of the scene.
+        name = (person["name"] or "").strip()
+        if not name or name.casefold() == (person.get("login") or "").strip().casefold():
+            name = f"Conta {person['user_id']}"
+        users.append({"name": name, **{field: person[field] for field in fields}})
+    return {
+        "observed_at": presence["observed_at"],
+        "users": users,
+        "online_count": len(users),
+        "tracked_count": len(users),
+        "away_count": 0,
+        "offline_count": 0,
+    }
 
 
 def register_routes(bp):
@@ -53,6 +74,10 @@ def register_routes(bp):
     @login_required
     def dev_dashboard():
         require_dev_user()
+        if request.args.get("aba") == "presenca" and request.args.get("casa") == "3d":
+            response = make_response(render_template("dev_presence_3d.html"))
+            response.headers["Cache-Control"] = "private, no-store"
+            return response
         from app.modules.chatbot import dev_briefing, recordings
         context = build_dev_dashboard_context()
         context['azul_dev_priorities'] = dev_briefing.priorities(current_user)
@@ -84,7 +109,10 @@ def register_routes(bp):
         require_dev_user()
         if request.args.get("section") == "presence":
             try:
-                response = jsonify(build_presence_payload())
+                presence = build_presence_payload()
+                if request.args.get("view") == "3d":
+                    presence = _presence_3d_payload(presence)
+                response = jsonify(presence)
             except SQLAlchemyError:
                 db.session.rollback()
                 response = jsonify(error="Não foi possível atualizar as presenças.")

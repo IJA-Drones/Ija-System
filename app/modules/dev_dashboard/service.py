@@ -11,7 +11,7 @@ from sqlalchemy.orm import joinedload, lazyload
 from app.extensions import db
 from app.models import AuditoriaUsuario, Usuario, UsuarioPresenca, WatchdogDeployEvent
 from app.modules.dev_dashboard.presence_activity import recent_activity
-from app.modules.dev_dashboard.presence_rooms import presence_avatar, presence_room, screen_room
+from app.modules.dev_dashboard.presence_rooms import presence_appearance, presence_avatar, presence_room, screen_room
 from app.modules.gestao_ti.permissions import profile_code
 from app.shared.skybox import test_skybox_roundtrip
 
@@ -308,6 +308,7 @@ def _serialize_presence(presence, now, activity=None):
         "method": method,
         "room": presence_room(endpoint, path, presence.referrer, profile),
         "avatar": presence_avatar(profile),
+        "appearance": presence_appearance(getattr(user, "login", None)),
         "endpoint": endpoint,
         "path": path,
         "query_string": presence.ultimo_query_string,
@@ -358,7 +359,8 @@ def summarize_presences(presences, activity, now):
 def build_presence_payload():
     summary = _user_presence_summary(datetime.utcnow())
     fields = ("user_id", "name", "type", "region", "login", "status", "status_label",
-              "status_severity", "last_seen_at", "last_seen_label", "room", "avatar", "endpoint", "path", "ip")
+              "status_severity", "last_seen_at", "last_seen_label", "room", "avatar", "appearance",
+              "endpoint", "path", "ip")
     return {**summary, "users": [{key: user[key] for key in fields} for user in summary["users"]]}
 
 

@@ -1,7 +1,7 @@
 import { presenceNames } from './dev-presence-names.js';
 import { createPresenceFeed } from './dev-presence-live.js';
 import { drawOffice } from './dev-presence-office.js';
-import { drawGuest } from './dev-presence-avatars.js';
+import { drawGuest, salutePose } from './dev-presence-avatars.js?v=20261216-salute';
 import { drawFlights } from './dev-office-yard.js';
 import { HEIGHT, WIDTH, doorway, rooms, hall, yard, roomFor, betweenRooms, entrance, guestPosition } from './dev-office-layout.js';
 
@@ -39,7 +39,7 @@ function readPeople() {
     nameButton.disabled = data.presenceStatus === 'offline';
     return {
       id: data.userId, row, name, label, profile, room: roomFor(data.room, data.avatar),
-      avatar: data.avatar, status: data.presenceStatus, statusLabel: row.cells[0].textContent.trim(),
+      avatar: data.avatar, appearance: data.appearance, status: data.presenceStatus, statusLabel: row.cells[0].textContent.trim(),
       route: data.path || row.cells[4].textContent,
       lastSeen: row.cells[3].textContent, filtered: row.classList.contains('d-none'),
     };
@@ -60,7 +60,7 @@ function paint(canvas, person, movement) {
   if (!ctx) return;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   drawGuest(ctx, Number(person.id), person.status, movement ? frame % 8 : Math.floor(frame / 2) % 8,
-    movement ? 'walk' : person.room.activity, person.avatar);
+    movement ? 'walk' : person.room.activity, person.avatar, person.appearance, markers.get(person.id)?.pose);
 }
 
 function removeMarker(marker) {
@@ -70,6 +70,8 @@ function removeMarker(marker) {
 }
 
 function walk(marker, points, leaving = false) {
+  marker.standingTicks = 0;
+  marker.pose = null;
   const { button, canvas } = marker;
   const animate = !paused && visible && !document.hidden && button.animate && stage.clientWidth && stage.clientHeight;
   if (marker.walk) {
@@ -131,7 +133,7 @@ function createMarker(person, home) {
   button.append(canvas, label);
   button.addEventListener('click', () => selectPerson(person.id, false));
   byId('devHouseGuests').append(button);
-  const marker = { button, canvas, label, person, position: home, home, walk: null };
+  const marker = { button, canvas, label, person, position: home, home, walk: null, standingTicks: 0, pose: null };
   markers.set(person.id, marker);
   place(button, home);
   return marker;
@@ -153,6 +155,10 @@ function updateMarker(person, home, previous, count) {
   label.textContent = person.label;
   button.title = person.name + ' · ' + person.room.name;
   marker.home = home;
+  if (person.status !== 'online' || marker.person.appearance !== person.appearance) {
+    marker.standingTicks = 0;
+    marker.pose = null;
+  }
   marker.person = person;
   const before = previous?.get(person.id);
   if (previous && (!before || before.status === 'offline')) {
@@ -214,6 +220,7 @@ function render(previous) {
   if (!drawn) {
     drawOffice(byId('devHousePlan'));
     stage.style.aspectRatio = WIDTH + '/' + HEIGHT;
+    stage.style.setProperty('--house-ratio', String(WIDTH / HEIGHT));
     flights.width = WIDTH;
     flights.height = HEIGHT;
     place(stage.querySelector('.house-door'), doorway);
@@ -224,7 +231,6 @@ function render(previous) {
   const current = group.find(p => p.id === selected) || group[0];
   selected = current?.id ?? null;
   for (const person of people) person.row.classList.toggle('is-located', person.id === selected);
-  showProfile(current, group);
   const displayed = new Set();
   for (const room of rooms.values()) {
     const residents = group.filter(p => p.room === room);
@@ -238,6 +244,7 @@ function render(previous) {
     label.classList.toggle('is-current', current?.room === room);
     positionGroup(room, residents, previous, displayed);
   }
+  showProfile(current, group);
   const currentBefore = previous?.get(selected);
   if (previous && current && (oldSelection !== selected || currentBefore?.room !== current.room)) {
     centerOn(current.room.floor);
@@ -267,9 +274,10 @@ function centerOn([x,y], smooth = true) {
 }
 
 function setZoom(value, anchor) {
-  const point = anchor || [(view.scrollLeft+view.clientWidth/2)*WIDTH/stage.clientWidth,
-    (view.scrollTop+view.clientHeight/2)*HEIGHT/stage.clientHeight];
+  const point = anchor || [(view.scrollLeft+Math.min(view.clientWidth,stage.clientWidth)/2)*WIDTH/stage.clientWidth,
+    (view.scrollTop+Math.min(view.clientHeight,stage.clientHeight)/2)*HEIGHT/stage.clientHeight];
   zoom = Math.min(250,Math.max(100,value));
+  stage.style.setProperty('--house-zoom', String(zoom / 100));
   stage.style.width = zoom + '%';
   stage.style.minWidth = (8.1*zoom) + 'px';
   byId('devHouseMinus').disabled = zoom === 100;
@@ -277,6 +285,54 @@ function setZoom(value, anchor) {
   byId('devHouseReset').textContent = zoom + '%';
   centerOn(point,false);
 }
+
+const fullscreen = byId('devHouseFullscreen');
+let screenDialog = null;
+
+function syncFullscreen() {
+  const active = document.fullscreenElement === root || Boolean(screenDialog?.open);
+  root.classList.toggle('is-fullscreen', active);
+  document.documentElement.classList.toggle('dev-house-expanded', active);
+  fullscreen.title = active ? 'Sair da tela cheia' : 'Entrar em tela cheia';
+  fullscreen.setAttribute('aria-label', fullscreen.title);
+  fullscreen.setAttribute('aria-pressed', String(active));
+  fullscreen.firstChild.className = active ? 'bi bi-fullscreen-exit' : 'bi bi-fullscreen';
+  requestAnimationFrame(() => {
+    if (root.hidden) return;
+    centerOn(zoom > 100 && markers.has(selected) ? markers.get(selected).home : [WIDTH/2, HEIGHT/2], false);
+    fullscreen.focus({preventScroll:true});
+  });
+}
+
+document.addEventListener('fullscreenchange', () => {
+  if (document.fullscreenElement === root || root.classList.contains('is-fullscreen')) syncFullscreen();
+});
+fullscreen.addEventListener('click', async () => {
+  if (screenDialog) return screenDialog.close();
+  if (document.fullscreenElement === root) return document.exitFullscreen();
+  if (document.fullscreenEnabled && root.requestFullscreen) {
+    try {
+      await root.requestFullscreen();
+      return;
+    } catch {
+      // Embedded browsers can forbid fullscreen even after a user click.
+    }
+  }
+  // A modal stays above the app's navigation, keeps focus inside and handles Esc.
+  const dialog = document.createElement('dialog');
+  dialog.className = 'house-fullscreen-dialog';
+  dialog.setAttribute('aria-label', root.getAttribute('aria-label'));
+  root.after(dialog);
+  dialog.append(root);
+  screenDialog = dialog;
+  dialog.addEventListener('close', () => {
+    dialog.replaceWith(root);
+    screenDialog = null;
+    syncFullscreen();
+  }, {once:true});
+  dialog.showModal();
+  syncFullscreen();
+});
 
 function selectPerson(id, pan = true) {
   selected = id;
@@ -310,8 +366,13 @@ function tick() {
         }
       }
     }
-    if (marker.walk || frame%2 === 0) paint(canvas, person, marker.walk);
-    if (person.id === selected && frame%2 === 0) paint(root.querySelector('.house-portrait canvas'), person, false);
+    const previousPose = marker.pose;
+    if (!marker.walk && person.status === 'online') {
+      marker.pose = salutePose(person.appearance, person.status, ++marker.standingTicks);
+    }
+    const repaint = frame%2 === 0 || previousPose !== marker.pose;
+    if (marker.walk || repaint) paint(canvas, person, marker.walk);
+    if (person.id === selected && repaint) paint(root.querySelector('.house-portrait canvas'), person, false);
   }
   stage.classList.toggle('door-open',doorOpen);
   if (pilots) drawFlights(flights,pilots,frame);

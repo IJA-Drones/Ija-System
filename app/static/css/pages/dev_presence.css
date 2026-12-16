@@ -84,7 +84,7 @@
 .house-tools button:disabled { opacity: .58; }
 .house-tools button, .house-stepper button { color: var(--dev-title); background: var(--dev-surface); border-color: var(--dev-line); }
 #devHouseLive[aria-pressed="true"] { color: var(--dev-teal); border-color: currentColor; }
-#devHouseMotion { width: 2rem; padding: .35rem 0; font-size: .98rem; }
+#devHouseMotion, #devHouseFullscreen { flex: none; width: 2rem; padding: .35rem 0; font-size: .98rem; }
 .house-view {
   max-height: max(45.5cqi, clamp(375px, 66vh, 845px));
   overflow: auto;
@@ -262,7 +262,7 @@
 @container dev-panel (max-width: 690px) {
   .dev-presence-toolbar .dev-filter { order: 3; width: 100%; }
   .house-title { width: 100%; }
-  .house-tools { width: 100%; }
+  .house-tools { width: 100%; flex-wrap: wrap; }
   .house-zoom { margin-right: auto; }
   .house-navigation button { padding: .42rem; }
   .house-navigation { padding: .5rem; }
@@ -272,4 +272,90 @@
   .house-portrait strong { font-size: .87rem; }
   .house-stepper { gap: .3rem; font-size: .7rem; }
   .house-stepper button { padding: .4rem; }
+}
+
+/* The native top layer and the modal fallback use the same viewport and theme. */
+html.dev-house-expanded, html.dev-house-expanded body {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+dialog.house-fullscreen-dialog, .presence-house.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  box-sizing: border-box;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  background: var(--dev-surface);
+}
+dialog.house-fullscreen-dialog::backdrop, .presence-house::backdrop { background: #0c182c; }
+.presence-house.is-fullscreen:not([hidden]) {
+  container: dev-panel / inline-size;
+  display: grid;
+  grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+.is-fullscreen #devHouseFullscreen {
+  color: var(--dev-teal);
+  border-color: currentColor;
+  background: var(--dev-surface);
+}
+.presence-house.is-fullscreen .house-layout {
+  display: grid;
+  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+  min-height: 0;
+}
+.presence-house.is-fullscreen .house-view {
+  container-type: size;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: none;
+  overscroll-behavior: contain;
+}
+.presence-house.is-fullscreen .house-stage {
+  /* Override the inline panel dimensions. Auto margins center only the axes that fit. */
+  flex: none;
+  margin: auto;
+  min-width: 0 !important;
+  width: calc(min(max(100cqw, 810px), 100cqh * var(--house-ratio)) * var(--house-zoom, 1)) !important;
+}
+.presence-house.is-fullscreen .house-details {
+  max-height: 30dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+@container dev-panel (max-width: 690px) {
+  .is-fullscreen .house-navigation { position: relative; gap: .35rem; }
+  .is-fullscreen .house-title, .is-fullscreen .house-sync { width: auto; margin-right: 2.9rem; }
+  .is-fullscreen .house-title { min-height: 2.25rem; }
+  .is-fullscreen #devHouseFullscreen {
+    position: absolute;
+    top: .45rem;
+    right: .5rem;
+    width: 2.4rem;
+    height: 2.4rem;
+  }
+}
+@media (max-height: 550px) {
+  .presence-house.is-fullscreen .house-foot { display: none; }
+  .is-fullscreen .house-navigation { padding: .45rem .5rem; }
+  .is-fullscreen .house-details { padding: .55rem .75rem; }
+}
+@media (min-width: 640px) and (max-height: 550px) {
+  /* In landscape the profile uses the spare width beside the map. */
+  .presence-house.is-fullscreen .house-layout {
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr) clamp(11rem, 24vw, 16rem);
+  }
+  .presence-house.is-fullscreen .house-details { max-height: none; }
+  .is-fullscreen .house-profile { grid-template-columns: minmax(0, 1fr); gap: .65rem; }
+  .is-fullscreen .house-details dl { grid-area: auto; grid-template-columns: minmax(0, 1fr); }
+  .is-fullscreen .house-stepper { grid-row: 2; }
 }

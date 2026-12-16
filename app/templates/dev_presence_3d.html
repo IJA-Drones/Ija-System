@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Presença 3D · Oceano Azul</title><link rel="icon" href="{{ url_for('static', filename='img/icon-512.png') }}"><link rel="stylesheet" href="{{ url_for('static', filename='js/dev-office-3d/style.css') }}">
+</head>
+<body>
+<main id="world" data-presence-url="{{ url_for('main.dev_dashboard_data', section='presence', view='3d') }}">
+  <canvas id="map" aria-label="Maquete interativa do escritório, fazenda e pátio de voos. Arraste para girar ou use as setas do teclado." tabindex="0"></canvas>
+  <div id="screen"></div>
+  <header>
+    <div class="identity">
+      <a class="return" title="Voltar à lista de presença" aria-label="Voltar à lista de presença"
+         href="{{ url_for('main.dev_dashboard', aba='presenca') }}"><i data-icon="back"></i><img src="{{ url_for('static', filename='img/icon-512.png') }}" alt=""></a>
+      <div><small>OCEANO AZUL</small><h1>Presença</h1></div>
+      <div class="badge" id="connection" role="status" data-state="connecting">
+        <span id="status">Conectando…</span>
+        <time id="observed" hidden></time>
+      </div>
+    </div>
+    <div class="tools">
+      <button id="roster" aria-expanded="false" aria-controls="list"><i class="dot"></i><span id="onlineCount" aria-live="polite">— online</span><i data-icon="users"></i></button>
+      <button id="locations" type="button" aria-label="Nomes dos locais" title="Ocultar nomes dos locais" aria-pressed="true"><i data-icon="pin"></i><span>Locais</span></button>
+      <button id="play" class="icon" title="Pausar animações" aria-label="Pausar animações" data-icon="pause"></button>
+      <button id="full" class="icon" title="Tela cheia" aria-label="Tela cheia" data-icon="full"></button>
+    </div>
+  </header>
+  <aside id="list" class="panel" hidden><div class="listHead"><strong>Pessoas online</strong><button id="close" aria-label="Fechar lista" data-icon="close"></button></div>
+    <p id="listNotice">Consultando a presença…</p>
+    <div id="people"></div>
+  </aside>
+  <section id="subject" class="panel" hidden><canvas width="32" height="36"></canvas><div><b></b><span></span></div><button id="unfollow" title="Parar de acompanhar" aria-label="Parar de acompanhar" data-icon="close"></button></section>
+  <div class="edge"></div>
+  <footer>
+    <nav class="panel" aria-label="Visitar ambiente">
+      <button data-view="all" aria-pressed="true"><i data-icon="island"></i><span>Visão geral</span></button>
+      <button data-view="farm"><i data-icon="leaf"></i><span>Fazenda</span></button>
+      <button data-view="office"><i data-icon="office"></i><span>Sede</span></button>
+      <button data-view="air"><i data-icon="drone"></i><span>Voos</span></button>
+    </nav>
+    <div class="controls panel">
+      <button id="left" title="Girar para a esquerda" aria-label="Girar para a esquerda" data-icon="left"></button>
+      <button id="reset" title="Restaurar câmera" aria-label="Restaurar câmera"><svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="13"/><g id="north"><path d="M16 5 21 19 16 16 11 19Z" fill="#5bf5d1" stroke="none"/><path d="M16 27 11 18 16 20 21 18Z" fill="#88acbe" stroke="none"/></g></svg></button>
+      <button id="right" title="Girar para a direita" aria-label="Girar para a direita" data-icon="right"></button>
+      <em></em>
+      <button id="out" title="Diminuir zoom" aria-label="Diminuir zoom" data-icon="minus"></button>
+      <output id="zoom">100%</output>
+      <button id="in" title="Aumentar zoom" aria-label="Aumentar zoom" data-icon="plus"></button>
+    </div>
+  </footer>
+  <div id="hint"><i data-icon="drag"></i> Arraste para girar <span>·</span> Use o scroll para aproximar</div>
+  <div id="loading" role="status">Preparando a maquete…</div>
+  <a id="reauth" class="panel" href="{{ url_for('main.dev_dashboard', aba='presenca', casa='3d') }}" hidden>Verificar acesso ao painel</a>
+</main>
+<script type="module" src="{{ url_for('static', filename='js/dev-office-3d/main.js') }}"></script>
+</body></html>
