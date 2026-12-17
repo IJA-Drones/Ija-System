@@ -46,6 +46,13 @@
 .quadro-aviso-acao { margin-top: .45rem; }
 .quadro-aviso-link:hover .quadro-aviso-acao { text-decoration: underline; }
 .quadro-aviso strong { color: var(--aviso-texto); font-size: 1rem; font-weight: 650; }
+.quadro-aviso [data-quadro-mensagem] {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+  white-space: pre-line;
+}
 .quadro-aviso button {
   position: absolute;
   right: .42rem;

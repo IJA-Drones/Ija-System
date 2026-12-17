@@ -20,6 +20,7 @@ class TarefaEquipe(db.Model):
     canal_origem = db.Column(db.String(12))
     criterios = db.Column(db.Text, nullable=False, default='')
     entrega = db.Column(db.Text, nullable=False, default='')
+    motivo_devolucao = db.Column(db.Text)
     link_pr = db.Column(db.String(2048), nullable=False, default='')
     status = db.Column(db.String(16), nullable=False, default='a_fazer')
     prioridade = db.Column(db.String(8), nullable=False, default='medium')

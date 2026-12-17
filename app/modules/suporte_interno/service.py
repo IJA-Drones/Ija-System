@@ -60,6 +60,7 @@ TRANSICOES_QUADRO = {
 PRIORIDADES_QUADRO = {'high': 'Alta', 'medium': 'Média', 'low': 'Baixa'}
 CANAIS_TAREFA = {'whatsapp': 'WhatsApp', 'email': 'E-mail', 'ligacao': 'Ligação', 'outro': 'Outro'}
 TAREFA_DESATUALIZADA = 'A tarefa foi atualizada por outra pessoa. Confira a versão mais recente antes de salvar.'
+MOTIVO_DEVOLUCAO_MAX = 1500
 
 
 class ConflictError(ValueError):
@@ -228,27 +229,39 @@ def read_task_notifications(task, user, *, commit=True):
         db.session.commit()
 
 
-def _notify_task_changes(task, user, *, old_owner=None, old_status=None):
+def _notify_task_changes(task, user, *, old_owner=None, old_status=None, motivo_devolucao=None):
     # A tarefa já tem ID e passou pela validação de versão. Os avisos participam
     # da mesma transação, inclusive quando a atribuição e a revisão vêm juntas.
-    def notify(recipient, event, title):
+    def notify(recipient, event, title, motivo=None):
+        mensagem = f'{user.nome_uvis} · {task.titulo}'
+        if motivo:
+            mensagem += f'\n{motivo}'
         aviso = criar_notificacao(
-            recipient, title, f'{user.nome_uvis} · {task.titulo}',
+            recipient, title, mensagem,
             link=url_for('suporte_interno.tarefa', tarefa_id=task.id), commit=False,
         )
         aviso.tarefa_equipe_id = task.id
         aviso.evento_quadro = event
 
     avisos = Notificacao.query.filter_by(tarefa_equipe_id=task.id, apagada_em=None)
-    if old_owner != task.responsavel_id:
-        if old_owner is not None:
-            # O antigo responsável perde o acesso mesmo que tenha guardado o link do aviso.
-            for aviso in avisos.filter_by(evento_quadro='atribuicao', usuario_id=old_owner):
-                aviso.apagada_em = now_brazil_naive()
-        if task.responsavel_id is not None and task.responsavel_id != user.id:
-            estagiario = _team_members().filter_by(id=task.responsavel_id, estagiario_dev=True)
-            if estagiario.with_entities(Usuario.id).first():
+    mudou_responsavel = old_owner != task.responsavel_id
+    aprovada = task.status == 'concluido' and old_status != task.status
+    if mudou_responsavel and old_owner is not None:
+        # Revogue os avisos que davam acesso à tarefa ao antigo responsável.
+        for aviso in avisos.filter(
+            Notificacao.usuario_id == old_owner,
+            Notificacao.evento_quadro.in_(Notificacao.EVENTOS_RESPONSAVEL_QUADRO),
+        ):
+            aviso.apagada_em = now_brazil_naive()
+    if task.responsavel_id not in (None, user.id) and (mudou_responsavel or motivo_devolucao or aprovada):
+        estagiario = _team_members().filter_by(id=task.responsavel_id, estagiario_dev=True)
+        if estagiario.with_entities(Usuario.id).first():
+            if mudou_responsavel:
                 notify(task.responsavel_id, 'atribuicao', f'Tarefa #{task.id} atribuída a você')
+            if motivo_devolucao:
+                notify(task.responsavel_id, 'devolucao', f'Tarefa #{task.id} devolvida para ajustes', motivo_devolucao)
+            if aprovada:
+                notify(task.responsavel_id, 'aprovacao', f'Tarefa #{task.id} aprovada')
 
     if old_status == task.status:
         return
@@ -279,18 +292,20 @@ def create_team_task(user, form):
     return task
 
 
-def _save_team_task(task, user, *, old_owner, status=None):
+def _save_team_task(task, user, *, old_owner, status=None, motivo_devolucao=None):
     """Registra a etapa autorizada e os avisos na transação de quem fez a alteração."""
     old_status = task.status
     if status is not None:
         task.status = status
         task.revisado_por_id = user.id if status == 'concluido' else None
         task.revisado_em = now_brazil_naive() if status == 'concluido' else None
+    if motivo_devolucao is not None:
+        task.motivo_devolucao = motivo_devolucao
     try:
         db.session.flush()
     except StaleDataError as exc:
         raise ConflictError(TAREFA_DESATUALIZADA) from exc
-    _notify_task_changes(task, user, old_owner=old_owner, old_status=old_status)
+    _notify_task_changes(task, user, old_owner=old_owner, old_status=old_status, motivo_devolucao=motivo_devolucao)
     read_task_notifications(task, user, commit=False)
     return task
 
@@ -310,10 +325,15 @@ def update_team_task(task, user, form, *, action='edit'):
         raise ConflictError(TAREFA_DESATUALIZADA)
 
     old_owner = task.responsavel_id
-    status = form.get('status')
-    moving = action == 'move' or (action == 'edit' and status)
+    if action == 'return' and (not manager or task.status != 'em_revisao'):
+        raise ValueError('Só um dev pode devolver uma tarefa que está em revisão.')
+    status = 'em_andamento' if action == 'return' else form.get('status')
+    moving = action in ('move', 'return') or (action == 'edit' and status)
     if moving and status not in team_task_transitions(task, user):
         raise ValueError('Essa mudança de etapa não está disponível para a tarefa.')
+    motivo = None
+    if moving and manager and task.status == 'em_revisao' and status == 'em_andamento':
+        motivo = _text(form.get('motivo_devolucao'), 'motivo da devolução', MOTIVO_DEVOLUCAO_MAX, required=True)
     if action == 'assign' or (action == 'edit' and 'responsavel_id' in form):
         _task_assignee(task, user, form.get('responsavel_id'))
     if action == 'edit':
@@ -324,7 +344,7 @@ def update_team_task(task, user, form, *, action='edit'):
             _task_channel(task, form)
         _task_delivery(task, form)
 
-    return _save_team_task(task, user, old_owner=old_owner, status=status if moving else None)
+    return _save_team_task(task, user, old_owner=old_owner, status=status if moving else None, motivo_devolucao=motivo)
 
 
 def _confirm_linked_task(ticket, user, choice, version):

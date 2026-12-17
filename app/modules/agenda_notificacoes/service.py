@@ -1148,7 +1148,7 @@ def visible_board_notifications(user):
     if can_manage_team_board(user):
         return own & (Notificacao.evento_quadro == "revisao")
     assigned = db.select(TarefaEquipe.id).where(TarefaEquipe.responsavel_id == user.id)
-    return own & (Notificacao.evento_quadro == "atribuicao") & Notificacao.tarefa_equipe_id.in_(assigned)
+    return own & Notificacao.evento_quadro.in_(Notificacao.EVENTOS_RESPONSAVEL_QUADRO) & Notificacao.tarefa_equipe_id.in_(assigned)
 
 
 def _visible_notification_query(user, plano_ids):
