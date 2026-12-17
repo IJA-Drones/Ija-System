@@ -483,6 +483,7 @@ def test_quadro_atualizacoes_respeitam_escopo_filtros_e_transferencia(app, board
     initial = owner.get(updates + filters)
     assert initial.status_code == 200 and initial.is_json
     assert task in initial.json['colunas'] and '<progress' in initial.json['progresso']
+    assert 'sup-quadro-status' not in initial.json['colunas'] and '#triagem-chamado' not in initial.json['colunas']
     assert '<html' not in (initial.json['colunas'] + initial.json['progresso']).lower()
     assert initial.cache_control.private and initial.cache_control.no_store
     etag = initial.headers['ETag']
@@ -655,6 +656,41 @@ def test_quadro_vinculo_com_chamado_fica_interno_e_nao_duplica(app):
         assert not Notificacao.query.filter_by(tarefa_equipe_id=linked.id).first()
     assert form['titulo'] not in member.get(path).text
     assert form['descricao'] not in dev.get(path).text
+
+
+def test_quadro_mostra_etapa_e_situacao_do_chamado_e_atualiza_atalho(app, dev_intern):
+    intern, intern_id, _, _ = dev_intern
+    member, dev, peer = logged_in(app, 1), logged_in(app, 3), logged_in(app, 5)
+    path = open_ticket(member, 'Erro na importação').location
+    shortcut = f'{path}#triagem-chamado'
+    board = BASE + '/quadro'
+    updates = board + '/atualizacoes?origem=chamados'
+    task = dev.get(path + '/tarefas/nova').location
+    assert dev.post(task + '/responsavel', data={
+        'responsavel_id': intern_id, 'versao': 1, '_csrf_token': TOKEN,
+    }).status_code == 303
+    for version, status in enumerate(('em_andamento', 'em_revisao', 'concluido'), 2):
+        assert dev.post(task + '/mover', data={
+            'status': status, 'versao': version, '_csrf_token': TOKEN,
+        }).status_code == 303
+
+    cards = intern.get(board).text
+    assert '<dt>Kanban</dt>' in cards and 'data-status="concluido">Concluído</span>' in cards
+    assert '<dt>Chamado</dt>' in cards and 'data-status="em_analise">Em análise</span>' in cards
+    assert f'href="{shortcut}"' in cards and 'Dar retorno ao solicitante' in cards
+    assert 'id="triagem-chamado"' in intern.get(path).text
+    assert member.get(board).status_code == 403
+    assert 'id="triagem-chamado"' not in member.get(path).text
+
+    previous = peer.get(updates)
+    assert f'href="{shortcut}"' in previous.json['colunas']
+    assert triage(app, dev, path, status='concluido', resumo='Importação corrigida.').status_code == 303
+    refreshed = peer.get(updates, headers={'If-None-Match': previous.headers['ETag']})
+    assert refreshed.status_code == 200 and refreshed.headers['ETag'] != previous.headers['ETag']
+    assert refreshed.json['colunas'].count('data-status="concluido">Concluído</span>') == 2
+    assert shortcut not in refreshed.json['colunas']
+    assert f'href="{path}"' in refreshed.json['colunas']
+    assert peer.get(updates, headers={'If-None-Match': refreshed.headers['ETag']}).status_code == 304
 
 
 def test_triagem_conclui_card_em_revisao_somente_com_escolha_e_versao_atuais(app, dev_intern):

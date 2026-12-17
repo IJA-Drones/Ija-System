@@ -3,8 +3,8 @@
 {% set sel_categoria = form.get('categoria',ticket.categoria) if tentativa else ticket.categoria %}
 {% set sel_prioridade = form.get('prioridade',ticket.prioridade) if tentativa else ticket.prioridade %}
 {% set sel_responsavel = form.get('responsavel_id', '') if tentativa else (ticket.responsavel_id or '')|string %}
-<section class="sup-panel sup-pad sup-triagem">
-  <h2 class="sup-section-title">{{ ui.icon('sliders') }} Triagem do chamado</h2>
+<section class="sup-panel sup-pad sup-triagem" id="triagem-chamado" aria-labelledby="titulo-triagem" tabindex="-1">
+  <h2 class="sup-section-title" id="titulo-triagem">{{ ui.icon('sliders') }} Triagem do chamado</h2>
   <form class="sup-stack" action="{{ url_for('suporte_interno.triagem', ticket_id=ticket.id) }}" method="post" data-sup-triagem data-status-atual="{{ ticket.status }}" data-dias-atuais="{{ ticket.estimativa_dias or '' }}">
     {{ ui.csrf(suporte_csrf) }}<input type="hidden" name="versao" value="{{ ticket.versao }}">
     <label class="sup-field" for="dev-responsavel">Dev responsável

@@ -1,6 +1,6 @@
 {% extends "suporte_interno/base.html" %}
 {% import "suporte_interno/_componentes.html" as ui %}
-{% set fechado = ticket.status in ('concluido', 'duplicado') %}
+{% set fechado = ticket.status in CHAMADOS_ENCERRADOS %}
 {% block title %}#{{ ticket.id }} {{ ticket.titulo }} · Suporte Oceano Azul{% endblock %}
 {% block central %}
 {{ ui.voltar(url_for('suporte_interno.fila') if is_dev and not is_owner else url_for('suporte_interno.index'), 'Fila de triagem' if is_dev and not is_owner else 'Meus chamados') }}

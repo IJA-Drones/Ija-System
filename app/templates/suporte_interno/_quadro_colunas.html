@@ -10,6 +10,7 @@
     <ul class="sup-quadro-lista">
       {% for item in tarefas %}
       {% set movimentos = transicoes(item, current_user) %}
+      {% set status_chamado = status_chamados.get(item.id) %}
       <li class="sup-quadro-cartao" id="tarefa-{{ item.id }}" tabindex="-1" {% if movimentos %}data-cartao-movivel draggable="true"{% endif %}>
         <div class="sup-quadro-metadados">
           <span class="sup-id">#{{ item.id }}</span>
@@ -30,6 +31,18 @@
           <span class="sup-canal">{{ ui.icon('clipboard2') }} Tarefa interna</span>
           {% endif %}
         </div>
+        {% if status_chamado %}
+        <dl class="sup-quadro-status">
+          <div>
+            <dt>Kanban</dt>
+            <dd>{{ ui.status(item.status, ETAPAS_QUADRO) }}</dd>
+          </div>
+          <div>
+            <dt>Chamado</dt>
+            <dd>{{ ui.status(status_chamado, STATUS) }}</dd>
+          </div>
+        </dl>
+        {% endif %}
         <footer class="sup-quadro-cartao-rodape">
           {% if gerencia_quadro or item.status != 'concluido' %}
           <details class="sup-quadro-atribuir" name="acao-tarefa">
@@ -54,6 +67,12 @@
           </details>
           {% endif %}
         </footer>
+        {% if is_dev and status_chamado and status_chamado not in CHAMADOS_ENCERRADOS %}
+        <a class="sup-button{% if item.status != 'concluido' %} sup-button-quiet{% endif %} sup-quadro-retorno" draggable="false"
+           href="{{ url_for('suporte_interno.detalhe', ticket_id=item.chamado_id, _anchor='triagem-chamado') }}">
+          {{ ui.icon('chat-dots') }} Dar retorno ao solicitante
+        </a>
+        {% endif %}
       </li>
       {% endfor %}
     </ul>

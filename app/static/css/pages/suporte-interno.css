@@ -244,6 +244,7 @@
 .sup-internal { border-top: 3px solid var(--amber); }
 .sup .sup-internal .sup-section-title i { color: var(--amber); }
 .sup-note { background: var(--sand); margin-top: .55rem; }
+.sup-triagem { scroll-margin-top: calc(var(--navbar-height, 90px) + 1rem); }
 .sup-triagem .sup-stack { gap: .85rem; }
 .sup-concluir-card { padding-top: .85rem; border-top: 1px solid var(--line); }
 .sup-concluir-card legend { float: left; width: 100%; font-size: .88rem; margin-bottom: .45rem; }
@@ -497,6 +498,21 @@
 .sup .sup-canal[data-canal='whatsapp'] { background: var(--mint); color: var(--teal); }
 .sup .sup-canal[data-canal='email'], .sup .sup-canal[data-canal='chamado'] { background: var(--sky); color: var(--brand); }
 .sup .sup-canal[data-canal='ligacao'] { background: var(--lilac); color: var(--violet); }
+.sup-quadro-status {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .45rem;
+  margin-top: .7rem;
+}
+.sup .sup-quadro-status dt { margin-bottom: .22rem; color: var(--muted); font-size: .7rem; font-weight: 600; }
+.sup-quadro-status .sup-status { max-width: 100%; gap: .28rem; padding: .23rem .38rem; font-size: .71rem; }
+.sup .sup-button.sup-quadro-retorno {
+  margin-top: .7rem;
+  padding: .42rem .5rem;
+  font-size: .76rem;
+  text-align: center;
+}
+.sup-quadro-retorno i { flex: none; }
 .sup-quadro-cartao-rodape {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

@@ -103,6 +103,7 @@ def opcoes_chamado():
         "CATEGORIAS": service.CATEGORIAS,
         "PRIORIDADES": service.PRIORIDADES,
         "STATUS": service.STATUS,
+        "CHAMADOS_ENCERRADOS": service.ENCERRADOS,
         "suporte_csrf": csrf_token(required=True),
     }
 
@@ -366,10 +367,8 @@ def _tarefas_visiveis():
     return query
 
 
-def _revisao_quadro(tarefas, equipe, filtros, perfil):
-    # Uma transferência pode retirar a última tarefa visível sem alterar as demais.
-    itens = sorted((t.id, t.versao, t.responsavel_id, t.chamado_id) for t in tarefas)
-    estado = (perfil, filtros, [tuple(membro) for membro in equipe], itens)
+def _revisao_quadro(revisoes, equipe, filtros, perfil):
+    estado = (perfil, filtros, [tuple(membro) for membro in equipe], sorted(tuple(linha) for linha in revisoes))
     return hashlib.sha256(json.dumps(estado).encode()).hexdigest()
 
 
@@ -395,33 +394,40 @@ def _quadro(*, parcial=False, erro=None, codigo=200):
     if canal:
         query = query.filter_by(canal_origem=canal)
 
+    query = query.outerjoin(ChamadoInterno, TarefaEquipe.chamado_id == ChamadoInterno.id)
     filtros = {"origem": origem or None, "canal": canal or None, "minhas": atribuicao or None}
     sessao = (current_user.id, service.can_manage_team_board(current_user), csrf_token(required=True))
     perfil = hashlib.sha256(json.dumps(sessao).encode()).hexdigest()
     equipe = service.eligible_devs()
     if parcial and request.if_none_match:
         # Na consulta periódica, evite carregar os textos e renderizar cartões sem mudanças.
-        versoes = query.with_entities(
+        revisoes = query.with_entities(
             TarefaEquipe.id, TarefaEquipe.versao, TarefaEquipe.responsavel_id, TarefaEquipe.chamado_id,
+            ChamadoInterno.status,
         ).all()
-        revisao = _revisao_quadro(versoes, equipe, filtros, perfil)
+        revisao = _revisao_quadro(revisoes, equipe, filtros, perfil)
         if request.if_none_match.contains_weak(revisao):
             return "", 304, {"ETag": f'"{revisao}"'}
 
-    tarefas = query.options(
+    tarefas = query.add_columns(ChamadoInterno.status).options(
         joinedload(TarefaEquipe.responsavel).load_only(Usuario.nome_uvis).lazyload("*"),
     ).order_by(
         case({"high": 0, "medium": 1, "low": 2}, value=TarefaEquipe.prioridade),
         TarefaEquipe.atualizado_em.desc(), TarefaEquipe.id.desc(),
     ).all()
     colunas = {etapa: [] for etapa in service.ETAPAS_QUADRO}
-    for tarefa in tarefas:
+    status_chamados = {}
+    revisoes = []
+    for tarefa, status_chamado in tarefas:
         colunas[tarefa.status].append(tarefa)
+        status_chamados[tarefa.id] = status_chamado
+        revisoes.append((tarefa.id, tarefa.versao, tarefa.responsavel_id, tarefa.chamado_id, status_chamado))
     # A versão devolvida corresponde às linhas efetivamente renderizadas, mesmo
     # se outra pessoa gravou uma alteração entre as duas consultas.
-    revisao = _revisao_quadro(tarefas, equipe, filtros, perfil)
+    revisao = _revisao_quadro(revisoes, equipe, filtros, perfil)
     contexto = dict(colunas=colunas, equipe=equipe, transicoes=service.team_task_transitions,
-                    filtros=filtros, filtros_ativos=sum(bool(v) for v in filtros.values()))
+                    filtros=filtros, filtros_ativos=sum(bool(v) for v in filtros.values()),
+                    status_chamados=status_chamados)
     if parcial:
         resposta = jsonify(
             colunas=render_template("suporte_interno/_quadro_colunas.html", **contexto),
