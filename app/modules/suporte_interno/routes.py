@@ -290,12 +290,15 @@ def triagem(ticket_id):
             responsavel_id=form.get("responsavel_id") or None, status=form.get("status"),
             estimativa_dias=form.get("estimativa_dias") or None, motivo=form.get("justificativa", ""),
             texto=form.get("resumo", ""), duplicado_de_id=form.get("duplicado_de_id") or None,
-            versao=form.get("versao"),
+            versao=form.get("versao"), concluir_card=form.get("concluir_card"), versao_card=form.get("versao_card"),
         )
     except ValueError as exc:
         conflito = isinstance(exc, service.ConflictError)
         return _detalhe(ticket, erro=str(exc), acao="triagem", conflito=conflito), 409 if conflito else 422
-    flash("Triagem atualizada.", "success")
+    if form.get("status") == "concluido" and form.get("concluir_card") == "sim":
+        flash("Chamado e card concluídos.", "success")
+    else:
+        flash("Triagem atualizada.", "success")
     return redirect(url_for(".detalhe", ticket_id=ticket_id), code=303)
 
 

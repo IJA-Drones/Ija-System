@@ -5,6 +5,34 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const source = fs.readFileSync(path.join(__dirname, "../app/static/js/suporte-interno.js"), "utf8");
+
+test("a triagem exige uma nova escolha do card apenas ao concluir o chamado", () => {
+  const status = Object.assign(new EventTarget(), { value: "em_analise", options: [], selectedOptions: [] });
+  const fields = {
+    status, categoria: new EventTarget(), estimativa_dias: new EventTarget(),
+    responsavel_id: {}, resumo: {}, duplicado_de_id: {}, justificativa: {},
+  };
+  const choices = [{}, {}];
+  const card = { querySelectorAll: () => choices };
+  const triage = {
+    elements: fields, dataset: { statusAtual: status.value },
+    querySelector: selector => selector === '[data-sup-field="card"]' ? card : {},
+  };
+  const document = {
+    getElementById: () => null,
+    querySelector: selector => selector === "[data-sup-triagem]" ? triage : null,
+  };
+  vm.runInNewContext(source, { document });
+  assert.ok(card.hidden && card.disabled);
+  status.value = "concluido";
+  status.dispatchEvent(new Event("change"));
+  assert.ok(!card.hidden && !card.disabled && choices.every(choice => choice.required && !choice.checked));
+  choices[0].checked = true;
+  status.value = "em_andamento";
+  status.dispatchEvent(new Event("change"));
+  assert.ok(card.hidden && card.disabled && choices.every(choice => !choice.required && !choice.checked));
+});
+
 const changed = (perfil = "dev-1") => Response.json(
   { perfil, colunas: "Em revisão", progresso: "<progress></progress>" },
   { headers: { ETag: '"v2"' } },

@@ -1,4 +1,4 @@
-{% set tentativa = acao == 'triagem' and not conflito %}
+{% set tentativa = acao == 'triagem' and (not conflito or form.get('versao') == ticket.versao|string) %}
 {% set sel_status = form.get('status', ticket.status) if tentativa else ticket.status %}
 {% set sel_categoria = form.get('categoria',ticket.categoria) if tentativa else ticket.categoria %}
 {% set sel_prioridade = form.get('prioridade',ticket.prioridade) if tentativa else ticket.prioridade %}
@@ -42,6 +42,20 @@
     <label class="sup-field" for="dev-resumo"><span data-sup-resumo>Atualização para o solicitante</span>
       <textarea id="dev-resumo" name="resumo" maxlength="6000" rows="3" placeholder="Escreva o retorno que aparecerá no chamado.">{{ form.get('resumo','') if tentativa else '' }}</textarea>
     </label>
+    {% if gerencia_quadro and tarefa_vinculada and tarefa_vinculada.status != 'concluido' %}
+    {% set mesma_versao = not conflito and form.get('versao_card') == tarefa_vinculada.versao|string %}
+    {% set escolha = form.get('concluir_card') if tentativa and sel_status == 'concluido' and mesma_versao else none %}
+    <fieldset class="sup-fieldset sup-concluir-card" data-sup-field="card">
+      <legend>Concluir também o card no Kanban?</legend>
+      <input type="hidden" name="versao_card" value="{{ tarefa_vinculada.versao }}">
+      <div class="sup-details-meta">
+        <a class="sup-link" href="{{ url_for('suporte_interno.tarefa', tarefa_id=tarefa_vinculada.id) }}" target="_blank" rel="noopener">Card #{{ tarefa_vinculada.id }} {{ ui.icon('box-arrow-up-right') }}</a>
+        {{ ui.status(tarefa_vinculada.status, ETAPAS_QUADRO) }}
+      </div>
+      <label><input type="radio" name="concluir_card" value="sim" {% if escolha == 'sim' %}checked{% endif %}> Sim, aprovar e concluir o card</label>
+      <label><input type="radio" name="concluir_card" value="nao" {% if escolha == 'nao' %}checked{% endif %}> Não, concluir só o chamado</label>
+    </fieldset>
+    {% endif %}
     <button type="submit" class="sup-button">{{ ui.icon('check2-circle') }} Salvar triagem</button>
   </form>
 </section>

@@ -59,6 +59,7 @@
     const current = triage.dataset.statusAtual;
     const initialDays = triage.dataset.diasAtuais;
     const summaryLabel = triage.querySelector('[data-sup-resumo]');
+    const card = triage.querySelector('[data-sup-field="card"]');
     function syncTriage() {
       const category = fields.categoria.value;
       for (const option of fields.status.options) {
@@ -79,6 +80,13 @@
       fields.estimativa_dias.required = status === 'em_andamento';
       fields.resumo.required = ask || close;
       summaryLabel.textContent = ask ? 'Pergunta para o solicitante' : close ? 'Resumo da conclusão' : 'Atualização para o solicitante';
+      if (card) {
+        card.hidden = card.disabled = !close;
+        for (const choice of card.querySelectorAll('input[type="radio"]')) {
+          choice.required = close;
+          if (!close) choice.checked = false;
+        }
+      }
       triage.querySelector('[data-sup-field="duplicado"]').hidden = !duplicate;
       fields.duplicado_de_id.disabled = !duplicate;
       fields.duplicado_de_id.required = duplicate;

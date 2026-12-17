@@ -245,6 +245,22 @@
 .sup .sup-internal .sup-section-title i { color: var(--amber); }
 .sup-note { background: var(--sand); margin-top: .55rem; }
 .sup-triagem .sup-stack { gap: .85rem; }
+.sup-concluir-card { padding-top: .85rem; border-top: 1px solid var(--line); }
+.sup-concluir-card legend { float: left; width: 100%; font-size: .88rem; margin-bottom: .45rem; }
+.sup-concluir-card .sup-details-meta { clear: both; }
+.sup-concluir-card label {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  padding: .6rem .7rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: .83rem;
+  cursor: pointer;
+}
+.sup-concluir-card label + label { margin-top: .4rem; }
+.sup-concluir-card label:hover, .sup-concluir-card label:has(:checked) { border-color: var(--brand); background: var(--sky); }
+.sup-concluir-card input { accent-color: var(--brand); margin: 0; flex: none; }
 
 .sup-azul { border-top: 3px solid var(--brand); scroll-margin-top: calc(var(--navbar-height, 90px) + 1rem); }
 .sup-azul-form, .sup-azul-opcoes { display: flex; align-items: center; gap: .6rem 1rem; flex-wrap: wrap; }
