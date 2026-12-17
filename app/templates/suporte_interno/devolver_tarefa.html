@@ -1,0 +1,30 @@
+{% extends 'suporte_interno/base.html' %}
+{% import 'suporte_interno/_componentes.html' as ui %}
+{% set detalhe = url_for('suporte_interno.tarefa', tarefa_id=tarefa.id) %}
+{% block title %}Devolver tarefa #{{ tarefa.id }} · Quadro da equipe{% endblock %}
+{% block central %}
+{{ ui.voltar(detalhe, 'Voltar à tarefa') }}
+<header class="sup-page-title">
+  <div class="sup-details-meta"><span class="sup-id">Tarefa #{{ tarefa.id }}</span>{{ ui.status(tarefa.status, ETAPAS_QUADRO) }}</div>
+  <h1>Devolver para ajustes</h1>
+  <p>{{ tarefa.titulo }}</p>
+</header>
+{{ ui.erro(erro) }}
+{% if tarefa.status == 'em_revisao' %}
+<form method="post" class="sup-panel sup-pad sup-stack sup-devolver-form">
+  {{ ui.csrf(suporte_csrf) }}
+  <input type="hidden" name="versao" value="{{ tarefa.versao }}">
+  {% if tarefa.responsavel and tarefa.responsavel.estagiario_dev and tarefa.responsavel.trabalha_oceano_azul %}
+  <p class="sup-hint"><strong>{{ tarefa.responsavel.nome_uvis }}</strong> receberá o motivo no aviso do quadro.</p>
+  {% endif %}
+  <label class="sup-field" for="dev-motivo-devolucao">Motivo da devolução
+    <textarea id="dev-motivo-devolucao" name="motivo_devolucao" rows="5" required maxlength="{{ limite_motivo }}"
+              placeholder="Descreva o que precisa ser ajustado e o que você espera na próxima entrega.">{{ motivo }}</textarea>
+  </label>
+  <div class="sup-form-actions">
+    <a class="sup-link" href="{{ url_for('suporte_interno.quadro', **filtros) }}">Cancelar</a>
+    <button class="sup-button" type="submit">{{ ui.icon('arrow-return-left') }} Devolver para ajustes</button>
+  </div>
+</form>
+{% endif %}
+{% endblock %}

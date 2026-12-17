@@ -572,7 +572,7 @@
 .sup-quadro-atribuir form { padding-top: .5rem; }
 .sup-quadro-atribuir .sup-field, .sup-quadro-atribuir .sup-field select, .sup-quadro-atribuir .sup-button { font-size: .79rem; }
 .sup-quadro-atribuir .sup-field select, .sup-quadro-atribuir .sup-button { padding: .48rem; min-height: 38px; }
-.sup-quadro-mover summary, .sup-quadro-mover button {
+.sup-quadro-mover summary, .sup-quadro-mover :is(button, a) {
   display: flex;
   align-items: center;
   gap: .4rem;
@@ -588,8 +588,8 @@
 .sup-quadro-mover summary:hover, .sup-quadro-mover[open] summary { background: var(--sky); }
 .sup-quadro-mover[open] summary i { transform: rotate(180deg); }
 .sup-quadro-mover form { grid-column: 1 / -1; display: grid; gap: .3rem; }
-.sup-quadro-mover button { min-height: 38px; border-color: var(--line); background: var(--surface); }
-.sup-quadro-mover button:hover { background: var(--sky); }
+.sup-quadro-mover :is(button, a) { min-height: 38px; border-color: var(--line); background: var(--surface); text-decoration: none; }
+.sup-quadro-mover :is(button, a):hover { background: var(--sky); }
 
 /* Criação e acompanhamento de tarefas */
 .sup-tarefa-chamado .sup-stack { gap: .5rem; overflow-wrap: anywhere; }
@@ -634,6 +634,8 @@
   align-items: start;
 }
 .sup-tarefa .sup-panel { position: relative; border-radius: 14px; box-shadow: var(--cartao-sombra); }
+.sup-tarefa-devolucao { border-inline-start: 3px solid var(--amber); }
+.sup-devolver-form { max-width: 44rem; }
 .sup-tarefa .sup-section-title { margin-bottom: 0; font-size: 1.08rem; font-weight: 600; }
 .sup-tarefa .sup-section-title > i {
   display: grid;

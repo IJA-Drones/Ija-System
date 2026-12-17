@@ -449,9 +449,61 @@ def test_quadro_avisa_gestores_a_cada_envio_para_revisao_sem_duplicar(app, board
         assert manager.get(task).status_code == 200
         assert manager.get(notices).json['total'] == 0
     for version, status in ((4, 'em_andamento'), (5, 'em_revisao')):
-        assert dev.post(move, data={'versao': version, 'status': status, '_csrf_token': TOKEN}).status_code == 303
+        assert dev.post(move, data={
+            'versao': version, 'status': status, '_csrf_token': TOKEN,
+            'motivo_devolucao': 'Repita o teste com o arquivo completo.',
+        }).status_code == 303
     assert dev.get(notices).json['total'] == 0
     assert other_dev.get(notices).json['total'] == 1
+
+
+def test_quadro_devolucao_exige_motivo_e_notifica_responsavel_ate_a_aprovacao(app, board_members):
+    intern, peer, dev = board_members
+    board = BASE + '/quadro'
+    notices = board + '/avisos'
+    task = intern.post(board + '/tarefas/nova', data={
+        'titulo': 'Validar a exportação', 'descricao': 'Conferir os totais.', '_csrf_token': TOKEN,
+    }).location
+    move, send_back = task + '/mover', task + '/devolver'
+    for version, status in enumerate(('em_andamento', 'em_revisao'), 1):
+        assert intern.post(move, data={'versao': version, 'status': status, '_csrf_token': TOKEN}).status_code == 303
+    assert f'href="{send_back}"' in dev.get(task).text
+    assert send_back + '?pendencia=revisao' in dev.get(board + '?pendencia=revisao').text
+    assert 'name="motivo_devolucao"' in dev.get(send_back).text
+    assert intern.get(send_back).status_code == 403
+    reason = 'Inclua a validação com filtros ativos.\nConfira os totais na segunda página.'
+    form = {'versao': 3, 'motivo_devolucao': reason, '_csrf_token': TOKEN}
+    assert intern.post(send_back, data=form).status_code == 403
+    assert dev.post(move, data={'versao': 3, 'status': 'em_andamento', '_csrf_token': TOKEN}).status_code == 422
+    for invalid in ('  ', 'a' * (service.MOTIVO_DEVOLUCAO_MAX + 1)):
+        assert dev.post(send_back, data={**form, 'motivo_devolucao': invalid}).status_code == 422
+    assert dev.post(send_back, data={**form, 'versao': 2}).status_code == 409
+    assert intern.get(notices).json['total'] == 0
+
+    returned = dev.post(send_back + '?pendencia=revisao', data=form)
+    assert returned.status_code == 303 and returned.location == board + '?pendencia=revisao'
+    assert dev.post(send_back, data=form).status_code == 409
+    notice = intern.get(notices).json['ultimo']
+    assert 'devolvida para ajustes' in notice['titulo'] and reason in notice['mensagem']
+    assert dev.get(notice['url']).status_code == peer.get(notice['url']).status_code == 404
+    assert intern.get(notice['url']).location == task
+    assert reason in intern.get(task).text and peer.get(task).status_code == 404
+    with app.app_context():
+        card = TarefaEquipe.query.one()
+        assert (card.status, card.versao, card.motivo_devolucao) == ('em_andamento', 4, reason)
+        assert Notificacao.query.filter_by(evento_quadro='devolucao').count() == 1
+        assert not Notificacao.query.filter_by(evento_quadro='revisao', lida_em=None).first()
+
+    assert intern.post(move, data={'versao': 4, 'status': 'em_revisao', '_csrf_token': TOKEN}).status_code == 303
+    assert dev.post(move, data={'versao': 5, 'status': 'concluido', '_csrf_token': TOKEN}).status_code == 303
+    approved = intern.get(notices).json['ultimo']
+    assert 'aprovada' in approved['titulo'] and peer.get(approved['url']).status_code == 404
+    assert reason in intern.get(task).text
+    assert dev.post(task + '/responsavel', data={
+        'versao': 6, 'responsavel_id': 2, '_csrf_token': TOKEN,
+    }).status_code == 303
+    assert all(intern.get(event['url']).status_code == 404 for event in (notice, approved))
+    assert 'atribuída a você' in peer.get(notices).json['ultimo']['titulo']
 
 
 def test_quadro_consulta_automatica_nao_simula_atividade(app):
@@ -778,6 +830,7 @@ def test_triagem_conclui_card_em_revisao_somente_com_escolha_e_versao_atuais(app
         assert (card.status, card.versao, card.revisado_por_id) == ('em_revisao', 3, None)
         assert Notificacao.query.filter_by(evento_quadro='revisao', lida_em=None).count() == 2
     assert triage(app, dev, path, **close, versao_card='3', concluir_card='sim').status_code == 303
+    assert 'aprovada' in intern.get(BASE + '/quadro/avisos').json['ultimo']['titulo']
     with app.app_context():
         card = TarefaEquipe.query.one()
         assert ChamadoInterno.query.one().status == card.status == 'concluido'

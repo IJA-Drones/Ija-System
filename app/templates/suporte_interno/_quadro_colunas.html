@@ -61,7 +61,13 @@
               {{ ui.csrf(suporte_csrf) }}
               <input type="hidden" name="versao" value="{{ item.versao }}">
               {% for destino in movimentos %}
+              {% if gerencia_quadro and item.status == 'em_revisao' and destino == 'em_andamento' %}
+              <a href="{{ url_for('suporte_interno.devolver_tarefa', tarefa_id=item.id, **filtros) }}" data-mover-para="{{ destino }}" draggable="false">
+                {{ ui.icon('arrow-return-left') }} Devolver para ajustes
+              </a>
+              {% else %}
               <button type="submit" name="status" value="{{ destino }}">{{ ui.icon(icones_etapas[destino]) }} {{ ETAPAS_QUADRO[destino] }}</button>
+              {% endif %}
               {% endfor %}
             </form>
           </details>

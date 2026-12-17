@@ -61,6 +61,12 @@
   <div class="sup-tarefa-layout">
   {% endif %}
     <div class="sup-main-col">
+      {% if tarefa and tarefa.motivo_devolucao %}
+      <section class="sup-panel sup-pad sup-stack sup-tarefa-devolucao" aria-labelledby="titulo-motivo-devolucao">
+        <h2 class="sup-section-title" id="titulo-motivo-devolucao">{{ ui.icon('arrow-return-left') }} Última devolução</h2>
+        <p class="sup-prose">{{ tarefa.motivo_devolucao }}</p>
+      </section>
+      {% endif %}
       <section class="sup-panel sup-pad sup-stack">
         <h2 class="sup-section-title">{{ ui.icon('card-text') }} Detalhes da tarefa</h2>
         {% if not tarefa %}
@@ -140,11 +146,17 @@
           <button type="submit" class="sup-button {{ 'sup-button-quiet' if transicoes }}">{{ ui.icon('check2' if tarefa else 'plus-lg') }} {{ 'Salvar tarefa' if tarefa else 'Criar tarefa' }}</button>
           {% if not tarefa %}<a class="sup-link" href="{{ voltar }}">Cancelar</a>{% endif %}
           {% if transicoes %}
-          {% set acoes = {'a_fazer': 'Voltar para A fazer', 'em_andamento': 'Iniciar tarefa' if tarefa.status == 'a_fazer' else ('Devolver para andamento' if gerencia_quadro else 'Retomar tarefa'), 'em_revisao': 'Reabrir para revisão' if tarefa.status == 'concluido' else 'Enviar para revisão', 'concluido': 'Aprovar e concluir'} %}
+          {% set acoes = {'a_fazer': 'Voltar para A fazer', 'em_andamento': 'Iniciar tarefa' if tarefa.status == 'a_fazer' else 'Retomar tarefa', 'em_revisao': 'Reabrir para revisão' if tarefa.status == 'concluido' else 'Enviar para revisão', 'concluido': 'Aprovar e concluir'} %}
           {% for etapa in transicoes %}
+          {% if gerencia_quadro and tarefa.status == 'em_revisao' and etapa == 'em_andamento' %}
+          <a class="sup-button sup-button-quiet" href="{{ url_for('suporte_interno.devolver_tarefa', tarefa_id=tarefa.id) }}">
+            {{ ui.icon('arrow-return-left') }} Devolver para ajustes
+          </a>
+          {% else %}
           <button type="submit" name="status" value="{{ etapa }}" class="sup-button {{ 'sup-button-quiet' if not loop.first }}">
             {{ ui.icon('check2-circle' if etapa == 'concluido' else ('arrow-right' if loop.first else 'arrow-return-left')) }} {{ acoes[etapa] }}
           </button>
+          {% endif %}
           {% endfor %}
           {% endif %}
         </div>

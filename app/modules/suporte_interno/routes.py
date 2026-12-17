@@ -494,17 +494,23 @@ def avisos_quadro():
     return jsonify(_avisos_quadro())
 
 
-def _voltar_quadro(item):
+def _filtros_retorno_quadro():
     filtros = {campo: request.args[campo] for campo in ("origem", "canal", "minhas") if request.args.get(campo)}
     pendencia = request.args.get("pendencia")
+    if pendencia in PENDENCIAS_QUADRO:
+        filtros["pendencia"] = pendencia
+    return filtros
+
+
+def _voltar_quadro(item):
+    filtros = _filtros_retorno_quadro()
     visivel = service.can_manage_team_board(current_user) or item.responsavel_id == current_user.id
     if filtros.get("minhas") == "1":
         visivel = item.responsavel_id == current_user.id
     elif filtros.get("minhas") == "sem":
         visivel = item.responsavel_id is None
-    if pendencia in PENDENCIAS_QUADRO:
-        filtros["pendencia"] = pendencia
-        visivel = visivel and item.status == PENDENCIAS_QUADRO[pendencia]
+    if filtros.get("pendencia"):
+        visivel = visivel and item.status == PENDENCIAS_QUADRO[filtros["pendencia"]]
     return redirect(url_for(".quadro", **filtros, _anchor=f"tarefa-{item.id}" if visivel else None), code=303)
 
 
@@ -602,6 +608,31 @@ def _acao_cartao(tarefa_id, acao):
 @bp.post("/quadro/tarefas/<int:tarefa_id>/mover")
 def mover_tarefa(tarefa_id):
     return _acao_cartao(tarefa_id, "move")
+
+
+@bp.route("/quadro/tarefas/<int:tarefa_id>/devolver", methods=["GET", "POST"])
+def devolver_tarefa(tarefa_id):
+    if not service.can_manage_team_board(current_user):
+        abort(403)
+    item = _tarefas_visiveis().filter_by(id=tarefa_id).first_or_404()
+    erro, codigo = None, 200
+    if request.method == "POST":
+        try:
+            service.update_team_task(item, current_user, request.form, action="return")
+        except service.ConflictError as exc:
+            erro, codigo = str(exc), 409
+        except ValueError as exc:
+            erro, codigo = str(exc), 422
+        else:
+            flash(f"Tarefa #{item.id} devolvida para ajustes.", "success")
+            return _voltar_quadro(item)
+        item = _tarefas_visiveis().filter_by(id=tarefa_id).first_or_404()
+    elif item.status != "em_revisao":
+        erro, codigo = "A tarefa já saiu de revisão.", 409
+    return render_template(
+        "suporte_interno/devolver_tarefa.html", tarefa=item, filtros=_filtros_retorno_quadro(),
+        limite_motivo=service.MOTIVO_DEVOLUCAO_MAX, motivo=request.form.get("motivo_devolucao", ""), erro=erro,
+    ), codigo
 
 
 @bp.post("/quadro/tarefas/<int:tarefa_id>/responsavel")

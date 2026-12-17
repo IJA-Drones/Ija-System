@@ -194,7 +194,10 @@
       const cartao = event.target;
       if (!cartao.matches('[data-cartao-movivel]')) return;
       cartaoAtual = cartao;
-      movimentos = new Map(Array.from(cartao.querySelectorAll('button[name="status"]'), botao => [botao.value, botao]));
+      movimentos = new Map(Array.from(
+        cartao.querySelectorAll('button[name="status"], a[data-mover-para]'),
+        controle => [controle.dataset.moverPara || controle.value, controle],
+      ));
       event.dataTransfer.setData('text/plain', cartao.id);
       event.dataTransfer.effectAllowed = 'move';
       cartao.classList.add('sup-quadro-arrastando');
@@ -212,11 +215,12 @@
     });
     quadro.addEventListener('drop', event => {
       const etapa = event.target.closest('[data-etapa]')?.dataset.etapa;
-      const botao = movimentos.get(etapa);
-      if (!botao) return;
+      const controle = movimentos.get(etapa);
+      if (!controle) return;
       event.preventDefault();
       limparArraste();
-      botao.form.requestSubmit(botao);
+      if (controle.matches('a')) window.location.assign(controle.href);
+      else controle.form.requestSubmit(controle);
     });
 
     const progresso = document.querySelector('[data-sup-progresso]');
