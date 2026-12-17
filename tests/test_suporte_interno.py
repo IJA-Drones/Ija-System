@@ -671,6 +671,114 @@ def test_dev_adiciona_cards_em_lote_e_edita_sprint_atual(app, dev_intern, monkey
     assert dev.get(add).status_code == 409
 
 
+def test_encerrar_sprint_move_so_pendentes_selecionados_e_preserva_historico(app, dev_intern, monkeypatch):
+    intern, intern_id, token, _ = dev_intern
+    dev, requester = logged_in(app, 3), logged_in(app, 1)
+    hoje = date(2026, 12, 17)
+    monkeypatch.setattr(routes, 'current_brazil_date', lambda: hoje)
+    monkeypatch.setattr(service, 'current_brazil_date', lambda: hoje)
+    with app.app_context():
+        atual = SprintEquipe(nome='Operação de dezembro', inicio=date(2026, 12, 14), fim=date(2026, 12, 20))
+        proxima = SprintEquipe(nome='Operação de fim de ano', inicio=date(2026, 12, 21), fim=date(2026, 12, 27))
+        db.session.add_all([atual, proxima])
+        db.session.flush()
+        cards = [
+            TarefaEquipe(titulo='Levar para próxima', descricao='Teste', sprint=atual, status='em_revisao',
+                         responsavel_id=intern_id),
+            TarefaEquipe(titulo='Manter na origem', descricao='Teste', sprint=atual),
+            TarefaEquipe(titulo='Entrega aprovada', descricao='Teste', sprint=atual, status='concluido',
+                         responsavel_id=intern_id),
+            TarefaEquipe(titulo='Demanda avulsa', descricao='Teste', responsavel_id=3),
+        ]
+        db.session.add_all(cards)
+        db.session.commit()
+        atual_id, proxima_id = atual.id, proxima.id
+        levar, manter, concluido, avulso = (card.id for card in cards)
+
+    board = BASE + '/quadro'
+    close = board + f'/sprints/{atual_id}/encerrar'
+    updates = board + '/atualizacoes'
+    current = intern.get(updates + '?sprint=atual')
+    assert 'Encerrar sprint' in dev.get(board).text and 'Encerrar sprint' not in intern.get(board).text
+    page = dev.get(close)
+    assert page.status_code == 200
+    for titulo in ('Operação de fim de ano', 'Levar para próxima', 'Manter na origem'):
+        assert titulo in page.text
+    for titulo in ('Entrega aprovada', 'Demanda avulsa'):
+        assert titulo not in page.text
+
+    form = {'versao': 1, 'destino': f'{proxima_id}:1', 'cards': [f'{levar}:1'], '_csrf_token': TOKEN}
+    assert intern.get(close).status_code == requester.get(close).status_code == 403
+    assert intern.post(close, data={**form, '_csrf_token': token}).status_code == 403
+    assert dev.post(close, data={**form, 'destino': f'{proxima_id}:2'}).status_code == 409
+    assert dev.post(close, data={**form, 'cards': [f'{levar}:1', f'{concluido}:1']}).status_code == 409
+    assert dev.post(close, data={**form, 'cards': [f'{levar}:1', f'{avulso}:1']}).status_code == 409
+    assert dev.post(close, data={**form, 'cards': [f'{levar}:2']}).status_code == 409
+    with app.app_context():
+        assert db.session.get(SprintEquipe, atual_id).encerrada_em is None
+        assert db.session.get(TarefaEquipe, levar).sprint_id == atual_id
+
+    result = dev.post(close, data=form)
+    assert result.status_code == 303 and result.location == board + f'?sprint={atual_id}'
+    assert dev.post(close, data=form).status_code == 409
+    assert dev.post(board + f'/tarefas/{avulso}/sprint', data={
+        'versao': 1, 'sprint_id': atual_id, '_csrf_token': TOKEN,
+    }).status_code == 422
+    with app.app_context():
+        sprint = db.session.get(SprintEquipe, atual_id)
+        assert sprint.encerrada_em is not None and sprint.fim == date(2026, 12, 20)
+        tarefa = db.session.get(TarefaEquipe, levar)
+        assert (tarefa.sprint_id, tarefa.status, tarefa.responsavel_id) == (proxima_id, 'em_revisao', intern_id)
+        assert db.session.get(TarefaEquipe, manter).sprint_id == atual_id
+        assert db.session.get(TarefaEquipe, concluido).sprint_id == atual_id
+
+    refreshed = intern.get(updates + '?sprint=atual', headers={'If-None-Match': current.headers['ETag']})
+    assert refreshed.status_code == 200 and 'Nenhuma sprint em andamento' in refreshed.json['sprints']
+    assert 'Levar para próxima' not in refreshed.json['colunas']
+    historico = dev.get(result.location).text
+    assert all(s in historico for s in ('Encerrada em', 'Manter na origem', 'Entrega aprovada'))
+    assert 'Levar para próxima' not in historico
+    assert 'Levar para próxima' in intern.get(updates + f'?sprint={proxima_id}').json['colunas']
+    assert 'Demanda avulsa' not in intern.get(updates + '?sprint=sem').json['colunas']
+    all_cards = dev.get(updates).json['colunas']
+    assert all(s in all_cards for s in ('Levar para próxima', 'Manter na origem', 'Entrega aprovada', 'Demanda avulsa'))
+
+
+def test_encerrar_sprint_anterior_cria_destino_so_ao_confirmar(app, monkeypatch):
+    dev = logged_in(app, 3)
+    hoje = date(2026, 12, 17)
+    monkeypatch.setattr(routes, 'current_brazil_date', lambda: hoje)
+    monkeypatch.setattr(service, 'current_brazil_date', lambda: hoje)
+    with app.app_context():
+        anterior = SprintEquipe(nome='Semana anterior', inicio=date(2026, 12, 7), fim=date(2026, 12, 13))
+        pendente = TarefaEquipe(titulo='Revisar drones', descricao='Teste', sprint=anterior)
+        db.session.add(pendente)
+        db.session.commit()
+        sprint_id, card_id = anterior.id, pendente.id
+
+    board = BASE + '/quadro'
+    close = board + f'/sprints/{sprint_id}/encerrar'
+    assert 'Encerrar esta sprint' in dev.get(board + f'?sprint={sprint_id}').text
+    assert 'Criar próxima sprint' in dev.get(close).text
+    form = {'versao': 1, 'destino': '', 'cards': [f'{card_id}:1'], '_csrf_token': TOKEN}
+    assert dev.post(close, data=form).status_code == 422
+    form.update(nome='Semana seguinte', inicio='2026-12-17')
+    assert dev.post(close, data={**form, 'cards': [f'{card_id}:2']}).status_code == 409
+    with app.app_context():
+        assert SprintEquipe.query.count() == 1
+        assert db.session.get(SprintEquipe, sprint_id).encerrada_em is None
+    assert dev.post(close, data=form).status_code == 303
+    with app.app_context():
+        proxima = SprintEquipe.query.filter_by(nome='Semana seguinte').one()
+        assert proxima.inicio == hoje and proxima.fim == date(2026, 12, 23)
+        assert db.session.get(TarefaEquipe, card_id).sprint_id == proxima.id
+        proxima_id = proxima.id
+    # Também é possível encerrar uma sprint sem levar nenhum card.
+    assert dev.post(board + f'/sprints/{proxima_id}/encerrar', data={'versao': 1, '_csrf_token': TOKEN}).status_code == 303
+    with app.app_context():
+        assert db.session.get(TarefaEquipe, card_id).sprint_id == proxima_id
+
+
 def test_migracao_de_termino_preserva_relacao_de_sprint_no_sqlite():
     revision = ScriptDirectory(str(Path(__file__).resolve().parents[1] / 'migrations')).get_revision('ac5fb3dc7e22')
     engine = create_engine('sqlite://')

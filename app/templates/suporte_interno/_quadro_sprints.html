@@ -24,14 +24,45 @@
     {% if sprint_atual %}
     <a id="quadro-adicionar-cards-sprint" class="sup-button" href="{{ url_for('suporte_interno.adicionar_cards_sprint', sprint_id=sprint_atual.id, **filtros) }}">{{ ui.icon('plus-lg') }} Adicionar cards</a>
     <a id="quadro-editar-sprint" class="sup-button sup-button-quiet" href="{{ url_for('suporte_interno.editar_sprint', sprint_id=sprint_atual.id, **filtros) }}">{{ ui.icon('pencil') }} Editar sprint</a>
+    <a id="quadro-encerrar-sprint" class="sup-button sup-button-quiet" href="{{ url_for('suporte_interno.encerrar_sprint', sprint_id=sprint_atual.id, **filtros) }}">{{ ui.icon('flag') }} Encerrar sprint</a>
     {% endif %}
     <a id="quadro-nova-sprint" class="sup-button sup-button-quiet" href="{{ url_for('suporte_interno.nova_sprint', **filtros) }}">{{ ui.icon('calendar-plus') }} Nova sprint</a>
   </div>
   {% endif %}
 </div>
 <nav class="sup-quadro-sprint-filtros" aria-label="Filtrar por sprint">
-  {% for valor, rotulo, id in ((none, 'Todas as tarefas', 'quadro-sprint-todas'), ('atual', 'Sprint atual', 'quadro-sprint-atual'), ('sem', 'Sem sprint', 'quadro-sem-sprint')) %}
+  {% for valor, rotulo, id in ((none, 'Todas as sprints', 'quadro-sprint-todas'), ('atual', 'Sprint atual', 'quadro-sprint-atual'), ('sem', 'Sem sprint', 'quadro-sem-sprint')) %}
   <a id="{{ id }}" class="sup-button sup-button-quiet" href="{{ url_for('suporte_interno.quadro', **dict(filtros, sprint=valor)) }}"
      {% if filtros.sprint == valor %}aria-current="page"{% endif %}>{{ rotulo }}</a>
   {% endfor %}
+  {% if historico_sprints %}
+  <form class="sup-quadro-sprint-escolher" method="get" action="{{ url_for('suporte_interno.quadro') }}">
+    {% for chave, valor in filtros.items() if chave != 'sprint' and valor %}
+    <input type="hidden" name="{{ chave }}" value="{{ valor }}">
+    {% endfor %}
+    <label class="sup-field" for="quadro-sprint-historico">
+      <span class="visually-hidden">Escolher sprint</span>
+      <select id="quadro-sprint-historico" name="sprint" required>
+        <option value="" {% if not sprint_selecionada %}selected{% endif %} disabled>Escolher sprint</option>
+        {% for sprint in historico_sprints|reverse %}
+        <option value="{{ sprint.id }}" {% if sprint_selecionada == sprint %}selected{% endif %}>
+          {{ sprint.nome }} · {{ sprint.inicio.strftime('%d/%m/%Y') }}
+          {% if sprint.encerrada_em %} · Encerrada{% elif sprint.fim < hoje %} · Período encerrado{% endif %}
+        </option>
+        {% endfor %}
+      </select>
+    </label>
+    <button type="submit" class="sup-button sup-button-quiet">Ver sprint</button>
+  </form>
+  {% endif %}
 </nav>
+{% if sprint_selecionada %}
+<div class="sup-quadro-sprint-selecionada">
+  <span><strong>{{ sprint_selecionada.nome }}</strong> · {{ sprint_selecionada.inicio.strftime('%d/%m/%Y') }} a {{ sprint_selecionada.fim.strftime('%d/%m/%Y') }}
+    {% if sprint_selecionada.encerrada_em %} · Encerrada em {{ sprint_selecionada.encerrada_em.strftime('%d/%m/%Y') }}{% endif %}
+  </span>
+  {% if gerencia_quadro and sprint_selecionada.fim < hoje and not sprint_selecionada.encerrada_em %}
+  <a id="quadro-encerrar-sprint-anterior" class="sup-link" href="{{ url_for('suporte_interno.encerrar_sprint', sprint_id=sprint_selecionada.id, **filtros) }}">{{ ui.icon('flag') }} Encerrar esta sprint</a>
+  {% endif %}
+</div>
+{% endif %}

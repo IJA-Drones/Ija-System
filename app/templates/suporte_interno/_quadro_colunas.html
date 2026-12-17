@@ -123,7 +123,7 @@
       </li>
       {% endfor %}
     </ul>
-    {% elif etapa == 'a_fazer' and not filtros_ativos and not filtros.pendencia and filtros.sprint != 'atual' %}
+    {% elif etapa == 'a_fazer' and not filtros_ativos and not filtros.pendencia and filtros.sprint in (none, 'sem') %}
     <a class="sup-quadro-vazio" href="{{ url_for('suporte_interno.nova_tarefa') }}">{{ ui.icon('plus-lg') }} Adicionar tarefa</a>
     {% else %}
     <p class="sup-quadro-vazio">{{ ui.icon('inbox') }} Nenhuma tarefa nesta etapa</p>

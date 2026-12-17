@@ -371,6 +371,10 @@
 .sup-quadro-sprint-filtros { display: flex; flex-wrap: wrap; gap: .45rem; margin-top: .85rem; }
 .sup :is(.sup-quadro-sprint-resumo, .sup-quadro-sprint-filtros) .sup-button { padding: .45rem .7rem; font-size: .82rem; }
 .sup .sup-quadro-sprint-filtros .sup-button[aria-current] { background: var(--sky); border-color: var(--brand); }
+.sup-quadro-sprint-escolher { display: flex; flex: 0 1 22rem; gap: .45rem; max-width: 100%; }
+.sup-quadro-sprint-escolher .sup-field { flex: 1; min-width: 0; }
+.sup-quadro-sprint-escolher .sup-button { flex: none; }
+.sup-quadro-sprint-selecionada { display: flex; flex-wrap: wrap; gap: .35rem .75rem; margin-top: .65rem; font-size: .82rem; }
 .sup-sprint-form { max-width: 44rem; }
 .sup-sprint-selecao { max-width: 54rem; }
 .sup-sprint-card-lista { display: grid; gap: .45rem; max-height: 54vh; overflow-y: auto; padding: .2rem; }
