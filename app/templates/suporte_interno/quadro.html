@@ -70,4 +70,20 @@
      data-pagina="{{ url_for('suporte_interno.quadro', **filtros) }}">
   {% include 'suporte_interno/_quadro_colunas.html' %}
 </div>
+{% if gerencia_quadro %}
+<dialog class="sup-dialog-apagar" id="quadro-confirmar-exclusao" data-sup-dialog-apagar aria-labelledby="titulo-apagar-tarefa"
+        aria-describedby="nome-tarefa-apagar aviso-apagar-tarefa">
+  <form class="form-no-loading sup-stack" method="post">
+    {{ ui.csrf(suporte_csrf) }}
+    <input type="hidden" name="versao">
+    <h2 id="titulo-apagar-tarefa">{{ ui.icon('trash3') }} Apagar tarefa interna?</h2>
+    <p id="nome-tarefa-apagar" class="sup-prose"><strong data-sup-tarefa-apagar></strong></p>
+    <p id="aviso-apagar-tarefa" class="sup-hint">A tarefa e os avisos vinculados serão apagados permanentemente.</p>
+    <div class="sup-form-actions">
+      <button type="button" class="sup-button sup-button-quiet" data-sup-cancelar-apagar autofocus>Cancelar</button>
+      <button type="submit" class="sup-button sup-button-danger" name="confirmar" value="sim">Apagar tarefa</button>
+    </div>
+  </form>
+</dialog>
+{% endif %}
 {% endblock %}

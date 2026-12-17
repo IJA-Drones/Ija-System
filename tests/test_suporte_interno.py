@@ -506,6 +506,45 @@ def test_quadro_devolucao_exige_motivo_e_notifica_responsavel_ate_a_aprovacao(ap
     assert 'atribuída a você' in peer.get(notices).json['ultimo']['titulo']
 
 
+def test_quadro_so_apaga_tarefa_interna_confirmada_por_dev_e_atualiza_as_abas(app, board_members):
+    intern, requester, dev = board_members
+    board = BASE + '/quadro'
+    updates = board + '/atualizacoes?origem=internas'
+    task = dev.post(board + '/tarefas/nova', data={
+        'titulo': 'Tarefa interna de teste', 'descricao': 'Tarefa criada para a conferência.',
+        'prioridade': 'medium', 'responsavel_id': '1', '_csrf_token': TOKEN,
+    }).location
+    ticket = open_ticket(requester, 'Falha na exportação').location
+    linked = dev.get(ticket + '/tarefas/nova').location
+    page = dev.get(board).text
+    assert f'data-url="{task}/apagar"' in page and 'Apagar tarefa interna?' in page
+    assert linked + '/apagar' not in page
+    assert 'data-sup-apagar' not in intern.get(board).text
+    assert dev.get(task + '/apagar').status_code == 405
+
+    confirm = {'_csrf_token': TOKEN, 'versao': 1, 'confirmar': 'sim'}
+    assert dev.post(task + '/apagar', data={**confirm, '_csrf_token': 'inválido'}).status_code == 403
+    assert dev.post(task + '/apagar', data={**confirm, 'confirmar': ''}).status_code == 422
+    assert dev.post(linked + '/apagar', data=confirm).status_code == 404
+    for other in (intern, logged_in(app, 4)):
+        assert other.post(task + '/apagar', data=confirm).status_code == 403
+    assert dev.post(task + '/mover', data={**confirm, 'status': 'em_andamento'}).status_code == 303
+    assert dev.post(task + '/apagar', data=confirm).status_code == 409
+    initial = intern.get(updates)
+    assert f'href="{task}"' in initial.json['colunas'] and initial.headers['X-Quadro-Avisos'].startswith('1:')
+
+    removed = dev.post(task + '/apagar?origem=internas', data={**confirm, 'versao': 2})
+    assert removed.status_code == 303 and removed.location == board + '?origem=internas'
+    assert dev.post(task + '/apagar', data=confirm).status_code == 404
+    assert dev.get(linked).status_code == requester.get(ticket).status_code == 200
+    refreshed = intern.get(updates, headers={'If-None-Match': initial.headers['ETag']})
+    assert refreshed.status_code == 200 and f'href="{task}"' not in refreshed.json['colunas']
+    assert refreshed.headers['X-Quadro-Avisos'] == '0:0'
+    with app.app_context():
+        assert TarefaEquipe.query.one().chamado_id == ChamadoInterno.query.one().id
+        assert not Notificacao.query.filter_by(tarefa_equipe_id=int(task.rsplit('/', 1)[1])).first()
+
+
 def test_quadro_consulta_automatica_nao_simula_atividade(app):
     dev = logged_in(app, 3)
     updates = BASE + '/quadro/atualizacoes'

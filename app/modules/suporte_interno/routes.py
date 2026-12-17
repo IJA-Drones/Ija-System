@@ -638,3 +638,21 @@ def devolver_tarefa(tarefa_id):
 @bp.post("/quadro/tarefas/<int:tarefa_id>/responsavel")
 def atribuir_tarefa(tarefa_id):
     return _acao_cartao(tarefa_id, "assign")
+
+
+@bp.post("/quadro/tarefas/<int:tarefa_id>/apagar")
+def apagar_tarefa(tarefa_id):
+    if not service.can_manage_team_board(current_user):
+        abort(403)
+    TarefaEquipe.query.filter_by(id=tarefa_id, chamado_id=None).first_or_404()
+    try:
+        service.delete_team_task(
+            tarefa_id, current_user, versao=request.form.get("versao"),
+            confirmada=request.form.get("confirmar") == "sim",
+        )
+    except service.ConflictError as exc:
+        return _quadro(erro=str(exc), codigo=409)
+    except ValueError as exc:
+        return _quadro(erro=str(exc), codigo=422)
+    flash(f"Tarefa #{tarefa_id} apagada.", "success")
+    return redirect(url_for(".quadro", **_filtros_retorno_quadro()), code=303)

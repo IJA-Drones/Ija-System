@@ -227,6 +227,7 @@
     const aviso = document.querySelector('[data-sup-aviso-quadro]');
     const atalhos = document.querySelector('[data-sup-pendencias]');
     const contadores = atalhos?.querySelectorAll('[data-sup-contagem-pendencia]') ?? [];
+    const dialogApagar = document.querySelector('[data-sup-dialog-apagar]');
     const intervalo = 2000;
     let espera = intervalo;
     let etag = '"' + quadro.dataset.revisao + '"';
@@ -241,7 +242,7 @@
     }
 
     function ocupado() {
-      return cartaoAtual || quadro.querySelector('details[open]');
+      return cartaoAtual || dialogApagar?.open || quadro.querySelector('details[open]');
     }
 
     function agendar(atraso) {
@@ -264,7 +265,7 @@
       // Preserve o foco de teclado quando o mesmo controle continuar disponível.
       const foco = document.activeElement;
       const cartao = foco?.closest('.sup-quadro-cartao');
-      const controles = 'a, summary';
+      const controles = 'a, summary, [data-sup-apagar]';
       const indice = cartao ? Array.from(cartao.querySelectorAll(controles)).indexOf(foco) : -1;
       quadro.innerHTML = dados.colunas;
       progresso.innerHTML = dados.progresso;
@@ -325,12 +326,37 @@
       }
     }
 
-    quadro.addEventListener('toggle', () => agendar(0), true);
-    quadro.addEventListener('dragend', () => agendar(0));
-    quadro.addEventListener('submit', () => {
+    function sairDoQuadro() {
       saindo = true;
       pausar();
-    });
+    }
+
+    if (dialogApagar) {
+      const form = dialogApagar.querySelector('form');
+      const titulo = dialogApagar.querySelector('[data-sup-tarefa-apagar]');
+      const cancelar = dialogApagar.querySelector('[data-sup-cancelar-apagar]');
+      let acionador;
+      quadro.addEventListener('click', event => {
+        const botao = event.target.closest('[data-sup-apagar]');
+        if (!botao) return;
+        form.action = botao.dataset.url;
+        form.elements.versao.value = botao.dataset.versao;
+        titulo.textContent = botao.dataset.tarefa;
+        acionador = botao;
+        dialogApagar.showModal();
+        pausar();
+      });
+      cancelar.addEventListener('click', () => dialogApagar.close());
+      dialogApagar.addEventListener('close', () => {
+        acionador?.focus({preventScroll: true});
+        agendar(0);
+      });
+      form.addEventListener('submit', sairDoQuadro);
+    }
+
+    quadro.addEventListener('toggle', () => agendar(0), true);
+    quadro.addEventListener('dragend', () => agendar(0));
+    quadro.addEventListener('submit', sairDoQuadro);
     document.addEventListener('visibilitychange', () => document.hidden ? pausar() : agendar(0));
     window.addEventListener('pagehide', pausar);
     window.addEventListener('pageshow', event => {
