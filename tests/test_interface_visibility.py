@@ -118,6 +118,14 @@ def test_every_profile_sidebar_and_navigation_hide_modules(interface, role):
         assert not any(link["modulo"] in VIGILANCIA_MODULES for link in context["atalhos"])
 
 
+def test_missing_stylesheet_returns_404_for_signed_in_users(interface):
+    interface.login("dev")
+    response = interface.client.get("/static/css/pages/missing-test.css")
+
+    assert response.status_code == 404
+    assert response.mimetype == "text/plain"
+
+
 @pytest.mark.parametrize("role", [None, "dev", "prefeitura_admin", "uvis", "agent"])
 def test_old_screen_urls_cannot_reopen_hidden_modules(interface, role):
     if role:

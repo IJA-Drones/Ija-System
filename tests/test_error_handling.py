@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from flask import Blueprint, Flask, abort, g
+from flask_login import LoginManager
 from jinja2 import DictLoader
 from werkzeug.exceptions import TooManyRequests
 
@@ -16,6 +17,8 @@ from app.modules.auditoria.routing import request_route_evidence
 def app():
     app = Flask(__name__, static_folder=str(Path(__file__).resolve().parents[1] / 'app/static'))
     app.config.update(TESTING=True, SECRET_KEY='test-routing-key')
+    login_manager = LoginManager(app)
+    login_manager.user_loader(lambda _: None)
     app.jinja_loader = DictLoader({'erro.html': '{{ codigo }} {{ request_id }}'})
     bp = Blueprint('main', __name__)
     register_core_routes(bp)
