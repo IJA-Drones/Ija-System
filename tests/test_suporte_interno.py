@@ -547,6 +547,64 @@ def test_quadro_atualizacoes_refletem_equipe_revisao_e_aprovacao(app, board_memb
     assert 'value="1"' in done.json['progresso'] and task + '/mover' not in done.json['colunas']
 
 
+def test_quadro_atalhos_contam_pendencias_visiveis_e_preservam_filtros(app, board_members):
+    intern, peer, dev = board_members
+    board = BASE + '/quadro'
+    updates = board + '/atualizacoes'
+    review = dev.post(board + '/tarefas/nova', data={
+        'titulo': 'Revisar relatório', 'descricao': 'Conferir resultados.', 'prioridade': 'medium',
+        'responsavel_id': '1', 'canal_origem': 'email', '_csrf_token': TOKEN,
+    }).location
+    ticket = open_ticket(peer, 'Erro no cadastro').location
+    linked = dev.get(ticket + '/tarefas/nova').location
+    other = dev.post(board + '/tarefas/nova', data={
+        'titulo': 'Guardar os equipamentos', 'descricao': 'Organizar o estoque.', 'prioridade': 'low',
+        'responsavel_id': '2', '_csrf_token': TOKEN,
+    }).location
+    for task in (review, linked, other):
+        for version, status in enumerate(('em_andamento', 'em_revisao'), 1):
+            assert dev.post(task + '/mover', data={
+                'versao': version, 'status': status, '_csrf_token': TOKEN,
+            }).status_code == 303
+    assert dev.post(linked + '/responsavel', data={
+        'versao': 3, 'responsavel_id': 2, '_csrf_token': TOKEN,
+    }).status_code == 303
+    for task, version in [(linked, 4), (other, 3)]:
+        assert dev.post(task + '/mover', data={
+            'versao': version, 'status': 'concluido', '_csrf_token': TOKEN,
+        }).status_code == 303
+
+    for client, totals in ((dev, (1, 1)), (intern, (1, 0)), (peer, (0, 1))):
+        counters = client.get(updates).json['pendencias']
+        assert counters == dict(zip(('revisao', 'encerrar'), totals))
+
+    pending_path = updates + '?pendencia=encerrar'
+    pending = dev.get(pending_path)
+    assert pending.json['pendencias'] == {'revisao': 1, 'encerrar': 1}
+    assert f'href="{linked}"' in pending.json['colunas']
+    assert all(f'href="{task}"' not in pending.json['colunas'] for task in (review, other))
+
+    review_path = updates + '?pendencia=revisao'
+    awaiting_review = dev.get(review_path)
+    assert f'href="{review}"' in awaiting_review.json['colunas']
+    assert f'href="{linked}"' not in awaiting_review.json['colunas']
+    assert dev.get(review_path + '&origem=chamados').json['pendencias'] == {'revisao': 0, 'encerrar': 1}
+    filtered = dev.get(board + '?pendencia=revisao&canal=email').text
+    assert 'name="pendencia" value="revisao"' in filtered
+    assert 'data-sup-contagem-pendencia="revisao" aria-live="polite">1<' in filtered
+    assert parse_qs(urlsplit(dev.post(review + '/mover?pendencia=revisao&canal=email', data={
+        'versao': 3, 'status': 'concluido', '_csrf_token': TOKEN,
+    }).location).query) == {'pendencia': ['revisao'], 'canal': ['email']}
+
+    changed = dev.get(pending_path, headers={'If-None-Match': pending.headers['ETag']})
+    assert changed.status_code == 200 and changed.json['pendencias'] == {'revisao': 0, 'encerrar': 1}
+    assert triage(app, dev, ticket, status='concluido', resumo='Cadastro corrigido.').status_code == 303
+    done = dev.get(pending_path, headers={'If-None-Match': changed.headers['ETag']})
+    assert done.status_code == 200 and done.json['pendencias'] == {'revisao': 0, 'encerrar': 0}
+    assert f'href="{linked}"' not in done.json['colunas']
+    assert dev.get(pending_path, headers={'If-None-Match': done.headers['ETag']}).status_code == 304
+
+
 def test_quadro_transferencia_no_formulario_e_no_cartao(app, board_members):
     creator, peer, dev = board_members
     board = BASE + '/quadro'

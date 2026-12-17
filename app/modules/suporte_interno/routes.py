@@ -24,6 +24,7 @@ from . import service
 from .models import ChamadoInterno, ChamadoInternoEvento, ChamadoInternoImagem, ChamadoInternoRelatorio, TarefaEquipe
 
 bp = Blueprint("suporte_interno", __name__, url_prefix="/suporte-interno")
+PENDENCIAS_QUADRO = {"revisao": "em_revisao", "encerrar": "concluido"}
 
 
 @bp.url_value_preprocessor
@@ -374,6 +375,9 @@ def _revisao_quadro(revisoes, equipe, filtros, perfil):
 
 def _quadro(*, parcial=False, erro=None, codigo=200):
     query = _tarefas_visiveis()
+    pendencia = request.args.get("pendencia")
+    if pendencia not in PENDENCIAS_QUADRO:
+        pendencia = None
     origem = request.args.get("origem", "")
     canal = request.args.get("canal", "")
     if canal not in service.CANAIS_TAREFA:
@@ -395,7 +399,7 @@ def _quadro(*, parcial=False, erro=None, codigo=200):
         query = query.filter_by(canal_origem=canal)
 
     query = query.outerjoin(ChamadoInterno, TarefaEquipe.chamado_id == ChamadoInterno.id)
-    filtros = {"origem": origem or None, "canal": canal or None, "minhas": atribuicao or None}
+    filtros = {"origem": origem or None, "canal": canal or None, "minhas": atribuicao or None, "pendencia": pendencia}
     sessao = (current_user.id, service.can_manage_team_board(current_user), csrf_token(required=True))
     perfil = hashlib.sha256(json.dumps(sessao).encode()).hexdigest()
     equipe = service.eligible_devs()
@@ -416,22 +420,31 @@ def _quadro(*, parcial=False, erro=None, codigo=200):
         TarefaEquipe.atualizado_em.desc(), TarefaEquipe.id.desc(),
     ).all()
     colunas = {etapa: [] for etapa in service.ETAPAS_QUADRO}
+    pendencias = dict.fromkeys(PENDENCIAS_QUADRO, 0)
     status_chamados = {}
     revisoes = []
     for tarefa, status_chamado in tarefas:
-        colunas[tarefa.status].append(tarefa)
-        status_chamados[tarefa.id] = status_chamado
+        pendencia_tarefa = None
+        if tarefa.status == "em_revisao":
+            pendencia_tarefa = "revisao"
+        elif tarefa.status == "concluido" and status_chamado and status_chamado not in service.ENCERRADOS:
+            pendencia_tarefa = "encerrar"
+        if pendencia_tarefa:
+            pendencias[pendencia_tarefa] += 1
+        if not pendencia or pendencia == pendencia_tarefa:
+            colunas[tarefa.status].append(tarefa)
+            status_chamados[tarefa.id] = status_chamado
         revisoes.append((tarefa.id, tarefa.versao, tarefa.responsavel_id, tarefa.chamado_id, status_chamado))
-    # A versão devolvida corresponde às linhas efetivamente renderizadas, mesmo
-    # se outra pessoa gravou uma alteração entre as duas consultas.
+    # Inclua as tarefas dos dois atalhos para atualizar seus totais mesmo com um atalho ativo.
     revisao = _revisao_quadro(revisoes, equipe, filtros, perfil)
     contexto = dict(colunas=colunas, equipe=equipe, transicoes=service.team_task_transitions,
-                    filtros=filtros, filtros_ativos=sum(bool(v) for v in filtros.values()),
-                    status_chamados=status_chamados)
+                    filtros=filtros, filtros_ativos=sum(bool(filtros[campo]) for campo in ("origem", "canal", "minhas")),
+                    status_chamados=status_chamados, pendencias=pendencias)
     if parcial:
         resposta = jsonify(
             colunas=render_template("suporte_interno/_quadro_colunas.html", **contexto),
             progresso=render_template("suporte_interno/_quadro_progresso.html", **contexto),
+            pendencias=pendencias,
             perfil=perfil,
         )
         resposta.set_etag(revisao)
@@ -483,11 +496,15 @@ def avisos_quadro():
 
 def _voltar_quadro(item):
     filtros = {campo: request.args[campo] for campo in ("origem", "canal", "minhas") if request.args.get(campo)}
+    pendencia = request.args.get("pendencia")
     visivel = service.can_manage_team_board(current_user) or item.responsavel_id == current_user.id
     if filtros.get("minhas") == "1":
         visivel = item.responsavel_id == current_user.id
     elif filtros.get("minhas") == "sem":
         visivel = item.responsavel_id is None
+    if pendencia in PENDENCIAS_QUADRO:
+        filtros["pendencia"] = pendencia
+        visivel = visivel and item.status == PENDENCIAS_QUADRO[pendencia]
     return redirect(url_for(".quadro", **filtros, _anchor=f"tarefa-{item.id}" if visivel else None), code=303)
 
 

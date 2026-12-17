@@ -12,11 +12,23 @@
 </header>
 {% include 'suporte_interno/_navegacao.html' %}
 {{ ui.erro(erro) }}
+<nav class="sup-quadro-pendencias" aria-label="Atalhos do Kanban" data-sup-pendencias>
+  <a class="sup-button sup-button-quiet" href="{{ url_for('suporte_interno.quadro', **dict(filtros, pendencia=none)) }}"
+     {% if not filtros.pendencia %}aria-current="page"{% endif %}>Todos os cards</a>
+  {% for chave, nome, icone in (('revisao', 'Em revisão', 'eye'), ('encerrar', 'Chamados a encerrar', 'chat-dots')) %}
+  <a class="sup-button sup-button-quiet" href="{{ url_for('suporte_interno.quadro', **dict(filtros, pendencia=chave)) }}"
+     {% if filtros.pendencia == chave %}aria-current="page"{% endif %}>
+    {{ ui.icon(icone) }} <span>{{ nome }}</span>
+    <span class="sup-quadro-pendencia-total" data-sup-contagem-pendencia="{{ chave }}" aria-live="polite">{{ pendencias[chave] }}</span>
+  </a>
+  {% endfor %}
+</nav>
 <div class="sup-quadro-barra">
   <button class="sup-button sup-button-quiet sup-quadro-expandir" type="button" aria-controls="quadro-filtros" aria-expanded="false" hidden>
     {{ ui.icon('sliders') }} Filtros{% if filtros_ativos %} ({{ filtros_ativos }}){% endif %}
   </button>
   <form class="sup-quadro-filtros" id="quadro-filtros" method="get" action="{{ url_for('suporte_interno.quadro') }}" aria-label="Filtrar tarefas">
+    {% if filtros.pendencia %}<input type="hidden" name="pendencia" value="{{ filtros.pendencia }}">{% endif %}
     <label class="sup-quadro-filtro" for="quadro-minhas">
       {{ ui.icon('people') }}<span class="visually-hidden">Atribuição</span>
       <select name="minhas" id="quadro-minhas">
@@ -46,7 +58,7 @@
       {{ ui.icon('chevron-down') }}
     </label>
     <button type="submit" class="sup-button sup-button-quiet">{{ ui.icon('funnel') }} Filtrar</button>
-    {% if filtros_ativos %}<a class="sup-link" href="{{ url_for('suporte_interno.quadro') }}">Limpar</a>{% endif %}
+    {% if filtros_ativos %}<a class="sup-link" href="{{ url_for('suporte_interno.quadro', pendencia=filtros.pendencia) }}">Limpar</a>{% endif %}
   </form>
   <div class="sup-quadro-progresso" data-sup-progresso aria-live="polite" {% if not colunas.values()|select|list %}hidden{% endif %}>
     {% include 'suporte_interno/_quadro_progresso.html' %}
