@@ -1,6 +1,6 @@
 """Regras de abertura, conversa e triagem da central interna."""
 
-from datetime import timedelta
+from datetime import date, timedelta
 from functools import wraps
 from os import SEEK_END
 from urllib.parse import urlsplit
@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from flask import current_app, url_for
 from requests import RequestException
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 from sqlalchemy.orm.attributes import flag_modified
 from sqlalchemy.orm.exc import StaleDataError
@@ -23,7 +23,7 @@ from app.shared.file_recovery import FileRecoveryError
 from app.shared.skybox import SkyboxError, skybox_enabled, upload_file_to_skybox
 from app.shared.timezone import current_brazil_date, now_brazil_naive
 
-from .models import ChamadoInterno, ChamadoInternoEvento, ChamadoInternoImagem, ChamadoInternoRelatorio, TarefaEquipe
+from .models import ChamadoInterno, ChamadoInternoEvento, ChamadoInternoImagem, ChamadoInternoRelatorio, SprintEquipe, TarefaEquipe
 
 
 CATEGORIAS = {'erro': 'Erro', 'ajuste': 'Ajuste', 'sugestao': 'Sugestão'}
@@ -151,6 +151,54 @@ def _integer(value, label):
         return int(value)
     except (TypeError, ValueError):
         raise ValueError(f'Informe um valor válido para {label}.') from None
+
+
+def sprints_planejaveis(hoje):
+    return SprintEquipe.query.filter(SprintEquipe.inicio > hoje - SprintEquipe.DURACAO).order_by(SprintEquipe.inicio)
+
+
+@_transaction
+def create_team_sprint(user, form):
+    if not can_manage_team_board(user):
+        raise ValueError('Somente devs podem criar sprints.')
+    nome = _text(form.get('nome'), 'nome da sprint', 100, required=True)
+    objetivo = _text(form.get('objetivo'), 'objetivo', 280)
+    try:
+        inicio = date.fromisoformat(form.get('inicio') or '')
+        limite_final = inicio + SprintEquipe.DURACAO
+        limite_inicial = inicio - SprintEquipe.DURACAO
+    except (ValueError, OverflowError):
+        raise ValueError('Informe uma data de início válida.') from None
+    if limite_final <= current_brazil_date():
+        raise ValueError('Escolha uma semana em andamento ou futura.')
+    if db.session.connection().dialect.name == 'postgresql':
+        # Serialize o teste de sobreposição e a inclusão de uma nova sprint.
+        db.session.execute(text('LOCK TABLE sprints_equipe IN SHARE ROW EXCLUSIVE MODE'))
+    if SprintEquipe.query.filter(SprintEquipe.inicio > limite_inicial, SprintEquipe.inicio < limite_final).first():
+        raise ConflictError('Já existe uma sprint que ocupa parte desse período. Escolha outra data de início.')
+    sprint = SprintEquipe(nome=nome, objetivo=objetivo, inicio=inicio)
+    db.session.add(sprint)
+    return sprint
+
+
+@_transaction
+def plan_team_task(task_id, user, *, versao, sprint_id):
+    if not can_manage_team_board(user):
+        raise ValueError('Somente devs podem planejar cards em uma sprint.')
+    task = db.session.get(TarefaEquipe, task_id, with_for_update=True, populate_existing=True)
+    if task is None or task.versao != _integer(versao, 'versão'):
+        raise ConflictError(TAREFA_DESATUALIZADA)
+    if sprint_id == 'sem':
+        task.sprint_id = None
+    else:
+        sprint_id = _integer(sprint_id, 'a sprint')
+        if not 0 < sprint_id <= 2_147_483_647:
+            raise ValueError('Escolha uma sprint em andamento ou futura.')
+        sprint = sprints_planejaveis(current_brazil_date()).filter(SprintEquipe.id == sprint_id).first()
+        if sprint is None:
+            raise ValueError('Escolha uma sprint em andamento ou futura.')
+        task.sprint_id = sprint.id
+    return task
 
 
 def team_task_transitions(task, user):

@@ -12,6 +12,9 @@
 </header>
 {% include 'suporte_interno/_navegacao.html' %}
 {{ ui.erro(erro) }}
+<section class="sup-quadro-sprints" aria-label="Sprints" data-sup-sprints>
+  {% include 'suporte_interno/_quadro_sprints.html' %}
+</section>
 <nav class="sup-quadro-pendencias" aria-label="Atalhos do Kanban" data-sup-pendencias>
   <a class="sup-button sup-button-quiet" href="{{ url_for('suporte_interno.quadro', **dict(filtros, pendencia=none)) }}"
      {% if not filtros.pendencia %}aria-current="page"{% endif %}>Todos os cards</a>
@@ -29,6 +32,7 @@
   </button>
   <form class="sup-quadro-filtros" id="quadro-filtros" method="get" action="{{ url_for('suporte_interno.quadro') }}" aria-label="Filtrar tarefas">
     {% if filtros.pendencia %}<input type="hidden" name="pendencia" value="{{ filtros.pendencia }}">{% endif %}
+    {% if filtros.sprint %}<input type="hidden" name="sprint" value="{{ filtros.sprint }}">{% endif %}
     <label class="sup-quadro-filtro" for="quadro-minhas">
       {{ ui.icon('people') }}<span class="visually-hidden">Atribuição</span>
       <select name="minhas" id="quadro-minhas">
@@ -58,7 +62,7 @@
       {{ ui.icon('chevron-down') }}
     </label>
     <button type="submit" class="sup-button sup-button-quiet">{{ ui.icon('funnel') }} Filtrar</button>
-    {% if filtros_ativos %}<a class="sup-link" href="{{ url_for('suporte_interno.quadro', pendencia=filtros.pendencia) }}">Limpar</a>{% endif %}
+    {% if filtros_ativos %}<a class="sup-link" href="{{ url_for('suporte_interno.quadro', pendencia=filtros.pendencia, sprint=filtros.sprint) }}">Limpar</a>{% endif %}
   </form>
   <div class="sup-quadro-progresso" data-sup-progresso aria-live="polite" {% if not colunas.values()|select|list %}hidden{% endif %}>
     {% include 'suporte_interno/_quadro_progresso.html' %}
