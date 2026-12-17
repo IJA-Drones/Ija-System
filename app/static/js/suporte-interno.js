@@ -221,6 +221,8 @@
 
     const progresso = document.querySelector('[data-sup-progresso]');
     const aviso = document.querySelector('[data-sup-aviso-quadro]');
+    const atalhos = document.querySelector('[data-sup-pendencias]');
+    const contadores = atalhos?.querySelectorAll('[data-sup-contagem-pendencia]') ?? [];
     const intervalo = 2000;
     let espera = intervalo;
     let etag = '"' + quadro.dataset.revisao + '"';
@@ -250,6 +252,7 @@
       saindo = true;
       quadro.replaceChildren();
       progresso.replaceChildren();
+      if (atalhos) atalhos.hidden = true;
       window.location.replace(quadro.dataset.pagina);
     }
 
@@ -262,6 +265,12 @@
       quadro.innerHTML = dados.colunas;
       progresso.innerHTML = dados.progresso;
       progresso.hidden = !progresso.querySelector('progress');
+      for (const contador of contadores) {
+        const total = dados.pendencias?.[contador.dataset.supContagemPendencia];
+        if (Number.isInteger(total) && contador.textContent !== String(total)) {
+          contador.textContent = String(total);
+        }
+      }
       if (cartao) {
         const novo = document.getElementById(cartao.id);
         const controle = novo?.querySelectorAll(controles)[indice];

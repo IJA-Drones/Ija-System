@@ -342,6 +342,24 @@
 .sup-quadro-cabecalho + .sup-tabs a > i { font-size: 1.05rem; }
 .sup-quadro-cabecalho + .sup-tabs + .sup-warning { margin: 1rem 0 0; }
 
+.sup-quadro-pendencias { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
+.sup .sup-quadro-pendencias .sup-button { min-width: 0; max-width: 100%; padding: .45rem .7rem; font-size: .83rem; text-align: left; overflow-wrap: anywhere; }
+.sup .sup-quadro-pendencias .sup-button[aria-current] { border-color: var(--brand); background: var(--sky); }
+.sup-quadro-pendencias i { flex: none; }
+.sup-quadro-pendencia-total {
+  flex: none;
+  min-width: 1.5rem;
+  padding: .16rem .37rem;
+  border-radius: 999px;
+  background: var(--inset);
+  color: var(--ink);
+  font-size: .76rem;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.sup-quadro-pendencia-total[data-sup-contagem-pendencia='revisao'] { color: var(--amber); background: var(--sand); }
+.sup-quadro-pendencia-total[data-sup-contagem-pendencia='encerrar'] { color: var(--brand); background: var(--sky); }
+
 /* Filtros e progresso das tarefas visíveis */
 .sup-quadro-barra, .sup-quadro-filtros {
   display: flex;
