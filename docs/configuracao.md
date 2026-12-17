@@ -340,13 +340,13 @@ Fontes: [exportador de OS](../app/modules/piloto_os/exporters.py), [rotas](../ap
 | `RENDER_DEPLOY_HOOK_URL` | Obrigatória no script | Segredo que permite disparar deploy. |
 | `WATCHDOG_EVENT_URL` | Ausente | Destino opcional para registrar eventos. |
 | `WATCHDOG_EVENT_TOKEN` | Ausente | Segredo compartilhado entre workflow e receptor de eventos. |
-| `WATCHDOG_RETRIES` | 3 | Tentativas iniciais. |
-| `WATCHDOG_RETRY_DELAY_SECONDS` | 20 | Intervalo inicial. |
+| `WATCHDOG_RETRIES` | 7 | Tentativas antes de disparar um deploy. |
+| `WATCHDOG_RETRY_DELAY_SECONDS` | 30 | Intervalo entre tentativas iniciais, em segundos. |
 | `WATCHDOG_TIMEOUT_SECONDS` | 10 | Timeout HTTP. |
 | `WATCHDOG_RECOVERY_RETRIES` | 45 | Tentativas de recuperação. |
 | `WATCHDOG_RECOVERY_DELAY_SECONDS` | 10 | Intervalo durante recuperação. |
 
-O [workflow](../.github/workflows/render-watchdog.yml) usa GitHub Actions vars/secrets, que são um ambiente diferente do `.env` da aplicação. Confira também o [script](../scripts/render_watchdog.py). Executá-lo manualmente pode disparar um deploy.
+O [workflow](../.github/workflows/render-watchdog.yml) usa variáveis e segredos do GitHub Actions. Por padrão, consulta `/healthz` no domínio `www.system.oceanoazuldrones.com.br` por pelo menos três minutos antes de acionar a recuperação. Respostas HTTP 4xx encerram a verificação sem solicitar deploy, com exceção de 408 e 429, que permitem nova tentativa. Executar o [script](../scripts/render_watchdog.py) manualmente também pode disparar um deploy.
 
 ## Dados de demonstração
 
