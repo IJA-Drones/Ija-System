@@ -12,11 +12,21 @@
     <h2>Nenhuma sprint em andamento</h2>
     {% endif %}
     {% if proxima_sprint %}
-    <p class="sup-quadro-proxima-sprint">Próxima sprint em {{ proxima_sprint.inicio.strftime('%d/%m') }} · {{ proxima_sprint.nome }}</p>
+    <p class="sup-quadro-proxima-sprint">Próxima sprint em {{ proxima_sprint.inicio.strftime('%d/%m') }} · {{ proxima_sprint.nome }}
+      {% if gerencia_quadro %}
+      <a class="sup-link" id="quadro-editar-proxima-sprint" href="{{ url_for('suporte_interno.editar_sprint', sprint_id=proxima_sprint.id, **filtros) }}">Editar próxima sprint</a>
+      {% endif %}
+    </p>
     {% endif %}
   </div>
   {% if gerencia_quadro %}
-  <a id="quadro-nova-sprint" class="sup-button sup-button-quiet" href="{{ url_for('suporte_interno.nova_sprint', **filtros) }}">{{ ui.icon('calendar-plus') }} Nova sprint</a>
+  <div class="sup-quadro-sprint-acoes">
+    {% if sprint_atual %}
+    <a id="quadro-adicionar-cards-sprint" class="sup-button" href="{{ url_for('suporte_interno.adicionar_cards_sprint', sprint_id=sprint_atual.id, **filtros) }}">{{ ui.icon('plus-lg') }} Adicionar cards</a>
+    <a id="quadro-editar-sprint" class="sup-button sup-button-quiet" href="{{ url_for('suporte_interno.editar_sprint', sprint_id=sprint_atual.id, **filtros) }}">{{ ui.icon('pencil') }} Editar sprint</a>
+    {% endif %}
+    <a id="quadro-nova-sprint" class="sup-button sup-button-quiet" href="{{ url_for('suporte_interno.nova_sprint', **filtros) }}">{{ ui.icon('calendar-plus') }} Nova sprint</a>
+  </div>
   {% endif %}
 </div>
 <nav class="sup-quadro-sprint-filtros" aria-label="Filtrar por sprint">

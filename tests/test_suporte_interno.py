@@ -15,6 +15,7 @@ from alembic.operations import Operations
 from alembic.script import ScriptDirectory
 from pypdf import PdfWriter
 import pytest
+from sqlalchemy import create_engine
 
 from app import create_app
 from app.extensions import db
@@ -604,6 +605,93 @@ def test_sprint_semanal_permanece_filtravel_e_so_dev_pode_planejar_cards(app, de
     assert requester.get(ticket).status_code == 200
     with app.app_context():
         assert ChamadoInterno.query.one().status == 'em_analise'
+
+
+def test_dev_adiciona_cards_em_lote_e_edita_sprint_atual(app, dev_intern, monkeypatch):
+    intern, _, token, _ = dev_intern
+    dev, member = logged_in(app, 3), logged_in(app, 1)
+    hoje = date(2026, 12, 17)
+    monkeypatch.setattr(service, 'current_brazil_date', lambda: hoje)
+    monkeypatch.setattr(routes, 'current_brazil_date', lambda: hoje)
+    board = BASE + '/quadro'
+    view = board + '/atualizacoes?sprint=atual'
+    create = board + '/sprints/nova'
+    for nome, inicio in (('Sprint atual', '2026-12-14'), ('Próxima', '2026-12-24')):
+        assert dev.post(create, data={'nome': nome, 'inicio': inicio, '_csrf_token': TOKEN}).status_code == 303
+    with app.app_context():
+        atual, proxima = SprintEquipe.query.order_by(SprintEquipe.inicio).all()
+        sprint_path = board + f'/sprints/{atual.id}'
+        atual_id, proxima_id = atual.id, proxima.id
+        assert atual.fim == date(2026, 12, 20)
+    add, edit = sprint_path + '/cards', sprint_path + '/editar'
+    initial = dev.get(board + '?sprint=atual').text
+    assert 'Adicionar cards' in initial and 'Editar sprint' in initial
+    assert intern.get(add).status_code == intern.get(edit).status_code == 403
+
+    ticket = open_ticket(member, 'Validar equipamentos').location
+    linked = dev.get(ticket + '/tarefas/nova').location
+    task = dev.post(board + '/tarefas/nova', data={
+        'titulo': 'Conferir relatórios', 'descricao': 'Checar os filtros.', 'prioridade': 'medium', '_csrf_token': TOKEN,
+    }).location
+    assert dev.post(task + '/sprint', data={'sprint_id': proxima_id, 'versao': 1, '_csrf_token': TOKEN}).status_code == 303
+    id_linked, id_task = (int(path.rsplit('/', 1)[1]) for path in (linked, task))
+    assert 'Validar equipamentos' in dev.get(add).text and 'Sprint · Próxima' in dev.get(add).text
+
+    bulk = {'versao': 1, 'cards': [f'{id_linked}:1', f'{id_task}:2'], '_csrf_token': TOKEN}
+    assert intern.post(add, data={**bulk, '_csrf_token': token}).status_code == 403
+    assert dev.post(add, data={**bulk, 'cards': []}).status_code == 422
+    assert dev.post(add, data={**bulk, 'cards': [f'{id_linked}:1', f'{id_task}:1']}).status_code == 409
+    with app.app_context():
+        assert db.session.get(TarefaEquipe, id_linked).sprint_id is None
+        assert db.session.get(TarefaEquipe, id_task).sprint_id == proxima_id
+    added = dev.post(add, data=bulk)
+    assert added.status_code == 303 and added.location == board + '?sprint=atual'
+    assert 'Conferir relatórios' not in dev.get(add).text
+    previous = intern.get(view)
+    assert f'href="{linked}"' in previous.json['colunas'] and f'href="{task}"' in previous.json['colunas']
+
+    renamed = {'versao': 1, 'nome': 'Revisão dos equipamentos', 'fim': '2026-12-23', '_csrf_token': TOKEN}
+    assert intern.post(edit, data={**renamed, '_csrf_token': token}).status_code == 403
+    assert dev.post(edit, data={**renamed, 'fim': '2026-12-13'}).status_code == 422
+    assert dev.post(edit, data={**renamed, 'fim': '2026-12-24'}).status_code == 409
+    assert dev.post(edit, data=renamed).status_code == 303
+    assert dev.post(edit, data={**renamed, 'nome': 'Edição concorrente'}).status_code == 409
+    refreshed = intern.get(view, headers={'If-None-Match': previous.headers['ETag']})
+    assert refreshed.status_code == 200 and '14/12 a 23/12' in refreshed.json['sprints']
+    assert 'Revisão dos equipamentos' in refreshed.json['sprints']
+    with app.app_context():
+        sprint = db.session.get(SprintEquipe, atual_id)
+        assert (sprint.nome, sprint.inicio, sprint.fim, sprint.versao) == (
+            renamed['nome'], date(2026, 12, 14), date(2026, 12, 23), 2,
+        )
+        assert TarefaEquipe.query.filter_by(sprint_id=sprint.id).count() == 2
+    hoje = date(2026, 12, 22)
+    assert 'Revisão dos equipamentos' in intern.get(view).json['sprints']
+    hoje = date(2026, 12, 24)
+    assert dev.get(add).status_code == 409
+
+
+def test_migracao_de_termino_preserva_relacao_de_sprint_no_sqlite():
+    revision = ScriptDirectory(str(Path(__file__).resolve().parents[1] / 'migrations')).get_revision('ac5fb3dc7e22')
+    engine = create_engine('sqlite://')
+    try:
+        with engine.begin() as conn:
+            conn.exec_driver_sql('PRAGMA foreign_keys=ON')
+            conn.exec_driver_sql('CREATE TABLE sprints_equipe (id INTEGER PRIMARY KEY, inicio DATE NOT NULL)')
+            conn.exec_driver_sql('''
+                CREATE TABLE tarefas_equipe (id INTEGER PRIMARY KEY,
+                    sprint_id INTEGER REFERENCES sprints_equipe(id) ON DELETE SET NULL)
+            ''')
+            conn.exec_driver_sql("INSERT INTO sprints_equipe VALUES (1, '2026-12-14')")
+            conn.exec_driver_sql("INSERT INTO tarefas_equipe VALUES (1, 1)")
+            with Operations.context(MigrationContext.configure(conn)):
+                revision.module.upgrade()
+                assert conn.exec_driver_sql('SELECT fim, versao FROM sprints_equipe').one() == ('2026-12-20', 1)
+                assert conn.exec_driver_sql('SELECT sprint_id FROM tarefas_equipe').scalar_one() == 1
+                revision.module.downgrade()
+                assert conn.exec_driver_sql('SELECT sprint_id FROM tarefas_equipe').scalar_one() == 1
+    finally:
+        engine.dispose()
 
 
 def test_quadro_consulta_automatica_nao_simula_atividade(app):

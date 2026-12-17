@@ -12,7 +12,7 @@ from flask_login import current_user, login_required
 from markupsafe import escape
 from requests import RequestException
 from sqlalchemy import case, false, func, or_
-from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import contains_eager, joinedload, load_only
 from werkzeug.wsgi import get_input_stream
 
 from app.core.errors import _render_error
@@ -374,7 +374,7 @@ def _tarefas_visiveis():
 def _revisao_quadro(revisoes, equipe, filtros, perfil, sprint_atual, sprints):
     calendario = (
         sprint_atual.id if sprint_atual else None,
-        [(sprint.id, sprint.inicio.isoformat(), sprint.nome, sprint.objetivo) for sprint in sprints],
+        [(sprint.id, sprint.inicio.isoformat(), sprint.fim.isoformat(), sprint.nome, sprint.objetivo) for sprint in sprints],
     )
     estado = (perfil, filtros, [tuple(membro) for membro in equipe], calendario, sorted(tuple(linha) for linha in revisoes))
     return hashlib.sha256(json.dumps(estado).encode()).hexdigest()
@@ -416,7 +416,8 @@ def _quadro(*, parcial=False, erro=None, codigo=200):
     if canal:
         query = query.filter_by(canal_origem=canal)
 
-    query = query.outerjoin(ChamadoInterno, TarefaEquipe.chamado_id == ChamadoInterno.id)
+    query = (query.outerjoin(ChamadoInterno, TarefaEquipe.chamado_id == ChamadoInterno.id)
+             .outerjoin(SprintEquipe, TarefaEquipe.sprint_id == SprintEquipe.id))
     filtros = {"origem": origem or None, "canal": canal or None, "minhas": atribuicao or None,
                "pendencia": pendencia, "sprint": filtro_sprint}
     sessao = (current_user.id, service.can_manage_team_board(current_user), csrf_token(required=True))
@@ -426,7 +427,7 @@ def _quadro(*, parcial=False, erro=None, codigo=200):
         # Na consulta periódica, evite carregar os textos e renderizar cartões sem mudanças.
         revisoes = query.with_entities(
             TarefaEquipe.id, TarefaEquipe.versao, TarefaEquipe.responsavel_id, TarefaEquipe.chamado_id, TarefaEquipe.sprint_id,
-            ChamadoInterno.status,
+            ChamadoInterno.status, SprintEquipe.nome,
         ).all()
         revisao = _revisao_quadro(revisoes, equipe, filtros, perfil, sprint_atual, sprints)
         if request.if_none_match.contains_weak(revisao):
@@ -434,7 +435,7 @@ def _quadro(*, parcial=False, erro=None, codigo=200):
 
     tarefas = query.add_columns(ChamadoInterno.status).options(
         joinedload(TarefaEquipe.responsavel).load_only(Usuario.nome_uvis).lazyload("*"),
-        joinedload(TarefaEquipe.sprint).load_only(SprintEquipe.nome),
+        contains_eager(TarefaEquipe.sprint).load_only(SprintEquipe.nome),
     ).order_by(
         case({"high": 0, "medium": 1, "low": 2}, value=TarefaEquipe.prioridade),
         TarefaEquipe.atualizado_em.desc(), TarefaEquipe.id.desc(),
@@ -454,7 +455,10 @@ def _quadro(*, parcial=False, erro=None, codigo=200):
         if not pendencia or pendencia == pendencia_tarefa:
             colunas[tarefa.status].append(tarefa)
             status_chamados[tarefa.id] = status_chamado
-        revisoes.append((tarefa.id, tarefa.versao, tarefa.responsavel_id, tarefa.chamado_id, tarefa.sprint_id, status_chamado))
+        revisoes.append((
+            tarefa.id, tarefa.versao, tarefa.responsavel_id, tarefa.chamado_id, tarefa.sprint_id, status_chamado,
+            tarefa.sprint.nome if tarefa.sprint else None,
+        ))
     # Inclua as tarefas dos dois atalhos para atualizar seus totais mesmo com um atalho ativo.
     revisao = _revisao_quadro(revisoes, equipe, filtros, perfil, sprint_atual, sprints)
     contexto = dict(colunas=colunas, equipe=equipe, transicoes=service.team_task_transitions,
@@ -578,6 +582,69 @@ def nova_sprint():
                 inicio = sprint.fim + timedelta(days=1)
         form = {"inicio": inicio.isoformat()}
     return render_template("suporte_interno/nova_sprint.html", form=form, filtros=filtros, erro=erro), codigo
+
+
+@bp.route("/quadro/sprints/<int:sprint_id>/editar", methods=["GET", "POST"])
+def editar_sprint(sprint_id):
+    if not service.can_manage_team_board(current_user):
+        abort(403)
+    sprint = SprintEquipe.query.filter_by(id=sprint_id).first_or_404()
+    filtros = _filtros_retorno_quadro()
+    erro, codigo = None, 200
+    form = {"nome": sprint.nome, "fim": sprint.fim.isoformat()}
+    if request.method == "POST":
+        try:
+            service.edit_team_sprint(sprint_id, current_user, request.form)
+        except service.ConflictError as exc:
+            erro, codigo = str(exc), 409
+            sprint = SprintEquipe.query.filter_by(id=sprint_id).first_or_404()
+            form = {"nome": sprint.nome, "fim": sprint.fim.isoformat()}
+        except ValueError as exc:
+            erro, codigo, form = str(exc), 422, request.form
+        else:
+            flash("Sprint atualizada.", "success")
+            return redirect(url_for(".quadro", **filtros), code=303)
+    return render_template(
+        "suporte_interno/nova_sprint.html", sprint=sprint, form=form, filtros=filtros, erro=erro,
+    ), codigo
+
+
+@bp.route("/quadro/sprints/<int:sprint_id>/cards", methods=["GET", "POST"])
+def adicionar_cards_sprint(sprint_id):
+    if not service.can_manage_team_board(current_user):
+        abort(403)
+    sprint = SprintEquipe.query.filter_by(id=sprint_id).first_or_404()
+    erro, codigo = None, 200
+    selecao = request.form.getlist("cards")
+    if request.method == "POST":
+        try:
+            total = service.add_team_tasks_to_sprint(
+                sprint_id, current_user, selecao, versao=request.form.get("versao"),
+            )
+        except service.ConflictError as exc:
+            erro, codigo = str(exc), 409
+        except ValueError as exc:
+            erro, codigo = str(exc), 422
+        else:
+            flash("Card adicionado à sprint." if total == 1 else f"{total} cards adicionados à sprint.", "success")
+            return redirect(url_for(".quadro", sprint="atual"), code=303)
+    atual = sprint.inicio <= current_brazil_date() <= sprint.fim
+    cards = []
+    if atual:
+        cards = (_tarefas_visiveis()
+                 .filter(or_(TarefaEquipe.sprint_id.is_(None), TarefaEquipe.sprint_id != sprint.id))
+                 .options(
+                     load_only(TarefaEquipe.id, TarefaEquipe.titulo, TarefaEquipe.status, TarefaEquipe.versao,
+                               TarefaEquipe.chamado_id, TarefaEquipe.sprint_id),
+                     joinedload(TarefaEquipe.sprint).load_only(SprintEquipe.nome),
+                 )
+                 .order_by(TarefaEquipe.status == "concluido", TarefaEquipe.titulo, TarefaEquipe.id).all())
+    elif erro is None:
+        erro, codigo = "Esta sprint já não é a atual. Abra o quadro para escolher outra sprint.", 409
+    return render_template(
+        "suporte_interno/adicionar_cards_sprint.html", sprint=sprint, cards=cards, selecao=set(selecao),
+        atual=atual, filtros=_filtros_retorno_quadro(), erro=erro,
+    ), codigo
 
 
 @bp.post("/quadro/tarefas/<int:tarefa_id>/sprint")

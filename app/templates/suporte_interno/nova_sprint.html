@@ -1,12 +1,17 @@
 {% extends 'suporte_interno/base.html' %}
 {% import 'suporte_interno/_componentes.html' as ui %}
 {% set quadro = url_for('suporte_interno.quadro', **filtros) %}
-{% block title %}Nova sprint · Quadro da equipe{% endblock %}
+{% set titulo = 'Editar sprint' if sprint else 'Nova sprint' %}
+{% block title %}{{ titulo }} · Quadro da equipe{% endblock %}
 {% block central %}
 {{ ui.voltar(quadro, 'Quadro da equipe') }}
 <header class="sup-page-title">
-  <h1>Nova sprint</h1>
-  <p>A sprint dura sete dias corridos a partir da data de início.</p>
+  <h1>{{ titulo }}</h1>
+  {% if sprint %}
+  <p>Início em {{ sprint.inicio.strftime('%d/%m/%Y') }}</p>
+  {% else %}
+  <p>A sprint começa com sete dias corridos a partir da data de início.</p>
+  {% endif %}
 </header>
 {{ ui.erro(erro) }}
 <form class="sup-panel sup-pad sup-stack sup-sprint-form" method="post">
@@ -14,15 +19,22 @@
   <label class="sup-field" for="sprint-nome">Nome da sprint
     <input id="sprint-nome" name="nome" required maxlength="100" value="{{ form.get('nome', '') }}">
   </label>
-  <label class="sup-field" for="sprint-inicio">Data de início
-    <input id="sprint-inicio" type="date" name="inicio" required value="{{ form.get('inicio', '') }}">
-  </label>
-  <label class="sup-field" for="sprint-objetivo"><span>Objetivo <small>Opcional</small></span>
-    <textarea id="sprint-objetivo" name="objetivo" rows="3" maxlength="280">{{ form.get('objetivo', '') }}</textarea>
-  </label>
+  {% if sprint %}
+    <input type="hidden" name="versao" value="{{ sprint.versao }}">
+    <label class="sup-field" for="sprint-fim">Data de término
+      <input id="sprint-fim" type="date" name="fim" min="{{ sprint.inicio.isoformat() }}" required value="{{ form.get('fim', '') }}">
+    </label>
+  {% else %}
+    <label class="sup-field" for="sprint-inicio">Data de início
+      <input id="sprint-inicio" type="date" name="inicio" required value="{{ form.get('inicio', '') }}">
+    </label>
+    <label class="sup-field" for="sprint-objetivo"><span>Objetivo <small>Opcional</small></span>
+      <textarea id="sprint-objetivo" name="objetivo" rows="3" maxlength="280">{{ form.get('objetivo', '') }}</textarea>
+    </label>
+  {% endif %}
   <div class="sup-form-actions">
     <a class="sup-link" href="{{ quadro }}">Cancelar</a>
-    <button class="sup-button" type="submit">{{ ui.icon('calendar-plus') }} Criar sprint</button>
+    <button class="sup-button" type="submit">{{ ui.icon('check2' if sprint else 'calendar-plus') }} {{ 'Salvar sprint' if sprint else 'Criar sprint' }}</button>
   </div>
 </form>
 {% endblock %}
