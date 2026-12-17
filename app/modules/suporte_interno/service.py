@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from flask import current_app, url_for
 from requests import RequestException
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 from sqlalchemy.orm.attributes import flag_modified
 from sqlalchemy.orm.exc import StaleDataError
@@ -345,6 +345,20 @@ def update_team_task(task, user, form, *, action='edit'):
         _task_delivery(task, form)
 
     return _save_team_task(task, user, old_owner=old_owner, status=status if moving else None, motivo_devolucao=motivo)
+
+
+@_transaction
+def delete_team_task(task_id, user, *, versao, confirmada):
+    if not can_manage_team_board(user):
+        raise ValueError('Somente devs podem apagar tarefas internas.')
+    if not confirmada:
+        raise ValueError('Confirme que deseja apagar a tarefa interna.')
+    task = db.session.get(TarefaEquipe, task_id, with_for_update=True, populate_existing=True)
+    if task is None or task.chamado_id is not None or task.versao != _integer(versao, 'versão'):
+        raise ConflictError('Esta tarefa mudou ou já foi apagada. Confira o quadro antes de tentar novamente.')
+    # A exclusão também vale onde o banco não aplica a cascata de chaves estrangeiras.
+    db.session.execute(delete(Notificacao).where(Notificacao.tarefa_equipe_id == task.id))
+    db.session.delete(task)
 
 
 def _confirm_linked_task(ticket, user, choice, version):

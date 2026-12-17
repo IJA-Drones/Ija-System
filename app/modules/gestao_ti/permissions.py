@@ -162,7 +162,9 @@ def route_options(endpoint, method="GET", args=None):
 
 def can_access_endpoint(user, endpoint, method="GET", args=None, legacy=True):
     if endpoint and endpoint.startswith("suporte_interno."):
-        from app.modules.suporte_interno.service import is_dev, is_member
+        from app.modules.suporte_interno.service import can_manage_team_board, is_dev, is_member
+        if endpoint == "suporte_interno.apagar_tarefa":
+            return can_manage_team_board(user)
         return is_dev(user) if endpoint in {
             "suporte_interno.quadro", "suporte_interno.atualizacoes_quadro", "suporte_interno.avisos_quadro",
             "suporte_interno.tarefa", "suporte_interno.mover_tarefa",
