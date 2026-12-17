@@ -241,6 +241,10 @@ def test_estagiario_dev_faz_triagem_mas_segue_regras_do_quadro(app, dev_intern):
     approve = {'versao': '4', 'status': 'concluido', '_csrf_token': token}
     assert intern.post(move, data=approve).status_code == 422
     assert intern.post(task, data=approve).status_code == 422
+    detail = intern.get(ticket).text
+    assert 'name="concluir_card"' not in detail and 'name="versao_card"' not in detail
+    assert triage(app, intern, ticket, status='concluido', resumo='Entregue.', responsavel_id=user_id,
+                  concluir_card='sim', versao_card='4', _csrf_token=token).status_code == 422
     assert dev.post(move, data={**approve, '_csrf_token': TOKEN}).status_code == 303
     with app.app_context():
         linked, case = TarefaEquipe.query.one(), ChamadoInterno.query.one()
@@ -248,7 +252,9 @@ def test_estagiario_dev_faz_triagem_mas_segue_regras_do_quadro(app, dev_intern):
         assert (case.status, case.responsavel_id, case.prioridade) == ('em_andamento', user_id, 'high')
         assert ChamadoInternoEvento.query.count() == history
     for actor in (member, dev):
-        assert 'Teste reservado da equipe' not in actor.get(ticket).text
+        detail = actor.get(ticket).text
+        assert 'Teste reservado da equipe' not in detail
+        assert 'name="concluir_card"' not in detail and 'name="versao_card"' not in detail
 
     other = open_ticket(member, 'Falha no filtro').location
     other_create = other + '/tarefas/nova'
@@ -651,6 +657,63 @@ def test_quadro_vinculo_com_chamado_fica_interno_e_nao_duplica(app):
     assert form['descricao'] not in dev.get(path).text
 
 
+def test_triagem_conclui_card_em_revisao_somente_com_escolha_e_versao_atuais(app, dev_intern):
+    intern, user_id, token, _ = dev_intern
+    member, dev = logged_in(app, 1), logged_in(app, 3)
+    path = open_ticket(member, 'Exportação incompleta').location
+    task = dev.get(path + '/tarefas/nova').location
+    details = {'titulo': 'Corrigir consulta', 'descricao': 'Checar as linhas.', 'criterios': 'Validar totais.',
+               'prioridade': 'high', 'responsavel_id': user_id}
+    assert dev.post(task, data={**details, 'status': 'em_andamento', 'versao': '1', '_csrf_token': TOKEN}).status_code == 303
+    delivery = {'entrega': 'Totais conferidos.', 'link_pr': 'https://example.com/pull/10'}
+    assert intern.post(task, data={**delivery, 'status': 'em_revisao', 'versao': '2', '_csrf_token': token}).status_code == 303
+    form = dev.get(path).text
+    assert form.count('name="concluir_card"') == 2 and 'value="sim"' in form and 'value="nao"' in form
+    assert 'name="versao_card" value="3"' in form
+    close = {'status': 'concluido', 'resumo': 'Exportação corrigida.'}
+    assert triage(app, dev, path, **close, versao_card='3').status_code == 422
+    stale = triage(app, dev, path, **close, versao_card='2', concluir_card='sim')
+    assert stale.status_code == 409 and close['resumo'] in stale.text
+    assert 'name="versao_card" value="3"' in stale.text and 'value="sim" checked' not in stale.text
+    invalid = triage(app, dev, path, **close, versao_card='3', concluir_card='sim', estimativa_dias='0')
+    assert invalid.status_code == 422 and 'value="sim" checked' in invalid.text
+    with app.app_context():
+        ticket, card = ChamadoInterno.query.one(), TarefaEquipe.query.one()
+        assert (ticket.status, ticket.responsavel_id, ticket.novidade) == ('em_analise', None, False)
+        assert ChamadoInternoEvento.query.count() == 1 and ticket.vaga is not None
+        assert (card.status, card.versao, card.revisado_por_id) == ('em_revisao', 3, None)
+        assert Notificacao.query.filter_by(evento_quadro='revisao', lida_em=None).count() == 2
+    assert triage(app, dev, path, **close, versao_card='3', concluir_card='sim').status_code == 303
+    with app.app_context():
+        card = TarefaEquipe.query.one()
+        assert ChamadoInterno.query.one().status == card.status == 'concluido'
+        assert card.revisado_por_id == 3 and card.revisado_em is not None and card.versao == 4
+        assert all(getattr(card, key) == value for key, value in {**details, **delivery}.items())
+        assert not Notificacao.query.filter_by(evento_quadro='revisao', lida_em=None).first()
+        assert Notificacao.query.filter_by(evento_quadro='atribuicao').count() == 1
+
+
+@pytest.mark.parametrize('choice', ['nao', 'legado', 'sem_card'])
+def test_triagem_pode_fechar_so_o_chamado(app, choice):
+    member, dev = logged_in(app, 1), logged_in(app, 3)
+    path = open_ticket(member, 'Revisar relatório').location
+    if choice == 'sem_card':
+        with app.app_context():
+            db.session.delete(TarefaEquipe.query.one())
+            db.session.commit()
+        form = dev.get(path).text
+        assert 'name="concluir_card"' not in form and 'name="versao_card"' not in form
+    fields = {'concluir_card': 'nao', 'versao_card': '1'} if choice == 'nao' else {}
+    assert triage(app, dev, path, status='concluido', resumo='Relatório validado.', **fields).status_code == 303
+    with app.app_context():
+        assert ChamadoInterno.query.one().status == 'concluido'
+        card = TarefaEquipe.query.one_or_none()
+        if choice == 'sem_card':
+            assert card is None
+        else:
+            assert (card.status, card.versao, card.revisado_por_id, card.revisado_em) == ('a_fazer', 1, None, None)
+
+
 def test_migracao_quadro_importa_a_fila_sem_sobrescrever_trabalho_da_equipe(app):
     migration = ScriptDirectory(str(Path(__file__).resolve().parents[1] / 'migrations')).get_revision('f860ab236ea1')
     with app.app_context():
@@ -942,13 +1005,17 @@ def test_duplicate_requester_receives_resolution_privately(app):
     assert message(dev, original, "Observação restrita da investigação", "interna").status_code == 303
     assert triage(app, dev, duplicate, status="duplicado", duplicado_de_id=original.rsplit("/", 1)[1]).status_code == 303
     assert triage(app, dev, original, status="em_andamento", estimativa_dias=1).status_code == 303
-    assert triage(app, dev, original, status="concluido", resumo="Correção disponibilizada.").status_code == 303
+    assert triage(app, dev, original, status="concluido", resumo="Correção disponibilizada.",
+                  concluir_card="sim", versao_card="1").status_code == 303
     assert second.get(original).status_code == 404
     detail = second.get(duplicate).text
     assert "Observação restrita da investigação" not in detail
     with app.app_context():
         linked = db.session.get(ChamadoInterno, int(duplicate.rsplit("/", 1)[1]))
         assert linked.status == "concluido" and linked.concluido_em
+        card = TarefaEquipe.query.filter_by(chamado_id=int(original.rsplit("/", 1)[1])).one()
+        assert card.status == 'concluido' and card.revisado_por_id == 3 and card.responsavel_id is None
+        assert TarefaEquipe.query.filter_by(chamado_id=linked.id).one().status == 'a_fazer'
 
 
 def test_concurrent_requests_for_the_last_slot(app):

@@ -279,6 +279,22 @@ def create_team_task(user, form):
     return task
 
 
+def _save_team_task(task, user, *, old_owner, status=None):
+    """Registra a etapa autorizada e os avisos na transação de quem fez a alteração."""
+    old_status = task.status
+    if status is not None:
+        task.status = status
+        task.revisado_por_id = user.id if status == 'concluido' else None
+        task.revisado_em = now_brazil_naive() if status == 'concluido' else None
+    try:
+        db.session.flush()
+    except StaleDataError as exc:
+        raise ConflictError(TAREFA_DESATUALIZADA) from exc
+    _notify_task_changes(task, user, old_owner=old_owner, old_status=old_status)
+    read_task_notifications(task, user, commit=False)
+    return task
+
+
 @_transaction
 def update_team_task(task, user, form, *, action='edit'):
     # Revalida o acesso após obter a trava: outra pessoa pode ter transferido o cartão.
@@ -293,18 +309,13 @@ def update_team_task(task, user, form, *, action='edit'):
     if task.versao != _integer(form.get('versao'), 'versão'):
         raise ConflictError(TAREFA_DESATUALIZADA)
 
-    old_owner, old_status = task.responsavel_id, task.status
+    old_owner = task.responsavel_id
     status = form.get('status')
     moving = action == 'move' or (action == 'edit' and status)
     if moving and status not in team_task_transitions(task, user):
         raise ValueError('Essa mudança de etapa não está disponível para a tarefa.')
     if action == 'assign' or (action == 'edit' and 'responsavel_id' in form):
         _task_assignee(task, user, form.get('responsavel_id'))
-    if moving:
-        task.status = status
-        task.revisado_por_id = user.id if status == 'concluido' else None
-        task.revisado_em = now_brazil_naive() if status == 'concluido' else None
-
     if action == 'edit':
         if manager:
             _task_details(task, form)
@@ -313,13 +324,25 @@ def update_team_task(task, user, form, *, action='edit'):
             _task_channel(task, form)
         _task_delivery(task, form)
 
-    try:
-        db.session.flush()
-    except StaleDataError as exc:
-        raise ConflictError(TAREFA_DESATUALIZADA) from exc
-    _notify_task_changes(task, user, old_owner=old_owner, old_status=old_status)
-    read_task_notifications(task, user, commit=False)
-    return task
+    return _save_team_task(task, user, old_owner=old_owner, status=status if moving else None)
+
+
+def _confirm_linked_task(ticket, user, choice, version):
+    if choice is None and version is None:
+        return
+    if not can_manage_team_board(user):
+        raise ValueError('Somente um dev pode concluir o card no Quadro da equipe.')
+    if choice not in ('sim', 'nao'):
+        raise ValueError('Escolha se deseja concluir também o card no Quadro da equipe.')
+    if choice == 'nao':
+        return
+
+    # A confirmação vale apenas para o card e a versão que o dev viu na triagem.
+    task = (TarefaEquipe.query.filter_by(chamado_id=ticket.id)
+            .with_for_update().populate_existing().one_or_none())
+    if task is None or task.status == 'concluido' or task.versao != _integer(version, 'a versão da tarefa'):
+        raise ConflictError(TAREFA_DESATUALIZADA)
+    _save_team_task(task, user, old_owner=task.responsavel_id, status='concluido')
 
 
 def _free_slot(owner_id):
@@ -491,7 +514,7 @@ def _finish_duplicates(ticket, user):
 
 @_transaction
 def update_ticket(ticket, user, *, categoria, prioridade, responsavel_id, status, estimativa_dias=None,
-                  motivo='', texto='', duplicado_de_id=None, versao):
+                  motivo='', texto='', duplicado_de_id=None, versao, concluir_card=None, versao_card=None):
     if not is_dev(user):
         raise ValueError('Somente devs da Oceano Azul podem fazer a triagem.')
     if categoria not in CATEGORIAS or prioridade not in PRIORIDADES or status not in STATUS:
@@ -525,6 +548,8 @@ def update_ticket(ticket, user, *, categoria, prioridade, responsavel_id, status
             raise ValueError('O responsável deve ser um dev da Oceano Azul.')
     if status != 'em_analise' and not owner:
         raise ValueError('Selecione um dev responsável pelo atendimento.')
+    if status == 'concluido':
+        _confirm_linked_task(ticket, user, concluir_card, versao_card)
     owner_id = owner.id if owner else None
     if owner_id != ticket.responsavel_id:
         ticket.responsavel_id = owner_id
