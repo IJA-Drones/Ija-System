@@ -1,0 +1,13 @@
+{% import 'suporte_interno/_componentes.html' as ui %}
+{% set valor = card.id ~ ':' ~ card.versao %}
+<label class="sup-sprint-card-opcao" data-sup-sprint-card>
+  <input type="checkbox" name="cards" value="{{ valor }}" {% if valor in selecao %}checked{% endif %}>
+  <span class="sup-sprint-card-dados">
+    <strong>#{{ card.id }} · {{ card.titulo }}</strong>
+    <span class="sup-sprint-card-meta">
+      {% if card.chamado_id %}<span>Chamado #{{ card.chamado_id }}</span>{% else %}<span>Tarefa interna</span>{% endif %}
+      {% if mostrar_sprint and card.sprint %}<span>Sprint · {{ card.sprint.nome }}</span>{% endif %}
+      {{ ui.status(card.status, ETAPAS_QUADRO) }}
+    </span>
+  </span>
+</label>

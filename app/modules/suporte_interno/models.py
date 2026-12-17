@@ -18,6 +18,7 @@ class SprintEquipe(db.Model):
     objetivo = db.Column(db.String(280), nullable=False, default='')
     inicio = db.Column(db.Date, nullable=False)
     fim = db.Column(db.Date, nullable=False)
+    encerrada_em = db.Column(db.DateTime)
     versao = db.Column(db.Integer, nullable=False, default=1, server_default='1')
 
     __mapper_args__ = {'version_id_col': versao}

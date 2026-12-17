@@ -154,7 +154,16 @@ def _integer(value, label):
 
 
 def sprints_planejaveis(hoje):
-    return SprintEquipe.query.filter(SprintEquipe.fim >= hoje).order_by(SprintEquipe.inicio)
+    return (SprintEquipe.query.filter(SprintEquipe.fim >= hoje, SprintEquipe.encerrada_em.is_(None))
+            .order_by(SprintEquipe.inicio))
+
+
+def sprint_planejavel(sprint, hoje):
+    return sprint.encerrada_em is None and sprint.fim >= hoje
+
+
+def proxima_sprint_para(sprint, hoje):
+    return sprints_planejaveis(hoje).filter(SprintEquipe.inicio > sprint.inicio).first()
 
 
 def _lock_sprint_calendar():
@@ -172,10 +181,7 @@ def _check_sprint_dates(inicio, fim, *, exceto=None):
         raise ConflictError('Já existe uma sprint que ocupa parte desse período. Confira as datas.')
 
 
-@_transaction
-def create_team_sprint(user, form):
-    if not can_manage_team_board(user):
-        raise ValueError('Somente devs podem criar sprints.')
+def _create_sprint(form, *, hoje, depois_de=None):
     nome = _text(form.get('nome'), 'nome da sprint', 100, required=True)
     objetivo = _text(form.get('objetivo'), 'objetivo', 280)
     try:
@@ -183,13 +189,22 @@ def create_team_sprint(user, form):
         fim = inicio + (SprintEquipe.DURACAO - timedelta(days=1))
     except (ValueError, OverflowError):
         raise ValueError('Informe uma data de início válida.') from None
-    if fim < current_brazil_date():
+    if fim < hoje:
         raise ValueError('Escolha uma semana em andamento ou futura.')
-    _lock_sprint_calendar()
+    if depois_de is not None and inicio <= depois_de:
+        raise ValueError('A próxima sprint deve começar depois do término da sprint que está sendo encerrada.')
     _check_sprint_dates(inicio, fim)
     sprint = SprintEquipe(nome=nome, objetivo=objetivo, inicio=inicio, fim=fim)
     db.session.add(sprint)
     return sprint
+
+
+@_transaction
+def create_team_sprint(user, form):
+    if not can_manage_team_board(user):
+        raise ValueError('Somente devs podem criar sprints.')
+    _lock_sprint_calendar()
+    return _create_sprint(form, hoje=current_brazil_date())
 
 
 @_transaction
@@ -205,6 +220,8 @@ def edit_team_sprint(sprint_id, user, form):
     sprint = db.session.get(SprintEquipe, sprint_id, with_for_update=True, populate_existing=True)
     if sprint is None or sprint.versao != _integer(form.get('versao'), 'versão da sprint'):
         raise ConflictError('A sprint foi alterada. Confira os dados atuais antes de salvar novamente.')
+    if sprint.encerrada_em is not None:
+        raise ConflictError('Esta sprint já foi encerrada.')
     _check_sprint_dates(sprint.inicio, fim, exceto=sprint.id)
     sprint.nome, sprint.fim = nome, fim
     return sprint
@@ -225,7 +242,7 @@ def plan_team_task(task_id, user, *, versao, sprint_id):
         if not 0 < sprint_id <= 2_147_483_647:
             raise ValueError('Escolha uma sprint em andamento ou futura.')
         sprint = _lock_team_sprint(sprint_id)
-        if sprint is None or sprint.fim < current_brazil_date():
+        if sprint is None or not sprint_planejavel(sprint, current_brazil_date()):
             raise ValueError('Escolha uma sprint em andamento ou futura.')
     task = db.session.get(TarefaEquipe, task_id, with_for_update=True, populate_existing=True)
     if task is None or task.versao != _integer(versao, 'versão'):
@@ -234,12 +251,9 @@ def plan_team_task(task_id, user, *, versao, sprint_id):
     return task
 
 
-@_transaction
-def add_team_tasks_to_sprint(sprint_id, user, selecao, *, versao):
-    if not can_manage_team_board(user):
-        raise ValueError('Somente devs podem planejar cards em uma sprint.')
+def _lock_selected_team_tasks(selecao):
     if not selecao:
-        raise ValueError('Selecione pelo menos um card para adicionar.')
+        return []
     escolhidos = {}
     for valor in selecao:
         card, _, revisao = valor.partition(':')
@@ -247,20 +261,63 @@ def add_team_tasks_to_sprint(sprint_id, user, selecao, *, versao):
         if not 0 < tarefa_id <= 2_147_483_647 or tarefa_id in escolhidos:
             raise ValueError('A seleção contém um card inválido. Confira e tente novamente.')
         escolhidos[tarefa_id] = _integer(revisao, 'versão do card')
+    tarefas = (TarefaEquipe.query.filter(TarefaEquipe.id.in_(escolhidos))
+               .order_by(TarefaEquipe.id).with_for_update().populate_existing().all())
+    if len(tarefas) != len(escolhidos) or any(tarefa.versao != escolhidos[tarefa.id] for tarefa in tarefas):
+        raise ConflictError('A seleção mudou enquanto você escolhia os cards. Confira os cards e tente novamente.')
+    return tarefas
+
+
+@_transaction
+def add_team_tasks_to_sprint(sprint_id, user, selecao, *, versao):
+    if not can_manage_team_board(user):
+        raise ValueError('Somente devs podem planejar cards em uma sprint.')
+    if not selecao:
+        raise ValueError('Selecione pelo menos um card para adicionar.')
     sprint = _lock_team_sprint(sprint_id)
     hoje = current_brazil_date()
-    if sprint is None or not sprint.inicio <= hoje <= sprint.fim:
+    if sprint is None or sprint.inicio > hoje or not sprint_planejavel(sprint, hoje):
         raise ConflictError('Esta sprint já não é a atual. Confira o quadro antes de escolher os cards.')
     if sprint.versao != _integer(versao, 'versão da sprint'):
         raise ConflictError('A sprint foi alterada. Confira o período antes de adicionar os cards.')
-    tarefas = (TarefaEquipe.query.filter(TarefaEquipe.id.in_(escolhidos))
-               .order_by(TarefaEquipe.id).with_for_update().populate_existing().all())
-    if len(tarefas) != len(escolhidos) or any(
-        tarefa.versao != escolhidos[tarefa.id] or tarefa.sprint_id == sprint.id for tarefa in tarefas
-    ):
+    tarefas = _lock_selected_team_tasks(selecao)
+    if any(tarefa.sprint_id == sprint.id for tarefa in tarefas):
         raise ConflictError('A seleção mudou enquanto você escolhia os cards. Confira os cards e tente novamente.')
     for tarefa in tarefas:
         tarefa.sprint_id = sprint.id
+    return len(tarefas)
+
+
+@_transaction
+def close_team_sprint(sprint_id, user, form, selecao):
+    if not can_manage_team_board(user):
+        raise ValueError('Somente devs podem encerrar sprints.')
+    _lock_sprint_calendar()
+    sprint = db.session.get(SprintEquipe, sprint_id, with_for_update=True, populate_existing=True)
+    hoje = current_brazil_date()
+    if sprint is None or sprint.encerrada_em is not None or sprint.inicio > hoje:
+        raise ConflictError('Esta sprint não está disponível para encerramento.')
+    if sprint.versao != _integer(form.get('versao'), 'versão da sprint'):
+        raise ConflictError('A sprint mudou. Confira o período antes de encerrar.')
+
+    proxima = proxima_sprint_para(sprint, hoje)
+    nova_sprint = (form.get('nome') or '').strip()
+    if selecao or nova_sprint:
+        destino = f'{proxima.id}:{proxima.versao}' if proxima else ''
+        if (form.get('destino') or '') != destino:
+            raise ConflictError('A próxima sprint mudou. Confira o destino dos cards antes de encerrar.')
+        if proxima is None:
+            if not nova_sprint:
+                raise ValueError('Informe o nome da próxima sprint para levar os cards selecionados.')
+            proxima = _create_sprint(form, hoje=hoje, depois_de=sprint.fim)
+
+    tarefas = _lock_selected_team_tasks(selecao)
+    if any(tarefa.sprint_id != sprint.id or tarefa.status == 'concluido' for tarefa in tarefas):
+        raise ConflictError('Só é possível levar cards pendentes desta sprint. Confira a seleção.')
+    for tarefa in tarefas:
+        tarefa.sprint = proxima
+
+    sprint.encerrada_em = now_brazil_naive()
     return len(tarefas)
 
 

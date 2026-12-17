@@ -177,6 +177,7 @@
     const vazio = selecaoSprint.querySelector('[data-sup-sprint-busca-vazia]');
     const total = selecaoSprint.querySelector('[data-sup-sprint-selecionados]');
     const confirmar = selecaoSprint.querySelector('button[type="submit"]');
+    const nomeDestino = selecaoSprint.querySelector('[data-sup-sprint-nome-destino]');
     const normalizar = texto => texto.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
     const cards = Array.from(selecaoSprint.querySelectorAll('[data-sup-sprint-card]'), opcao => ({
       opcao, checkbox: opcao.querySelector('input'), texto: normalizar(opcao.textContent),
@@ -194,7 +195,8 @@
     function atualizarSelecao() {
       const selecionados = cards.filter(card => card.checkbox.checked).length;
       total.textContent = selecionados === 1 ? '1 card selecionado' : selecionados + ' cards selecionados';
-      confirmar.disabled = selecionados === 0;
+      confirmar.disabled = selecionados === 0 && !selecaoSprint.hasAttribute('data-sup-permite-vazio');
+      if (nomeDestino) nomeDestino.required = selecionados > 0;
     }
     selecaoSprint.addEventListener('change', atualizarSelecao);
     atualizarSelecao();
