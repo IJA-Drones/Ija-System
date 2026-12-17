@@ -21,7 +21,7 @@ from app.extensions import db
 from app.models import AuditoriaUsuario, FeedbackTopico, Notificacao, Usuario, UsuarioPresenca
 from app.modules.suporte_interno import azul, routes, service
 from app.modules.suporte_interno.models import (
-    ChamadoInterno, ChamadoInternoEvento, ChamadoInternoImagem, ChamadoInternoRelatorio, TarefaEquipe,
+    ChamadoInterno, ChamadoInternoEvento, ChamadoInternoImagem, ChamadoInternoRelatorio, SprintEquipe, TarefaEquipe,
 )
 from app.shared import skybox
 from config import Config
@@ -543,6 +543,67 @@ def test_quadro_so_apaga_tarefa_interna_confirmada_por_dev_e_atualiza_as_abas(ap
     with app.app_context():
         assert TarefaEquipe.query.one().chamado_id == ChamadoInterno.query.one().id
         assert not Notificacao.query.filter_by(tarefa_equipe_id=int(task.rsplit('/', 1)[1])).first()
+
+
+def test_sprint_semanal_permanece_filtravel_e_so_dev_pode_planejar_cards(app, dev_intern, monkeypatch):
+    intern, intern_id, token, _ = dev_intern
+    dev, requester = logged_in(app, 3), logged_in(app, 1)
+    hoje = date(2026, 12, 17)
+    monkeypatch.setattr(service, 'current_brazil_date', lambda: hoje)
+    monkeypatch.setattr(routes, 'current_brazil_date', lambda: hoje)
+    board = BASE + '/quadro'
+    create = board + '/sprints/nova'
+    current = board + '/atualizacoes?sprint=atual'
+    backlog = board + '/atualizacoes?sprint=sem'
+    internal = dev.post(board + '/tarefas/nova', data={
+        'titulo': 'Conferir anexos', 'descricao': 'Validar os arquivos.', 'prioridade': 'medium',
+        'responsavel_id': intern_id, '_csrf_token': TOKEN,
+    }).location
+    ticket = open_ticket(requester, 'Corrigir exportação').location
+    linked = dev.get(ticket + '/tarefas/nova').location
+    initial = intern.get(current)
+    assert 'Nenhuma sprint em andamento' in initial.json['sprints']
+    form = {'nome': 'Exportação', 'objetivo': 'Conferir os relatórios.', 'inicio': '2026-12-15', '_csrf_token': TOKEN}
+    assert intern.get(create).status_code == 403
+    assert intern.post(create, data={**form, '_csrf_token': token}).status_code == 403
+    assert dev.post(create, data=form).status_code == 303
+    assert dev.post(create, data={**form, 'inicio': '2026-12-21'}).status_code == 409
+    assert dev.post(create, data={**form, 'inicio': '2026-12-01'}).status_code == 422
+    assert dev.post(create, data={**form, 'nome': 'Organização', 'inicio': '2026-12-22'}).status_code == 303
+    with app.app_context():
+        now, next_week = SprintEquipe.query.order_by(SprintEquipe.inicio).all()
+        assert now.fim == date(2026, 12, 21)
+        now_id, next_id = now.id, next_week.id
+    refreshed = intern.get(current, headers={'If-None-Match': initial.headers['ETag']})
+    assert refreshed.status_code == 200 and '15/12 a 21/12' in refreshed.json['sprints']
+    assert 'Próxima sprint em 22/12' in refreshed.json['sprints']
+    assert f'href="{internal}"' not in refreshed.json['colunas']
+    assert 'Adicionar à sprint' not in intern.get(board).text
+
+    plan = {'sprint_id': now_id, 'versao': 1, '_csrf_token': TOKEN}
+    assert intern.post(internal + '/sprint', data={**plan, '_csrf_token': token}).status_code == 403
+    assert requester.post(linked + '/sprint', data=plan).status_code == 403
+    moved = dev.post(internal + '/sprint?sprint=sem&origem=internas', data=plan)
+    assert moved.status_code == 303 and moved.location == board + '?origem=internas&sprint=sem'
+    assert dev.post(linked + '/sprint', data=plan).status_code == 303
+    assert dev.post(internal + '/sprint', data={**plan, 'sprint_id': 'sem'}).status_code == 409
+    view = intern.get(current, headers={'If-None-Match': refreshed.headers['ETag']})
+    assert view.status_code == 200
+    assert all(f'href="{item}"' in view.json['colunas'] for item in (internal, linked))
+    assert all(f'href="{item}"' not in intern.get(backlog).json['colunas'] for item in (internal, linked))
+    assert f'href="{internal}"' not in intern.get(current + '&origem=chamados').json['colunas']
+    assert dev.post(internal + '/sprint', data={**plan, 'versao': 2, 'sprint_id': 'sem'}).status_code == 303
+    assert f'href="{internal}"' in intern.get(backlog).json['colunas']
+    assert dev.post(internal + '/sprint', data={**plan, 'versao': 3, 'sprint_id': next_id}).status_code == 303
+
+    hoje = date(2026, 12, 22)
+    rollover = intern.get(current, headers={'If-None-Match': view.headers['ETag']})
+    assert rollover.status_code == 200 and 'Organização' in rollover.json['sprints']
+    assert f'href="{internal}"' in rollover.json['colunas'] and f'href="{linked}"' not in rollover.json['colunas']
+    assert dev.post(linked + '/sprint', data={**plan, 'versao': 2}).status_code == 422
+    assert requester.get(ticket).status_code == 200
+    with app.app_context():
+        assert ChamadoInterno.query.one().status == 'em_analise'
 
 
 def test_quadro_consulta_automatica_nao_simula_atividade(app):

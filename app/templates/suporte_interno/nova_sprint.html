@@ -1,0 +1,28 @@
+{% extends 'suporte_interno/base.html' %}
+{% import 'suporte_interno/_componentes.html' as ui %}
+{% set quadro = url_for('suporte_interno.quadro', **filtros) %}
+{% block title %}Nova sprint · Quadro da equipe{% endblock %}
+{% block central %}
+{{ ui.voltar(quadro, 'Quadro da equipe') }}
+<header class="sup-page-title">
+  <h1>Nova sprint</h1>
+  <p>A sprint dura sete dias corridos a partir da data de início.</p>
+</header>
+{{ ui.erro(erro) }}
+<form class="sup-panel sup-pad sup-stack sup-sprint-form" method="post">
+  {{ ui.csrf(suporte_csrf) }}
+  <label class="sup-field" for="sprint-nome">Nome da sprint
+    <input id="sprint-nome" name="nome" required maxlength="100" value="{{ form.get('nome', '') }}">
+  </label>
+  <label class="sup-field" for="sprint-inicio">Data de início
+    <input id="sprint-inicio" type="date" name="inicio" required value="{{ form.get('inicio', '') }}">
+  </label>
+  <label class="sup-field" for="sprint-objetivo"><span>Objetivo <small>Opcional</small></span>
+    <textarea id="sprint-objetivo" name="objetivo" rows="3" maxlength="280">{{ form.get('objetivo', '') }}</textarea>
+  </label>
+  <div class="sup-form-actions">
+    <a class="sup-link" href="{{ quadro }}">Cancelar</a>
+    <button class="sup-button" type="submit">{{ ui.icon('calendar-plus') }} Criar sprint</button>
+  </div>
+</form>
+{% endblock %}

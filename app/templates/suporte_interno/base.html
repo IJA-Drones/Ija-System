@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block extra_styles %}
 {{ super() }}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/suporte-interno.css', v='20261217-apagar-tarefa') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/suporte-interno.css', v='20261217-sprints') }}">
 {% endblock %}
 {% block content %}
 <div class="sup">
@@ -10,5 +10,5 @@
 {% endblock %}
 {% block scripts %}
 {{ super() }}
-<script defer src="{{ url_for('static', filename='js/suporte-interno.js', v='20261217-apagar-tarefa') }}"></script>
+<script defer src="{{ url_for('static', filename='js/suporte-interno.js', v='20261217-sprints') }}"></script>
 {% endblock %}

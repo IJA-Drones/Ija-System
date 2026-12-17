@@ -3,6 +3,7 @@
 import hashlib
 import json
 import secrets
+from datetime import timedelta
 from io import BytesIO
 from pathlib import Path
 
@@ -10,7 +11,7 @@ from flask import Blueprint, abort, current_app, flash, g, jsonify, make_respons
 from flask_login import current_user, login_required
 from markupsafe import escape
 from requests import RequestException
-from sqlalchemy import case, func, or_
+from sqlalchemy import case, false, func, or_
 from sqlalchemy.orm import joinedload
 from werkzeug.wsgi import get_input_stream
 
@@ -20,11 +21,13 @@ from app.modules.configuracoes.service import MAX_IMAGE_BYTES, normalize_image
 from app.shared.csrf_security import CSRF_SESSION_KEY, csrf_token
 from app.shared.file_recovery import FileRecoveryError
 from app.shared.skybox import SkyboxError, SkyboxFileNotFoundError, stream_skybox_file
+from app.shared.timezone import current_brazil_date
 from . import service
-from .models import ChamadoInterno, ChamadoInternoEvento, ChamadoInternoImagem, ChamadoInternoRelatorio, TarefaEquipe
+from .models import ChamadoInterno, ChamadoInternoEvento, ChamadoInternoImagem, ChamadoInternoRelatorio, SprintEquipe, TarefaEquipe
 
 bp = Blueprint("suporte_interno", __name__, url_prefix="/suporte-interno")
 PENDENCIAS_QUADRO = {"revisao": "em_revisao", "encerrar": "concluido"}
+FILTROS_SPRINT = ("atual", "sem")
 
 
 @bp.url_value_preprocessor
@@ -368,13 +371,28 @@ def _tarefas_visiveis():
     return query
 
 
-def _revisao_quadro(revisoes, equipe, filtros, perfil):
-    estado = (perfil, filtros, [tuple(membro) for membro in equipe], sorted(tuple(linha) for linha in revisoes))
+def _revisao_quadro(revisoes, equipe, filtros, perfil, sprint_atual, sprints):
+    calendario = (
+        sprint_atual.id if sprint_atual else None,
+        [(sprint.id, sprint.inicio.isoformat(), sprint.nome, sprint.objetivo) for sprint in sprints],
+    )
+    estado = (perfil, filtros, [tuple(membro) for membro in equipe], calendario, sorted(tuple(linha) for linha in revisoes))
     return hashlib.sha256(json.dumps(estado).encode()).hexdigest()
 
 
 def _quadro(*, parcial=False, erro=None, codigo=200):
     query = _tarefas_visiveis()
+    hoje = current_brazil_date()
+    sprints = service.sprints_planejaveis(hoje).all()
+    sprint_atual = next((sprint for sprint in sprints if sprint.inicio <= hoje), None)
+    proxima_sprint = next((sprint for sprint in sprints if sprint.inicio > hoje), None)
+    filtro_sprint = request.args.get("sprint")
+    if filtro_sprint == "atual":
+        query = query.filter(TarefaEquipe.sprint_id == sprint_atual.id if sprint_atual else false())
+    elif filtro_sprint == "sem":
+        query = query.filter(TarefaEquipe.sprint_id.is_(None))
+    else:
+        filtro_sprint = None
     pendencia = request.args.get("pendencia")
     if pendencia not in PENDENCIAS_QUADRO:
         pendencia = None
@@ -399,22 +417,24 @@ def _quadro(*, parcial=False, erro=None, codigo=200):
         query = query.filter_by(canal_origem=canal)
 
     query = query.outerjoin(ChamadoInterno, TarefaEquipe.chamado_id == ChamadoInterno.id)
-    filtros = {"origem": origem or None, "canal": canal or None, "minhas": atribuicao or None, "pendencia": pendencia}
+    filtros = {"origem": origem or None, "canal": canal or None, "minhas": atribuicao or None,
+               "pendencia": pendencia, "sprint": filtro_sprint}
     sessao = (current_user.id, service.can_manage_team_board(current_user), csrf_token(required=True))
     perfil = hashlib.sha256(json.dumps(sessao).encode()).hexdigest()
     equipe = service.eligible_devs()
     if parcial and request.if_none_match:
         # Na consulta periódica, evite carregar os textos e renderizar cartões sem mudanças.
         revisoes = query.with_entities(
-            TarefaEquipe.id, TarefaEquipe.versao, TarefaEquipe.responsavel_id, TarefaEquipe.chamado_id,
+            TarefaEquipe.id, TarefaEquipe.versao, TarefaEquipe.responsavel_id, TarefaEquipe.chamado_id, TarefaEquipe.sprint_id,
             ChamadoInterno.status,
         ).all()
-        revisao = _revisao_quadro(revisoes, equipe, filtros, perfil)
+        revisao = _revisao_quadro(revisoes, equipe, filtros, perfil, sprint_atual, sprints)
         if request.if_none_match.contains_weak(revisao):
             return "", 304, {"ETag": f'"{revisao}"'}
 
     tarefas = query.add_columns(ChamadoInterno.status).options(
         joinedload(TarefaEquipe.responsavel).load_only(Usuario.nome_uvis).lazyload("*"),
+        joinedload(TarefaEquipe.sprint).load_only(SprintEquipe.nome),
     ).order_by(
         case({"high": 0, "medium": 1, "low": 2}, value=TarefaEquipe.prioridade),
         TarefaEquipe.atualizado_em.desc(), TarefaEquipe.id.desc(),
@@ -434,16 +454,18 @@ def _quadro(*, parcial=False, erro=None, codigo=200):
         if not pendencia or pendencia == pendencia_tarefa:
             colunas[tarefa.status].append(tarefa)
             status_chamados[tarefa.id] = status_chamado
-        revisoes.append((tarefa.id, tarefa.versao, tarefa.responsavel_id, tarefa.chamado_id, status_chamado))
+        revisoes.append((tarefa.id, tarefa.versao, tarefa.responsavel_id, tarefa.chamado_id, tarefa.sprint_id, status_chamado))
     # Inclua as tarefas dos dois atalhos para atualizar seus totais mesmo com um atalho ativo.
-    revisao = _revisao_quadro(revisoes, equipe, filtros, perfil)
+    revisao = _revisao_quadro(revisoes, equipe, filtros, perfil, sprint_atual, sprints)
     contexto = dict(colunas=colunas, equipe=equipe, transicoes=service.team_task_transitions,
                     filtros=filtros, filtros_ativos=sum(bool(filtros[campo]) for campo in ("origem", "canal", "minhas")),
-                    status_chamados=status_chamados, pendencias=pendencias)
+                    status_chamados=status_chamados, pendencias=pendencias, sprints=sprints,
+                    sprint_atual=sprint_atual, proxima_sprint=proxima_sprint)
     if parcial:
         resposta = jsonify(
             colunas=render_template("suporte_interno/_quadro_colunas.html", **contexto),
             progresso=render_template("suporte_interno/_quadro_progresso.html", **contexto),
+            sprints=render_template("suporte_interno/_quadro_sprints.html", **contexto),
             pendencias=pendencias,
             perfil=perfil,
         )
@@ -499,6 +521,9 @@ def _filtros_retorno_quadro():
     pendencia = request.args.get("pendencia")
     if pendencia in PENDENCIAS_QUADRO:
         filtros["pendencia"] = pendencia
+    sprint = request.args.get("sprint")
+    if sprint in FILTROS_SPRINT:
+        filtros["sprint"] = sprint
     return filtros
 
 
@@ -511,6 +536,12 @@ def _voltar_quadro(item):
         visivel = item.responsavel_id is None
     if filtros.get("pendencia"):
         visivel = visivel and item.status == PENDENCIAS_QUADRO[filtros["pendencia"]]
+    if filtros.get("sprint") == "sem":
+        visivel = visivel and item.sprint_id is None
+    elif filtros.get("sprint") == "atual":
+        hoje = current_brazil_date()
+        atual = service.sprints_planejaveis(hoje).filter(SprintEquipe.inicio <= hoje).first()
+        visivel = visivel and atual is not None and item.sprint_id == atual.id
     return redirect(url_for(".quadro", **filtros, _anchor=f"tarefa-{item.id}" if visivel else None), code=303)
 
 
@@ -519,6 +550,50 @@ def _confirmar_atribuicao(item):
         flash(f"Tarefa #{item.id} atribuída a {escape(item.responsavel.nome_uvis)}.", "success")
     else:
         flash(f"Tarefa #{item.id} ficou sem responsável.", "success")
+    return _voltar_quadro(item)
+
+
+@bp.route("/quadro/sprints/nova", methods=["GET", "POST"])
+def nova_sprint():
+    if not service.can_manage_team_board(current_user):
+        abort(403)
+    erro, codigo = None, 200
+    filtros = _filtros_retorno_quadro()
+    if request.method == "POST":
+        form = request.form
+        try:
+            sprint = service.create_team_sprint(current_user, form)
+        except service.ConflictError as exc:
+            erro, codigo = str(exc), 409
+        except ValueError as exc:
+            erro, codigo = str(exc), 422
+        else:
+            flash(f'Sprint “{escape(sprint.nome)}” criada. Escolha os cards no quadro.', "success")
+            return redirect(url_for(".quadro", **{**filtros, "sprint": None}), code=303)
+    else:
+        hoje = current_brazil_date()
+        inicio = hoje - timedelta(days=hoje.weekday())
+        for sprint in service.sprints_planejaveis(hoje):
+            if sprint.inicio < inicio + SprintEquipe.DURACAO and sprint.fim >= inicio:
+                inicio = sprint.fim + timedelta(days=1)
+        form = {"inicio": inicio.isoformat()}
+    return render_template("suporte_interno/nova_sprint.html", form=form, filtros=filtros, erro=erro), codigo
+
+
+@bp.post("/quadro/tarefas/<int:tarefa_id>/sprint")
+def planejar_tarefa(tarefa_id):
+    if not service.can_manage_team_board(current_user):
+        abort(403)
+    _tarefas_visiveis().filter_by(id=tarefa_id).first_or_404()
+    try:
+        item = service.plan_team_task(
+            tarefa_id, current_user, versao=request.form.get("versao"), sprint_id=request.form.get("sprint_id"),
+        )
+    except service.ConflictError as exc:
+        return _quadro(erro=str(exc), codigo=409)
+    except ValueError as exc:
+        return _quadro(erro=str(exc), codigo=422)
+    flash("Tarefa incluída na sprint." if item.sprint_id is not None else "Tarefa retirada da sprint.", "success")
     return _voltar_quadro(item)
 
 

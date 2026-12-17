@@ -225,6 +225,7 @@
 
     const progresso = document.querySelector('[data-sup-progresso]');
     const aviso = document.querySelector('[data-sup-aviso-quadro]');
+    const sprints = document.querySelector('[data-sup-sprints]');
     const atalhos = document.querySelector('[data-sup-pendencias]');
     const contadores = atalhos?.querySelectorAll('[data-sup-contagem-pendencia]') ?? [];
     const dialogApagar = document.querySelector('[data-sup-dialog-apagar]');
@@ -234,6 +235,7 @@
     let timer;
     let consulta = null;
     let saindo = false;
+    let conteudoSprints;
 
     function pausar() {
       clearTimeout(timer);
@@ -257,6 +259,7 @@
       saindo = true;
       quadro.replaceChildren();
       progresso.replaceChildren();
+      sprints?.replaceChildren();
       if (atalhos) atalhos.hidden = true;
       window.location.replace(quadro.dataset.pagina);
     }
@@ -270,6 +273,12 @@
       quadro.innerHTML = dados.colunas;
       progresso.innerHTML = dados.progresso;
       progresso.hidden = !progresso.querySelector('progress');
+      if (sprints && typeof dados.sprints === 'string' && dados.sprints !== conteudoSprints) {
+        const atalho = sprints.contains(foco) ? foco.id : null;
+        sprints.innerHTML = dados.sprints;
+        conteudoSprints = dados.sprints;
+        if (atalho) document.getElementById(atalho)?.focus({preventScroll: true});
+      }
       for (const contador of contadores) {
         const total = dados.pendencias?.[contador.dataset.supContagemPendencia];
         if (Number.isInteger(total) && contador.textContent !== String(total)) {
