@@ -366,10 +366,28 @@
 .sup-quadro-sprint-dados :is(p, span) { color: var(--muted); font-size: .8rem; }
 .sup-quadro-sprint-dados p { white-space: pre-wrap; }
 .sup-quadro-proxima-sprint { margin-top: .25rem; }
+.sup-quadro-proxima-sprint .sup-link { margin-left: .45rem; font-size: inherit; }
+.sup-quadro-sprint-acoes { display: flex; flex-wrap: wrap; gap: .45rem; }
 .sup-quadro-sprint-filtros { display: flex; flex-wrap: wrap; gap: .45rem; margin-top: .85rem; }
 .sup :is(.sup-quadro-sprint-resumo, .sup-quadro-sprint-filtros) .sup-button { padding: .45rem .7rem; font-size: .82rem; }
 .sup .sup-quadro-sprint-filtros .sup-button[aria-current] { background: var(--sky); border-color: var(--brand); }
 .sup-sprint-form { max-width: 44rem; }
+.sup-sprint-selecao { max-width: 54rem; }
+.sup-sprint-card-lista { display: grid; gap: .45rem; max-height: 54vh; overflow-y: auto; padding: .2rem; }
+.sup-sprint-card-opcao {
+  display: flex;
+  align-items: flex-start;
+  gap: .75rem;
+  padding: .65rem .75rem;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  cursor: pointer;
+}
+.sup-sprint-card-opcao:is(:hover, :has(input:checked)) { border-color: var(--brand); background: var(--sky); }
+.sup-sprint-card-opcao input { flex: none; margin-top: .25rem; accent-color: var(--brand); }
+.sup-sprint-card-dados { display: grid; gap: .25rem; min-width: 0; overflow-wrap: anywhere; font-size: .88rem; }
+.sup-sprint-card-meta { display: flex; align-items: center; flex-wrap: wrap; gap: .25rem .65rem; font-size: .78rem; color: var(--muted); }
+.sup-sprint-selecionados { margin-right: auto; }
 
 .sup-quadro-pendencias { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
 .sup .sup-quadro-pendencias .sup-button { min-width: 0; max-width: 100%; padding: .45rem .7rem; font-size: .83rem; text-align: left; overflow-wrap: anywhere; }

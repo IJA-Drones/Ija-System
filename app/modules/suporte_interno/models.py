@@ -17,12 +17,14 @@ class SprintEquipe(db.Model):
     nome = db.Column(db.String(100), nullable=False)
     objetivo = db.Column(db.String(280), nullable=False, default='')
     inicio = db.Column(db.Date, nullable=False)
+    fim = db.Column(db.Date, nullable=False)
+    versao = db.Column(db.Integer, nullable=False, default=1, server_default='1')
 
-    __table_args__ = (db.UniqueConstraint('inicio', name='uq_sprints_equipe_inicio'),)
-
-    @property
-    def fim(self):
-        return self.inicio + self.DURACAO - timedelta(days=1)
+    __mapper_args__ = {'version_id_col': versao}
+    __table_args__ = (
+        db.UniqueConstraint('inicio', name='uq_sprints_equipe_inicio'),
+        db.CheckConstraint('fim >= inicio', name='ck_sprints_equipe_periodo'),
+    )
 
 
 class TarefaEquipe(db.Model):

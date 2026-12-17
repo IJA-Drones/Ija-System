@@ -170,6 +170,36 @@
     });
   }
 
+  const selecaoSprint = document.querySelector('[data-sup-selecao-sprint]');
+  if (selecaoSprint) {
+    const busca = selecaoSprint.querySelector('[data-sup-sprint-busca]');
+    const campo = busca.querySelector('input');
+    const vazio = selecaoSprint.querySelector('[data-sup-sprint-busca-vazia]');
+    const total = selecaoSprint.querySelector('[data-sup-sprint-selecionados]');
+    const confirmar = selecaoSprint.querySelector('button[type="submit"]');
+    const normalizar = texto => texto.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+    const cards = Array.from(selecaoSprint.querySelectorAll('[data-sup-sprint-card]'), opcao => ({
+      opcao, checkbox: opcao.querySelector('input'), texto: normalizar(opcao.textContent),
+    }));
+    busca.hidden = false;
+    campo.addEventListener('input', () => {
+      const termos = normalizar(campo.value).trim().split(/\s+/);
+      let visiveis = 0;
+      for (const { opcao, texto } of cards) {
+        opcao.hidden = !termos.every(termo => texto.includes(termo));
+        if (!opcao.hidden) visiveis++;
+      }
+      vazio.hidden = visiveis !== 0;
+    });
+    function atualizarSelecao() {
+      const selecionados = cards.filter(card => card.checkbox.checked).length;
+      total.textContent = selecionados === 1 ? '1 card selecionado' : selecionados + ' cards selecionados';
+      confirmar.disabled = selecionados === 0;
+    }
+    selecaoSprint.addEventListener('change', atualizarSelecao);
+    atualizarSelecao();
+  }
+
   const quadro = document.querySelector('[data-sup-quadro]');
   if (quadro) {
     const filtros = document.querySelector('.sup-quadro-expandir');
