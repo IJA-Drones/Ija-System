@@ -10,6 +10,7 @@ venv
 /output
 /tmp
 /backups
+/mobile/larvascan-offline
 /*.pdf
 *.db
 *.sqlite

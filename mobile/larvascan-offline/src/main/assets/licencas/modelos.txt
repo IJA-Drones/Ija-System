@@ -1,0 +1,24 @@
+Modelo de pessoas e veículos NanoDet-Plus-m-1.5x 416. Fonte OpenCV Zoo.
+https://github.com/opencv/opencv_zoo/tree/main/models/object_detection_nanodet
+Arquivo object_detection_nanodet_2022nov.onnx, com ajuste local na classe pessoa em 0.9.4. Licença Apache 2.0 incluída em nanodet-LICENSE.txt.
+
+Modelo de rostos YuNet. Fonte OpenCV Zoo.
+https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet
+Arquivo face_detection_yunet_2023mar.onnx, sem alterações de pesos. Licença MIT incluída em yunet-LICENSE.txt.
+OpenCV 4.10.0 para Android. Apache 2.0 em opencv-LICENSE.txt.
+https://github.com/opencv/opencv
+QuickJS Java 0.9.2. Copyright 2021 Square, Inc., Apache 2.0 em opencv-LICENSE.txt.
+https://github.com/cashapp/quickjs-java
+QuickJS. Licença MIT em quickjs-LICENSE.txt.
+https://bellard.org/quickjs/
+
+ZEDEDA ResNet50 Cars, Apache 2.0 (texto em nanodet-LICENSE.txt).
+https://huggingface.co/zededa/resnet50-cars
+Adaptação local para CPU em uint8 e saída adicional para comparar a aparência do veículo.
+Os 196 rótulos seguem as pastas em https://huggingface.co/datasets/zededa/stanford-cars
+
+Open Image Models, detector de placas YOLOv9-T 256.
+https://github.com/ankandrew/open-image-models
+Licença do projeto em open-image-models.txt.
+Fast Plate OCR, CCT XS global v1, MIT em fast-plate-ocr.txt.
+https://github.com/ankandrew/fast-plate-ocr

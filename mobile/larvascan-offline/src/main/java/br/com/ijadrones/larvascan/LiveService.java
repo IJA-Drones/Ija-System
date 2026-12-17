@@ -1,0 +1,323 @@
+package br.com.ijadrones.larvascan;
+
+import android.app.*;
+import android.content.*;
+import android.content.res.Configuration;
+import android.graphics.*;
+import android.hardware.display.*;
+import android.media.Image;
+import android.media.ImageReader;
+import android.media.projection.*;
+import android.os.*;
+import android.provider.Settings;
+import android.util.DisplayMetrics;
+import android.view.*;
+import android.widget.Toast;
+import java.nio.ByteBuffer;
+import java.util.Locale;
+
+/** An explicit, short screen-sharing session. Never writes frames or requests a network connection. */
+public final class LiveService extends Service {
+    static final int SECONDS=60;
+    static final String STOP="br.com.ijadrones.larvascan.STOP";
+    static final String SWITCH="br.com.ijadrones.larvascan.SWITCH";
+    static volatile String lastReport;
+    static volatile boolean running;
+    // Set only by the host's onStop after an explicit camera selection.
+    static volatile boolean cameraRequested;
+    static final int READY=1;
+    private static final String CHANNEL="captura";
+    private static final int NOTICE=41;
+
+    private final Handler main=new Handler(Looper.getMainLooper());
+    private final HandlerThread thread=new HandlerThread("LarvaScan-screen");
+    private Handler worker;
+    private WindowManager windows;
+    private MediaProjection projection;
+    private VirtualDisplay mirror;
+    private ImageReader reader;
+    private ScanView overlay;
+    private AnalysisClient client;
+    private VehicleClient vehicles;
+    private String lastVehicle="";
+    private long vehicleUntil;
+    private final LarvaAlert alert=new LarvaAlert();
+    private boolean sound,fast;
+    private ResultReceiver reply;
+    private boolean firstImage=true;
+    private volatile boolean wantsImage;
+    private final Runnable noFrame=()->end("T03 · O monitor não entregou uma nova imagem da tela.");
+    private final Runnable noCamera=()->end("Tempo para abrir a câmera esgotado.");
+    private Bitmap frame;
+    private int[] pixels;
+    private int mode,waterFilter,frames,valid,marks;
+    private long millis;
+    private volatile boolean stopped;
+    private int width,height;
+    private final MediaProjection.Callback endProjection=new MediaProjection.Callback() {
+        @Override public void onStop() { end("Compartilhamento encerrado"); }
+    };
+    private final BroadcastReceiver sleep=new BroadcastReceiver() {
+        @Override public void onReceive(Context c,Intent i) { end("Tela apagada"); }
+    };
+
+    @Override public IBinder onBind(Intent intent) {return null;}
+    @Override public void onCreate() {
+        super.onCreate();
+        thread.start();
+        worker=new Handler(thread.getLooper());
+        windows=(WindowManager)getSystemService(WINDOW_SERVICE);
+        if(Build.VERSION.SDK_INT>=26) {
+            NotificationChannel ch=new NotificationChannel(CHANNEL,"Teste ao vivo",NotificationManager.IMPORTANCE_LOW);
+            ((NotificationManager)getSystemService(NOTIFICATION_SERVICE)).createNotificationChannel(ch);
+        }
+        IntentFilter filter=new IntentFilter(Intent.ACTION_SCREEN_OFF);
+        if(Build.VERSION.SDK_INT>=33) registerReceiver(sleep,filter,Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(sleep,filter);
+    }
+
+    private Notification notification(String body) {
+        int flags=PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT>=23) flags|=PendingIntent.FLAG_IMMUTABLE;
+        PendingIntent stop=PendingIntent.getService(this,0,new Intent(this,LiveService.class).setAction(STOP),flags);
+        Notification.Builder b=Build.VERSION.SDK_INT>=26?new Notification.Builder(this,CHANNEL):new Notification.Builder(this);
+        if(cameraRequested && client!=null && !Detector.directOnnx(mode)) {
+            PendingIntent change=PendingIntent.getService(this,1,new Intent(this,LiveService.class).setAction(SWITCH),flags);
+            b.addAction(R.drawable.ic_status,mode==Detector.LARVAE?"Usar Água":"Usar Larvas",change);
+        }
+        return b.setSmallIcon(R.drawable.ic_status).setOngoing(true).setOnlyAlertOnce(true)
+            .setContentTitle("LarvaScan  ·  Toque para parar").setContentText(body)
+            .setContentIntent(stop).setCategory(Notification.CATEGORY_SERVICE).build();
+    }
+    @Override public int onStartCommand(Intent intent,int flags,int id) {
+        if(intent==null || STOP.equals(intent.getAction())) {
+            end("Teste interrompido"); return START_NOT_STICKY;
+        }
+        if(SWITCH.equals(intent.getAction())) {
+            if(!running) stopSelf();
+            else if(cameraRequested && client!=null && !Detector.directOnnx(mode)) {
+                mode=mode==Detector.LARVAE?Detector.WATER:Detector.LARVAE;
+                if(overlay!=null) overlay.show(null,null,null);
+                updateNotice("Mudando para "+Detector.TITLES[mode]+"…");
+            }
+            return START_NOT_STICKY;
+        }
+        if(running || stopped) return START_NOT_STICKY;
+        try {
+            reply=intent.getParcelableExtra("reply");
+            Intent token=intent.getParcelableExtra("consent");
+            if(token==null) throw new SecurityException();
+            startForeground(NOTICE,notification("Aguardando a imagem da tela"));
+            MediaProjectionManager manager=(MediaProjectionManager)getSystemService(MEDIA_PROJECTION_SERVICE);
+            projection=manager.getMediaProjection(Activity.RESULT_OK,token);
+            if(projection==null) throw new SecurityException();
+            projection.registerCallback(endProjection,main);
+            mode=intent.getIntExtra("mode",Detector.WATER);
+            sound=intent.getBooleanExtra("sound",true);
+            fast=intent.getBooleanExtra("fast",true);
+            waterFilter=intent.getIntExtra("waterFilter",Detector.BOTH);
+            DisplayMetrics dm=new DisplayMetrics();
+            windows.getDefaultDisplay().getRealMetrics(dm);
+            if(dm.widthPixels<=0 || dm.heightPixels<=0) throw new IllegalStateException();
+            double edge=mode==Detector.CARS?1280.:640.;
+            double area=mode==Detector.CARS?1250000.:125000.;
+            double shrink=Math.min(1.,Math.min(edge/Math.max(dm.widthPixels,dm.heightPixels),
+                    Math.sqrt(area/((double)dm.widthPixels*dm.heightPixels))));
+            width=2*Math.max(1,(int)(dm.widthPixels*shrink/2));
+            height=2*Math.max(1,(int)(dm.heightPixels*shrink/2));
+            reader=ImageReader.newInstance(width,height,PixelFormat.RGBA_8888,3);
+            reader.setOnImageAvailableListener(this::received,worker);
+            mirror=projection.createVirtualDisplay("LarvaScan",width,height,dm.densityDpi,
+                    DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,reader.getSurface(),null,main);
+            if(mirror==null) throw new IllegalStateException();
+            running=true;
+            lastReport=null;
+            main.postDelayed(noFrame,6000);
+        } catch(RuntimeException | LinkageError | OutOfMemoryError e) {
+            end("T02 · Captura indisponível ("+e.getClass().getSimpleName()+")");
+        }
+        return START_NOT_STICKY;
+    }
+
+    private void ready() {
+        if(stopped) return;
+        main.removeCallbacks(noFrame);
+        if(reply!=null) reply.send(READY,Bundle.EMPTY);
+        main.postDelayed(noCamera,30000);
+        waitForCamera();
+    }
+
+    private void waitForCamera() {
+        if(stopped) return;
+        if(!cameraRequested) {
+            main.postDelayed(this::waitForCamera,200);
+            return;
+        }
+        main.removeCallbacks(noCamera);
+        client=new AnalysisClient(this,new AnalysisClient.Callback() {
+            public void result(int job,int at,FrameAnalyzer.Result result) {
+                if(stopped || !cameraRequested) return;
+                if(result.stage!=mode) {sample();return;}
+                report(result.filtered(waterFilter));
+            }
+            public void failure(String reason) {end("I02 · "+reason);}
+        });
+        updateNotice(Detector.TITLES[mode]+" · Aguardando imagem da câmera");
+        try {addOverlay();} catch(RuntimeException | OutOfMemoryError e) {overlay=null;}
+        if(overlay==null) toast("Sem marcações na tela. Veja o resultado ao voltar ao LarvaScan.");
+        main.postDelayed(()->end("Teste concluído"),SECONDS*1000L);
+        main.postDelayed(this::sample,1500);
+    }
+
+    private void addOverlay() {
+        if(Build.VERSION.SDK_INT>=23 && !Settings.canDrawOverlays(this)) return;
+        int type=Build.VERSION.SDK_INT>=26 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY :
+                WindowManager.LayoutParams.TYPE_SYSTEM_ALERT;
+        int flags=WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                |WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN|WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
+        WindowManager.LayoutParams p=new WindowManager.LayoutParams(-1,-1,type,flags,PixelFormat.TRANSLUCENT);
+        p.gravity=Gravity.TOP|Gravity.LEFT;
+        if(Build.VERSION.SDK_INT>=31) p.alpha=.75f;
+        try {
+            ScanView view=new ScanView(this,true);
+            windows.addView(view,p);
+            overlay=view;
+        } catch(RuntimeException denied) { overlay=null; }
+    }
+
+    // Clear annotations and let the compositor draw the next frame before sampling it.
+    private void sample() {
+        if(stopped || !cameraRequested) return;
+        if(overlay!=null) overlay.show(null,null,null);
+        main.postDelayed(()->{
+            if(stopped || !cameraRequested) return;
+            main.postDelayed(noFrame,5000);
+            wantsImage=true;
+        },fast?70:135);
+    }
+
+    // Drain the display continuously. Never feed the initial host screen to the model.
+    private void received(ImageReader source) {
+        if(stopped) return;
+        try (Image image=source.acquireLatestImage()) {
+            if(image==null || stopped) return;
+            if(firstImage) {
+                firstImage=false;
+                main.post(this::ready);
+                return;
+            }
+            if(!wantsImage || !cameraRequested) return;
+            wantsImage=false;
+            if(frame==null) {
+                frame=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);
+                pixels=new int[width*height];
+            }
+            Image.Plane plane=image.getPlanes()[0];
+            readRgba(plane.getBuffer(),plane.getRowStride(),plane.getPixelStride(),width,height,pixels);
+            frame.setPixels(pixels,0,width,0,0,width,height);
+            main.post(()->{
+                if(stopped || !cameraRequested) return;
+                main.removeCallbacks(noFrame);
+                try {
+                    client.submit(frames+1,0,mode,mode==Detector.CARS?VehicleClient.preview(frame):frame,false,false,fast);
+                } catch(RuntimeException | OutOfMemoryError e) {fail(e);}
+            });
+        } catch(RuntimeException | LinkageError | OutOfMemoryError e) {fail(e);}
+    }
+
+    static void readRgba(ByteBuffer raw,int pitch,int step,int w,int h,int[] pixels) {
+        int base=raw.position();
+        for(int y=0,i=0;y<h;y++) {
+            int pos=base+y*pitch;
+            for(int x=0;x<w;x++,pos+=step) {
+                pixels[i++]=0xff000000 | (raw.get(pos)&255)<<16 | (raw.get(pos+1)&255)<<8 | (raw.get(pos+2)&255);
+            }
+        }
+    }
+
+    private void fail(Throwable problem) {
+        main.post(()->end("T04 · Falha na leitura de tela ("+problem.getClass().getSimpleName()+")"));
+    }
+    private void report(FrameAnalyzer.Result result) {
+        if(stopped) return;
+        frames++;
+        if(!result.dark) {
+            valid++; millis+=result.ms;
+            if(!result.boxes.isEmpty()) marks++;
+        }
+        alert.update(result,sound);
+        String label=result.label();
+        if(mode==Detector.CARS && frame!=null) {
+            if(vehicles==null) vehicles=new VehicleClient(this,s->{
+                lastVehicle=s;vehicleUntil=SystemClock.uptimeMillis()+4200;
+            });
+            vehicles.offer(frame,result,"Ao vivo");
+            if(SystemClock.uptimeMillis()<vehicleUntil) label+=" · Última · "+lastVehicle;
+        }
+        if(overlay!=null) overlay.show(null,result,"LarvaScan  ·  "+label);
+        if(frames==1 || frames%3==0) updateNotice(Detector.TITLES[mode]+" · "+label);
+        main.postDelayed(this::sample,fast?150:700);
+    }
+    private void updateNotice(String label) {
+        try {((NotificationManager)getSystemService(NOTIFICATION_SERVICE)).notify(NOTICE,notification(label));}
+        catch(RuntimeException ignored) {}
+    }
+    private void toast(String message) {
+        try {Toast.makeText(this,message,Toast.LENGTH_LONG).show();} catch(RuntimeException ignored) {}
+    }
+    private String summary(String reason) {
+        if(frames==0) return reason+"  ·  Sem quadros analisados";
+        if(valid==0) return "Tela escura. O sistema pode ter ocultado o vídeo da câmera.";
+        return String.format(Locale.ROOT,"%s  ·  %d quadros  ·  %d com marcações  ·  %d ms em média",
+            reason,valid,marks,millis/valid);
+    }
+    @Override public void onConfigurationChanged(Configuration c) {
+        super.onConfigurationChanged(c);
+        if(running && (width>height)!=(c.orientation==Configuration.ORIENTATION_LANDSCAPE)) end("Orientação alterada");
+    }
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if(running && (level==TRIM_MEMORY_RUNNING_CRITICAL || level==TRIM_MEMORY_RUNNING_LOW))
+            end("I03 · Pouca memória. Compartilhamento encerrado.");
+    }
+    private void end(String reason) {
+        if(stopped) return;
+        lastReport=summary(reason);
+        stopCapture();
+        toast(lastReport);
+        stopSelf();
+    }
+    private void stopCapture() {
+        if(stopped) return;
+        stopped=true;running=false;cameraRequested=false;wantsImage=false;
+        alert.close();
+        if(reply!=null) {reply.send(0,Bundle.EMPTY);reply=null;}
+        if(vehicles!=null) {vehicles.close();vehicles=null;}
+        if(client!=null) {client.close();client=null;}
+        main.removeCallbacksAndMessages(null);
+        if(overlay!=null) {
+            try {windows.removeViewImmediate(overlay);} catch(RuntimeException ignored) {}
+            overlay=null;
+        }
+        if(mirror!=null) {
+            try {mirror.release();} catch(RuntimeException ignored) {}
+        }
+        if(projection!=null) {
+            try {projection.unregisterCallback(endProjection);} catch(RuntimeException ignored) {}
+            try {projection.stop();} catch(RuntimeException ignored) {}
+        }
+        worker.removeCallbacksAndMessages(null);
+        worker.post(()->{
+            if(reader!=null) {
+                try {reader.close();} catch(RuntimeException ignored) {}
+            }
+            if(frame!=null) frame.recycle();
+            thread.quitSafely();
+        });
+        stopForeground(true);
+    }
+    @Override public void onDestroy() {
+        if(!stopped) lastReport=summary("Teste encerrado");
+        stopCapture();unregisterReceiver(sleep);super.onDestroy();
+    }
+}
