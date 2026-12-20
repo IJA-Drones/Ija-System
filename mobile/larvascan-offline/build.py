@@ -23,7 +23,7 @@ ANDROID = SDK / "platforms/android-35/android.jar"
 OUT = Path(os.getenv("LS_OUTPUT", ROOT / "build"))
 OUT.mkdir(exist_ok=True,parents=True)
 WITH_OS = os.getenv("LS_OS_CLIPS") == "1"
-DEST = OUT / ("LarvaScan-DJI-0.9.6-OS.apk" if WITH_OS else "LarvaScan-DJI-0.9.6.apk")
+DEST = OUT / ("IJA-Drones-DJI-0.9.15-OS.apk" if WITH_OS else "IJA-Drones-DJI-0.9.15.apk")
 # Allow only the three reviewed, short, silent excerpts in the explicit bench variant.
 CLIPS = {
     "os-5237.mp4": "3dfef8b8e4c6d8adfbbe164e6fc016d1bf2a6312a3035e81aab52511ea772c78",
@@ -82,9 +82,13 @@ def vehicle_assets():
     if hashlib.sha256(brand.read_bytes()).hexdigest() != "9033e31980988f2d73aa5889281206acf7720bffaff2ba30c8e0cfb0ed8615c0":
         raise ValueError("Classificador compacto diferente do avaliado")
     catalog = SRC / "assets/veiculos/catalogo.txt"
+    aerial = SRC / "assets/veiculos/aereo.onnx"
+    if hashlib.sha256(aerial.read_bytes()).hexdigest() != "24974df627b07fdfc5fbbfed448b407dcbf177878192e07f9744071ecb0ca9b2":
+        raise ValueError("Detector aéreo diferente do avaliado")
     if hashlib.sha256(catalog.read_bytes()).hexdigest() != "0281da9f66203d83553629eeaec13a42900bc4b361eab2364537506d70e03d22":
         raise ValueError("Catálogo de veículos diferente do avaliado")
     return {
+        "aereo.onnx": aerial,
         "catalogo.txt": catalog,
         "marca.onnx": brand,
         "placa.onnx": dep("plate256.onnx",
@@ -98,6 +102,12 @@ def vehicle_assets():
 
 def build(tmp):
     vehicles = vehicle_assets()
+    aerial_people = SRC / "assets/pessoas-aereo.onnx"
+    if hashlib.sha256(aerial_people.read_bytes()).hexdigest() != "f25d1f230508f71830dc2ec7b5782a680aa1f1761ad79d7f66840ea837c6015c":
+        raise ValueError("Ajuste aéreo de pessoas diferente do avaliado")
+    vertical_people = SRC / "assets/pessoas-vertical.onnx"
+    if hashlib.sha256(vertical_people.read_bytes()).hexdigest() != "783b7f0db78d0b32255180e39a92b5d9cfa081fc1f0da54138d793d65eb286b3":
+        raise ValueError("Ajuste vertical de pessoas diferente do avaliado")
     faces = dep("rostos.onnx",
         "https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx",
         "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4")
@@ -175,6 +185,8 @@ def build(tmp):
         for name, path in vehicles.items():
             apk.write(path, "assets/veiculos/" + name)
         apk.writestr("assets/pessoas.onnx",trained_people)
+        apk.write(aerial_people, "assets/pessoas-aereo.onnx")
+        apk.write(vertical_people, "assets/pessoas-vertical.onnx")
         apk.write(faces,"assets/rostos.onnx")
         for abi in ["arm64-v8a","armeabi-v7a"]:
             for so in ["libonnxruntime.so","libonnxruntime4j_jni.so"]:
@@ -200,6 +212,8 @@ def build(tmp):
         for name, path in vehicles.items():
             assert apk.read("assets/veiculos/" + name) == path.read_bytes()
         assert apk.read("assets/pessoas.onnx")==trained_people
+        assert apk.read("assets/pessoas-aereo.onnx")==aerial_people.read_bytes()
+        assert apk.read("assets/pessoas-vertical.onnx")==vertical_people.read_bytes()
         assert apk.read("assets/larvas-cv.onnx")==adapted
         assert apk.read("assets/rostos.onnx")==faces.read_bytes()
         for name,key,model in files:

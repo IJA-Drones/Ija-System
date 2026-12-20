@@ -12,6 +12,33 @@ final class VehicleClient implements Closeable {
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final Listener listener;
     interface Listener {void update(String text);}
+    // The secondary worker can finish several frames later. Always show its own
+    // crop, never an annotation attached to a car in the current frame.
+    static final class Reading {
+        final Bitmap crop;
+        final String plate,model,source;
+        final int company;
+        Reading(Bitmap crop,String plate,String model,int company,String source) {
+            this.crop=crop;this.plate=plate;this.model=model;this.company=company;this.source=source;
+        }
+        String title() {return VehicleBook.title(plate,model,company);}
+        String detail() {
+            if(company==VehicleVision.MATCH) return "Placa IJA · "+model;
+            if(company==VehicleVision.POSSIBLE) return "Possível frota IJA";
+            return model.isEmpty()?"Modelo incerto":"Sugestão · "+model;
+        }
+        int priority() {
+            if(!plate.isEmpty()) return 2;
+            return company==VehicleVision.POSSIBLE || !model.isEmpty()?1:0;
+        }
+    }
+    private Reading latest;
+    Reading latest() {return latest;}
+    private final Runnable expire=this::clearReading;
+    private void clearReading() {
+        latest=null;
+        listener.update("");
+    }
     private final Runnable timeout=this::fail;
     private Messenger rpc;
     private Bitmap pending;
@@ -27,6 +54,33 @@ final class VehicleClient implements Closeable {
         double ratio=Math.min(1.,Math.min(640./Math.max(w,h),Math.sqrt(125000./((double)w*h))));
         if(ratio>=1.) return original;
         return Bitmap.createScaledBitmap(original,Math.max(1,(int)(w*ratio)),Math.max(1,(int)(h*ratio)),true);
+    }
+    // The original frame stays available for review and vehicle crops.
+    static final class AerialPreview {
+        private final Paint paint=new Paint(Paint.FILTER_BITMAP_FLAG);
+        private final Rect bounds=new Rect();
+        private Bitmap preview;
+        private Canvas canvas;
+
+        static boolean highResolution() {return Build.VERSION.SDK_INT>=27;}
+        static double captureScale(int w,int h) {
+            return Math.min(1.,highResolution()?AerialPeople.fit(w,h):Aerial.fit(w,h));
+        }
+        Bitmap draw(Bitmap frame) {return draw(frame,false);}
+        Bitmap draw(Bitmap frame,boolean people) {
+            int w=frame.getWidth(),h=frame.getHeight();
+            double ratio=people?captureScale(w,h):Math.min(1.,Aerial.fit(w,h));
+            int width=Math.max(1,(int)Math.round(w*ratio)),height=Math.max(1,(int)Math.round(h*ratio));
+            if(preview==null || preview.isRecycled() || preview.getWidth()!=width || preview.getHeight()!=height) {
+                preview=Bitmap.createBitmap(width,height,Bitmap.Config.RGB_565);
+                canvas=new Canvas(preview);
+                bounds.set(0,0,width,height);
+            } else if(frame.hasAlpha()) {
+                canvas.drawColor(Color.BLACK);
+            }
+            canvas.drawBitmap(frame,null,bounds,paint);
+            return preview;
+        }
     }
     static Rect region(Detector.Box b,int w,int h) {
         float mx=(b.right-b.left)*.05f,my=(b.bottom-b.top)*.05f;
@@ -70,8 +124,9 @@ final class VehicleClient implements Closeable {
     private void send() {
         if(!busy || pending==null || closed) return;
         final int id=ticket;
+        final Bitmap crop=pending;
         Message request=Message.obtain(null,1,id,0);
-        request.getData().putParcelable("crop",pending);
+        request.getData().putParcelable("crop",crop);
         request.replyTo=new Messenger(new Handler(Looper.getMainLooper(),msg->{
             if(closed || id!=ticket || msg.arg1!=id || !busy) return true;
             ui.removeCallbacks(timeout);
@@ -80,10 +135,14 @@ final class VehicleClient implements Closeable {
             if(b.getBoolean("failed")) {fail();return true;}
             String plate=b.getString("plate",""),model=b.getString("model","");
             int company=b.getInt("company",0);
-            if(company==VehicleVision.POSSIBLE || !plate.isEmpty() || !model.isEmpty()) {
-                VehicleBook.add(context,plate,model,company,source);
-                listener.update(VehicleBook.title(plate,model,company));
-            } else listener.update("Sem leitura confiável");
+            VehicleBook.add(context,plate,model,company,source);
+            Reading reading=new Reading(crop,plate,model,company,source);
+            if(latest==null || reading.priority()>=latest.priority()) {
+                latest=reading;
+                ui.removeCallbacks(expire);
+                ui.postDelayed(expire,plate.isEmpty()?3200:5500);
+                listener.update(reading.title());
+            }
             return true;
         }));
         try {rpc.send(request);pending=null;}
@@ -95,7 +154,8 @@ final class VehicleClient implements Closeable {
         listener.update("Leitura indisponível · detecção ativa");
     }
     public void close() {
-        closed=true;ticket++;busy=false;pending=null;
+        closed=true;ticket++;busy=false;pending=null;latest=null;
+        ui.removeCallbacks(expire);
         ui.removeCallbacks(timeout);
         if(connection!=null) try {context.unbindService(connection);} catch(RuntimeException ignored) {}
         connection=null;rpc=null;

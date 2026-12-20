@@ -1,17 +1,259 @@
-# LarvaScan para controles DJI · 0.9.6
+# IJA Drones para controles DJI · 0.9.15
+
+## Tela inicial e reprodução
+
+O APK de teste **IJA-Drones-0.9.15.apk** atualiza o **LarvaScan Carros 0.9.14** sem trocar o identificador Android `br.com.ijadrones.larvascan.carrosteste` nem a chave de teste. O nome exibido no controle passa a ser **IJA Drones**. Essa edição não inclui vídeos internos nem o cadastro da frota. A consulta externa de placas continua desativada.
+
+1. Escolha o que analisar na faixa inferior. A partir de 730 dp de largura, os sete modos ficam visíveis. Abaixo disso, abra **Mais** para ver **Aproximação**, **Água rasa** e **Rostos**.
+2. Confira o modo selecionado e ajuste a análise no alto da tela. Em **Pessoas**, toque em **Vertical** para alternar entre câmera para baixo, **Aéreo** para câmera inclinada e **Leve** para imagens mais próximas.
+3. Toque em **Abrir vídeo** para escolher um arquivo local ou em **Ao vivo** para iniciar a autorização de captura. A foto do drone na tela inicial é ilustrativa. O app não verifica a conexão com o equipamento.
+4. Durante a reprodução, troque o modo na lateral esquerda. Deslize a lista em telas baixas. Toque no vídeo ou no ícone de ampliação junto ao relógio para recolher o cabeçalho e a lista. Os controles de reprodução e as marcações continuam disponíveis. Repita o toque para restaurar a tela.
+5. Use **Ver detecção** para revisar o quadro. A seta no canto superior esquerdo encerra a reprodução e volta à tela inicial.
+
+A interface usa a [logo da IJA Drones](../../app/static/img/logo_ija_drones.png) com a cor branca aplicada pelo Android e a [foto do drone](../../app/static/img/equipamentos/matrice-4.png) já existente no projeto. A ilustração fica oculta durante a reprodução. A versão 0.9.15 mantém os arquivos de IA da 0.9.14.
+
+## Edições de bancada
 
 APK de bancada para Android 5.0 ou posterior, ARM de 32 ou 64 bits. A versão com o sufixo **-OS** contém filmagens reais de serviço e é para uso interno. A detecção, o reconhecimento de placas e a comparação de veículos rodam localmente. O app não pede acesso à internet, câmera, localização ou microfone, não sincroniza com o servidor e não envia comandos ao drone.
 
 ## Teste no monitor
 
-1. Copie o APK para o microSD ou pendrive. No gerenciador de arquivos do controle, abra o arquivo e instale como atualização. A assinatura é a mesma da versão 0.3.
-2. Toque em **Vídeos de OS** e escolha a **OS 5237**. Para filmagens próprias, use **Abrir vídeo**. O modo gravado funciona sem compartilhamento de tela e sem drone.
+1. Copie o APK para o microSD ou pendrive e abra o arquivo no gerenciador do controle. A atualização de uma instalação existente exige o mesmo pacote e a mesma chave de assinatura. Uma edição de teste com pacote separado mantém os próprios registros.
+2. Para filmagens próprias, use **Abrir vídeo**. Somente na edição **-OS**, você também pode tocar em **Vídeos de OS** e escolher a **OS 5237**. O modo gravado funciona sem compartilhamento de tela e sem drone.
 3. Confira se a imagem e o tempo avançam. O player espera a primeira resposta da IA antes de iniciar. Se o primeiro motor falhar, o app tenta uma vez o motor de reserva. Se ambos falharem, confira o aviso e toque em **Tentar IA**. A aba inicial é **Água**.
 4. Na primeira passagem, o azul indica água visível e o amarelo indica possíveis recipientes ou estruturas que acumulam água. Toque em **Água + recipientes** para mostrar cada categoria separadamente. O modelo não classifica o tipo de recipiente ou de corpo d’água.
 5. Ao aproximar a câmera, selecione **Larvas**. A troca preserva a posição do vídeo e a pausa. Nos três trechos internos, a ampliação digital começa aos 5 s. **Ir a 8 s** pausa perto do momento anotado pela equipe. Use **Continuar** ou **Repetir** para conferir o movimento.
 6. Para passar para outra OS ou arquivo local, toque em **Outro vídeo**. O novo arquivo também aguarda a IA.
 
 **Pessoas** e **Rostos** contam detecções por quadro, sem reconhecer identidades. **Água**, **Aproximação**, **Água rasa** e **Larvas** usam como base os modelos apontados por `app/resources/larvascan/models/current.json` na compilação. A versão 0.9.4 aplica os ajustes locais de larvas e pessoas apenas no APK. Na versão 0.9, o motor IJA executa a lógica local de análise de quadros de `detector-worker.js` com um adaptador de imagem OpenCV e QuickJS. A imagem, o ritmo de amostragem e os quadros de referência diferem do navegador. O motor de reserva é o ONNX Runtime com um modelo por vez. As revisões assistidas online ficam fora do APK. As marcações exigem revisão visual e não confirmam foco ou espécie.
+
+## Pessoas com a câmera para baixo · 0.9.14
+
+Abra **Pessoas → Vertical**. Mantenha a câmera voltada para baixo e o enquadramento estável por alguns instantes. O ganho principal vem de comparar o quadro atual com o anterior. O primeiro quadro e os instantes após uma pausa, salto ou mudança brusca de cena podem ter menos marcações. Use **Aéreo** para filmagens inclinadas. Mesmo sem marcações, confira toda a imagem.
+
+Esta edição mantém os mesmos modelos e a mesma resolução da 0.9.13. No modo Vertical, a comparação mede mudanças de brilho em duas regiões pequenas no centro de cada proposta e desconta a variação de fundo. Quando o enquadramento muda pouco, o app tenta compensar deslocamentos de até dois pixels. Um ajuste de contraste pode reposicionar o centro da caixa em até um pixel por eixo. Em áreas com muita textura, como vegetação, o app evita corrigir o deslocamento pelo padrão do fundo e limita a margem das caixas. Quando a câmera está estável, há uma segunda verificação de sobreposição após ajustar a margem de alvos isolados.
+
+### Comparação com a 0.9.13
+
+Um acerto exige IoU ≥ 0,50 com uma anotação ainda disponível, por quadro. A cobertura mede a parcela de aparições encontradas. A precisão mede a parcela de marcações corretas. O mesmo indivíduo pode aparecer em diversos quadros. Os testes temporais usam uma imagem anterior real da mesma sequência para cada quadro avaliado, sem ler os rótulos do anterior. O intervalo lógico de 300 ms ativa o histórico. A frequência real de captura é desconhecida.
+
+| Sequência e uso da amostra | Pares | Aparições | Acertos antes → agora | Cobertura antes → agora | Falsos positivos antes → agora |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| L79090, referência original | 20 | 183 | 70 → 88 | 38,25% → 48,09% | 28 → 26 |
+| L79090, validação | 22 | 208 | 87 → 108 | 41,83% → 51,92% | 25 → 15 |
+| L79090, comparação da 0.9.13 | 24 | 236 | 79 → 102 | 33,47% → 43,22% | 30 → 21 |
+| L79090, nova conferência | 32 | 304 | 109 → 132 | 35,86% → 43,42% | 41 → 21 |
+| L79090, teste final | 16 | 156 | 61 → 64 | 39,10% → 41,03% | 16 → 8 |
+| Praça people_0008, comparação da 0.9.13 | 12 | 453 | 80 → 126 | 17,66% → 27,81% | 93 → 79 |
+| Praça people_0008, nova conferência | 16 | 568 | 103 → 147 | 18,13% → 25,88% | 108 → 83 |
+| Campo ppl_4, ajuste de margem | 13 | 148 | 15 → 26 | 10,14% → 17,57% | 47 → 37 |
+| Campo ppl_4, teste final | 14 | 159 | 11 → 20 | 6,92% → 12,58% | 40 → 30 |
+
+Nos 20 quadros de referência, a precisão passou de 71,43% para 77,19%. Ainda houve 95 omissões. Os totais de falsos positivos caíram, mas em cinco dos vinte quadros o número aumentou. Sem histórico, a mesma amostra manteve 40 acertos e 18 falsos positivos nas duas versões, cobertura de 21,86%. Não houve marcações em oito imagens isoladas sem pessoas anotadas, quatro urbanas e quatro naturais, já conhecidas de testes anteriores.
+
+Somando os 114 pares de L79090, a cobertura passou de 37,35% para 45,45% (406 → 494 acertos em 1.087 aparições). Os falsos positivos caíram de 140 para 91. Em 16 imagens isoladas da praça, as duas versões acertaram 49 de 665 aparições (7,37%) e produziram 96 falsos positivos.
+
+O conjunto original, as validações da 0.9.13 e o primeiro lote de campo orientaram os ajustes. Os dois lotes de teste final foram separados após os ajustes. Nesses 30 pares, a cobertura passou de 22,86% para 26,67% (72 → 84 acertos em 315 aparições) e os falsos positivos caíram de 56 para 38, com aumento em dois quadros. Os lotes novos são de instantes diferentes das mesmas sequências e têm resultados correlacionados. O campo e a praça são vistos de cima, sem ângulo exato informado. Os números não estimam a cobertura em voos da IJA.
+
+### Peso no controle e reprodução
+
+O APK de teste mantém o nome **LarvaScan Carros** e a assinatura da 0.9.13. Ambos ocupam 102.022.589 bytes e têm arquivos de modelos idênticos. O Vertical continua com uma inferência de 1.216 × 688 por amostra, até duas threads de CPU e o mesmo plano de luminância de 836.608 bytes. A compensação lê o plano com um deslocamento e não cria outra imagem. O detector de carros e as consultas externas permanecem como na versão anterior.
+
+Em um teste Java no Mac com 400 medições alternadas por versão sobre as mesmas saídas da IA dos 20 pares de referência, a mediana da comparação e decodificação passou de 0,701 para 0,761 ms. Essa medição exclui a rede neural. O tempo total, a bateria e o aquecimento no DJI RC Pro Enterprise ainda precisam de teste no equipamento.
+
+O [registro por imagem](training/vertical-014.csv) inclui nomes originais, diferença de índices, hashes e contagens das duas versões. Os diretórios são relativos a `.local`. Para reproduzir, use [PeopleAndroidBench](tests/PeopleAndroidBench.java) conforme a seção seguinte, com `-Dpeople.vertical=true` e `-Dpeople.details=true`. Use a pasta `current_dir` para os JPEGs atuais com TXT e a pasta `previous_dir` para os anteriores, renomeados com o mesmo nome dos atuais. As imagens e os rótulos não integram o APK. As [fontes e licenças](src/main/assets/licencas/pessoas-aereo.txt) continuam as mesmas.
+
+## Histórico do modo Vertical · 0.9.13
+
+Ao abrir **Pessoas**, o botão começa em **Vertical**. Para esse modo, aponte a câmera para baixo e mantenha o enquadramento estável por alguns instantes. O app compara uma pequena área em torno de cada possível pessoa com o quadro anterior. O movimento localizado ajuda a confirmar marcações de baixa confiança. Uma pessoa parada pode ser detectada pela imagem atual. Confira também as áreas sem marcação.
+
+Toque no botão para alternar entre **Vertical**, **Aéreo** para imagens inclinadas e **Leve** para menor uso de CPU. A escolha é manual e vale tanto em **Ao vivo** como em **Abrir vídeo**. O app não recebe o ângulo do gimbal. A configuração de Carros é independente e a consulta de placas continua desligada. A edição de teste **LarvaScan Carros** atualiza a 0.9.12 com a mesma assinatura e não inclui vídeos de OS nem dados de frota.
+
+### O que mudou no processamento
+
+O Vertical usa um modelo dedicado a pessoas pequenas com variação de rotação, tamanho e compressão. Mantém uma inferência com até duas threads por quadro analisado e a entrada de 1.216 × 688 pixels. Só o modelo escolhido fica ativo. A nova versão do APK de teste cresceu 2.973.770 bytes. A comparação temporal reutiliza um plano de luminância de 836.608 bytes, cerca de 0,80 MiB. O app não salva esse plano em disco.
+
+O movimento precisa ser mais intenso no centro de uma proposta da IA do que ao redor. O histórico é descartado ao trocar o detector, mudar a geometria, avançar ou voltar no player, receber um quadro escuro ou ultrapassar 1,5 s entre amostras. Quando a variação do quadro inteiro é grande, o app ignora a comparação. As caixas recebem menos margem em aglomerações para reduzir a sobreposição. Os números continuam locais ao quadro e não identificam as pessoas.
+
+### Resultados da câmera vertical
+
+O teste usa o código do app com Robolectric, gráficos nativos e ONNX Runtime 1.20.0 no Mac. Cada acerto exige IoU ≥ 0,50 e uma anotação ainda livre. Cobertura é a parcela das aparições encontradas. Precisão é a parcela das marcações que acertaram. Uma pessoa pode aparecer em vários quadros. Em objetos de poucos pixels, um erro pequeno na posição ou nas dimensões pode gerar uma omissão e um falso positivo ao mesmo tempo.
+
+| Cena | Modo | Acertos | Falsos positivos | Omissões | Precisão | Cobertura |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Estacionamento L79090, 20 quadros originais | Aéreo 0.9.12 | 15 | 26 | 168 | 36,59% | 8,20% |
+| Mesmos 20 | Vertical isolado | 40 | 18 | 143 | 68,97% | 21,86% |
+| Mesmos 20 | Vertical com quadro anterior | 70 | 28 | 113 | 71,43% | 38,25% |
+| Estacionamento L79090, 24 quadros novos | Aéreo 0.9.12 | 18 | 49 | 218 | 26,87% | 7,63% |
+| Mesmos 24 | Vertical isolado | 38 | 16 | 198 | 70,37% | 16,10% |
+| Mesmos 24 | Vertical com quadro anterior | 79 | 30 | 157 | 72,48% | 33,47% |
+| Praça people_0008, 12 quadros novos | Aéreo 0.9.12 | 34 | 91 | 419 | 27,20% | 7,51% |
+| Mesmos 12 | Vertical isolado | 26 | 69 | 427 | 27,37% | 5,74% |
+| Mesmos 12 | Vertical com quadro anterior | 80 | 93 | 373 | 46,24% | 17,66% |
+
+Os 20 quadros originais já eram conhecidos e ajudaram a revisar a margem das caixas e o limiar. Na validação separada de 22 quadros L79090, o Vertical com quadro anterior encontrou 87 de 208 aparições, com 25 falsos positivos. Em 16 imagens isoladas da praça usadas para avaliar a margem, encontrou 49 de 665, com 96 falsos positivos, ante 47 acertos e 139 falsos positivos do Aéreo.
+
+Os 24 e 12 quadros novos ficaram fora do ajuste e são de outros instantes dessas mesmas duas sequências. Nenhum quadro de avaliação entrou no treino. A praça é vista de cima, sem ângulo exato informado. O Vertical perdeu cobertura em imagens isoladas dessa praça. Os resultados dependem muito da cena, da escala e do movimento. A cobertura ainda está longe de 95%.
+
+Cada teste temporal processa o JPEG anterior como uma amostra comum e avalia apenas a imagem seguinte. Os arquivos anteriores não fornecem rótulos à IA. O teste usa 300 ms sintéticos para habilitar o histórico e isola pares consecutivos por tempo. A diferença entre índices varia de 2 a 82 nos 20 pares originais e de 2 a 107 nos 24 novos. Na praça é de 20 índices. A taxa real de captura desses pares não foi confirmada. Os resultados não medem a taxa de detecção em vídeo contínuo no controle.
+
+Nos 20 quadros originais, a mediana de prévia e análise foi 91,78 ms no Aéreo e 87,68 ms no Vertical com histórico, em bancada. Repetindo na ordem inversa, o Vertical levou 88,28 ms e o Aéreo 85,50 ms. Os tempos oscilam entre execuções. O teste exclui aquisição, comunicação entre processos e desenho. O consumo de bateria, aquecimento e latência no DJI RC Pro Enterprise ainda precisam de medição em campo.
+
+### Reprodução e créditos
+
+O treino usa os dois checkpoints da 0.9.12, as fontes anteriores e 53 imagens adicionais do [Small Object Aerial Person Detection Dataset](https://doi.org/10.5281/zenodo.7740081). Os 4.037 recortes de 277 imagens são usados nas duas saídas. O [script de ajuste](training/fit_vertical_people.py) usa a quarta época do ciclo de doze. O treinamento pode variar entre execuções no MPS. A exportação a partir dos dois checkpoints escolhidos reproduz o ONNX conferido por SHA-256 em `build.py`.
+
+Depois do treino do Aéreo descrito abaixo, coloque os novos pares originais em `.local/nadir-external/dev` conforme [vertical-splits.csv](training/vertical-splits.csv) e execute `python training/fit_vertical_people.py .local .local/people-fit`. O modelo gerado fica em `.local/people-fit/pessoas-vertical.onnx` para avaliação separada.
+
+Em [PeopleAndroidBench](tests/PeopleAndroidBench.java), use `-Dpeople.images=/caminho/atuais` para a pasta de imagens e TXT de referência. Passe `-Dpeople.vertical=true` para Vertical e acrescente `-Dpeople.previous=/caminho/anteriores` no teste temporal. Cada JPEG anterior deve ter o mesmo nome do correspondente atual em sua própria pasta. Os manifestos registram os nomes de origem e hashes dos [pares originais](training/vertical-pairs.csv), [novos pares do estacionamento](training/vertical-confirm.csv) e [novos pares da praça](training/vertical-campus.csv). Veja as [licenças](src/main/assets/licencas/pessoas-aereo.txt).
+
+A prévia `build/Pessoas-0.9.13-Vertical.png` mostra o quadro L79090_frame_0103 de Kürşat Kömürcü, [Drone Imagery Object Detection - YOLO](https://doi.org/10.17632/2x835nv2nh.1), 2024, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), redimensionado com as marcações do app. São três acertos em dez aparições.
+
+## Pessoas vistas do drone · 0.9.12
+
+Abra **Pessoas → Aéreo** para usar o detector de pessoas pequenas em **Ao vivo** ou **Abrir vídeo**. O APK de teste mantém o nome **LarvaScan Carros** e a chave da 0.9.11 para permitir atualização. O modo **Leve** continua disponível pelo mesmo botão, inclusive para experimentar em imagens mais próximas. A seleção de Carros é independente.
+
+As caixas turquesa sugerem onde procurar. Os números indicam posições no quadro atual e podem mudar entre quadros. Para examinar um vídeo, pause, toque em **Ver detecção** e escolha a marcação. Use **Ampliar** e **Próxima** para ver uma área com até 4×. Se nada for detectado, use **Ver quadro** para ampliar um ponto manualmente. A ampliação usa a prévia já analisada. Confira visualmente a imagem inteira, inclusive áreas sem marcação. A pontuação de uma caixa mede a resposta do detector e não garante a presença de alguém.
+
+### Custo no controle
+
+O detector usa só as três primeiras escalas da rede Mayaku e duas saídas dedicadas a pessoas, combinadas num único tensor. O app executa uma inferência por quadro analisado com até duas threads de CPU. A entrada do modelo é de 1.216 × 688 pixels. Uma imagem 16:9 ocupa 1.216 × 684 pixels, ante 800 × 450 na versão 0.9.11. Para detectar pessoas pequenas, a rede avalia posições separadas por quatro pixels. O app combina as previsões sobrepostas e limita a influência de grupos de previsões fracas. Mostra até 64 marcações em um quadro. Os modos de Carros e Leve mantêm seus pesos originais. Não há consulta externa ou leitura de placas em Pessoas.
+
+No Android 8.1 ou posterior, a prévia RGB565 circula em memória compartilhada entre o app e o serviço local. Cada processo reutiliza seu bitmap enquanto as dimensões permanecem iguais. Em 16:9, os pixels da prévia ocupam 1.663.488 bytes. Os testes de transporte verificam que a mensagem fica abaixo de 4 KiB, com uma única análise em andamento. A captura ao vivo aproveita a cópia direta de RGBA em telas sem espaçamento extra por linha. O caminho antigo continua disponível para linhas com preenchimento. No Android anterior a 8.1, a captura continua limitada a 800 × 480 e o modelo recebe a prévia ampliada. Se o envio ou o processo da IA falhar, o aplicativo tenta o Leve uma vez com uma imagem menor.
+
+### Avaliação
+
+Um acerto exige interseção sobre união (IoU) de pelo menos 0,50 com uma caixa de referência ainda livre no quadro. Precisão é a fração das marcações do app que acertaram. Cobertura é a fração das anotações que o app encontrou. A mesma pessoa pode aparecer em vários quadros.
+
+| Conjunto | Versão Aéreo | Acertos | Falsos positivos | Omissões | Precisão | Cobertura |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Validação, 118 imagens | 0.9.11 | 268 | 330 | 864 | 44,82% | 23,67% |
+| Validação, 118 imagens | 0.9.12 | 468 | 315 | 664 | 59,77% | 41,34% |
+| Reserva, 84 imagens | 0.9.11 | 148 | 220 | 564 | 40,22% | 20,79% |
+| Reserva, 84 imagens | 0.9.12 | 262 | 209 | 450 | 55,63% | 36,80% |
+
+As 118 imagens de validação orientaram a escolha da resolução, da rede e da regra de combinação. As 84 imagens da reserva ficaram fora dessas decisões. Nenhuma delas entrou no treino. Os quadros podem mostrar os mesmos cenários e pessoas. Os vídeos de estacionamento e de ruas da reserva são os mesmos da validação, em instantes diferentes. Os resultados ficam abaixo da meta de 95% e ainda precisam de validação em voos da IJA.
+
+| Cena na reserva | Imagens | Anotações | Acertos 0.9.11 → 0.9.12 | Falsos positivos 0.9.11 → 0.9.12 | Cobertura 0.9.12 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Estacionamento KIOS a 40 m | 12 | 246 | 77 → 121 | 50 → 49 | 49,19% |
+| Estacionamento KIOS a 60 m | 12 | 185 | 48 → 102 | 72 → 55 | 55,14% |
+| Cidade, sequência L74575 | 20 | 55 | 6 → 9 | 35 → 58 | 16,36% |
+| Cidade, sequência L79090 | 20 | 183 | 13 → 15 | 54 → 26 | 8,20% |
+| Ambiente natural | 20 | 43 | 4 → 15 | 9 → 21 | 34,88% |
+
+A vista quase vertical de L79090 é a maior limitação. A sequência contém pessoas muito pequenas entre carros e elementos do piso. As alturas e os ângulos variam e as anotações podem ser imprecisas. Uma caixa deslocada por poucos pixels pode contar como um falso positivo e uma omissão. O total de falsos positivos caiu, mas houve aumentos em L74575 e em ambientes naturais.
+
+No vídeo 11 do KIOS, a 60 m com câmera fixa e visão oblíqua, foram 64 acertos em 183 caixas (34,97%) e 49 falsos positivos, ante 35 acertos (19,13%) e 36 falsos positivos na 0.9.11. Estes 12 quadros são uma comparação adicional, separada da reserva.
+
+Em Robolectric com gráficos nativos, ONNX Runtime 1.20.0 e Mac, as medianas de preparação da prévia RGB565 e análise nas 118 imagens foram 87,77 ms na versão 0.9.11 e 92,06 ms na 0.9.12. É uma diferença de aproximadamente 5% entre as medições. O teste exclui decodificação, captura de tela, comunicação entre processos e desenho das marcações. Bateria, latência, memória total e aquecimento no RC Pro Enterprise ainda precisam de medição no equipamento.
+
+### Reprodução do ajuste para pessoas
+
+As [fontes e licenças](src/main/assets/licencas/pessoas-aereo.txt) e o [manifesto com hashes](training/people-splits.csv) descrevem os pares JPEG e TXT no formato YOLO com classe 0. Os dados ficam fora do APK e do Git em `.local/<dataset>/<split>/`. Os grupos `dev` e `more` são de treino, `check` é de validação, `hold` é a reserva e `extra` contém 12 imagens do vídeo 11 do KIOS que já serviram para verificar a 0.9.11.
+
+A rede calcula características uma vez e faz duas previsões por posição usando os mesmos dados. O primeiro ajuste usou 6.500 recortes de 335 imagens com 2.982 caixas. O segundo usou essas imagens mais 81 fotos de ambientes naturais, totalizando 7.796 recortes de 416 imagens com 3.077 caixas. Cada treino durou 24 épocas. O exportador verifica a equivalência numérica da saída ONNX com PyTorch. O modelo aéreo para pessoas ocupa 3.200.471 bytes. As versões das dependências estão em [fit_aerial_people.py](training/fit_aerial_people.py).
+
+```sh
+python training/fit_aerial_people.py .local .local/people-fit
+python training/export_aerial_people.py .local/people-fit/initial/head24.pt .local/people-fit/expanded/head24.pt --out .local/people-fit/pessoas-aereo.onnx
+```
+
+A compilação valida o SHA-256 de `src/main/assets/pessoas-aereo.onnx`. Use [PeopleAndroidBench](tests/PeopleAndroidBench.java) com Robolectric API 34, ONNX Runtime de desktop, os recursos e os pesos do APK. Informe a pasta com todos os pares de uma divisão por `-Dpeople.images=/caminho/da/pasta`. Use `-Dpeople.details=true` para obter a contagem por imagem e `-Dpeople.aerialFirst=true` para avaliar o Aéreo antes do Leve. Em Java 17, [PeoplePreviewTest](tests/PeoplePreviewTest.java) usa `--add-opens=java.base/java.io=ALL-UNNAMED` para simular a memória compartilhada.
+
+## Carros vistos de cima · 0.9.10
+
+Abra **Carros** e confira o botão **Aéreo** na barra superior. Este é o modo inicial para **Ao vivo** e **Abrir vídeo**. No teste ao vivo, selecione **Abrir DJI Pilot 2** após autorizar a captura. A camada de marcações deixa os toques passarem. Faça o primeiro teste em solo, com uma gravação ou a imagem da câmera, e confira se o firmware do controle permite a captura e a sobreposição.
+
+Toque em **Aéreo** para alternar para **Leve** se o processamento estiver lento. O Leve mantém o NanoDet da versão anterior, que também atende Pessoas. Na falha do detector aéreo, o app tenta uma vez o Leve no processo de reserva. O controle da velocidade da IA de água e larvas permanece separado.
+
+O [Mayaku Nano Street](https://huggingface.co/enazif/mayaku-n-det-street/tree/98b3641999644e038ab75c5192f46391d1527652) usa uma entrada centralizada de 800 × 480 pixels. O app transfere uma prévia RGB565 de até 768.000 bytes e mantém localmente o quadro para recortar o veículo. O detector usa até duas threads. Agrupa caixas repetidas, descarta fragmentos estreitos nas bordas e mostra até 96 veículos por quadro. Os números indicam posições na imagem atual. Uma vista do teto pode permitir detectar o veículo mesmo que a placa esteja totalmente oculta. A consulta externa continua desligada.
+
+Na versão 0.9.9, o modo Aéreo realça levemente os contornos durante a preparação dos três canais de cor. A imagem exibida e os recortes de leitura permanecem intactos. A pontuação mínima para carros, vans, picapes e caminhões é de 0,45 no interior da imagem e 0,60 quando a caixa chega a até um pixel da borda. Um veículo parcialmente visível pode demorar mais para aparecer.
+
+Em imagens horizontais, o detector mantém uma inferência por amostra. O processo de análise reutiliza os seis tensores de saída do modelo, evitando uma cópia de 2.709.000 bytes por análise. O app reaproveita a prévia de mesmo tamanho depois de cada resposta. Em 800 × 450, isso evita criar um novo bitmap de 720.000 bytes por quadro. Esses valores descrevem alocações e cópias evitadas. O consumo total de memória no controle ainda precisa ser medido.
+
+O arquivo `src/main/assets/veiculos/aereo.onnx` foi exportado de `mayaku-n-det-street.pth` da revisão acima, com `mayaku==3.1.1`, `model.sidecar["canvas_hw"] = [480, 800]` e exportação ONNX FP32. O build confere o SHA-256 do arquivo antes de empacotá-lo. Os créditos e a licença ficam em `src/main/assets/licencas`.
+
+### Recuperação de veículos em grupos · 0.9.10
+
+O modo Aéreo preserva as marcações da 0.9.9 e reavalia propostas de menor confiança da mesma inferência. Para mostrar uma caixa adicional, exige que três previsões do modelo coincidam na posição do veículo. A proposta principal precisa de pontuação de pelo menos 0,35. As duas de apoio precisam atingir 0,30 e 0,20 e ter sobreposição de pelo menos 70% com a principal, medida pela interseção sobre união. A tela mantém a pontuação original.
+
+Também são necessários três veículos de tamanho semelhante com pontuação de pelo menos 0,70 a uma distância de até oito comprimentos de veículo, um deles a até dois comprimentos. As caixas recuperadas não confirmam outras. A regra evita recortes nas bordas, fragmentos dentro de outras caixas e duplicatas. Em cenas com mais de 192 propostas fracas, o app mantém apenas as detecções da regra anterior. A preparação da imagem usa uma tabela de cerca de 20 KiB para evitar repetir as divisões do filtro de nitidez.
+
+Nas 60 imagens da comparação anterior, 56 veículos que a 0.9.8 marcava deixaram de aparecer na 0.9.9, que por sua vez passou a encontrar outros 49. Entre os 11 acertos extras da 0.9.10, sete correspondem a veículos recuperados e quatro são novos em relação às duas versões. Os 69 falsos positivos permaneceram. A revisão da regra também usou outras 48 imagens, nas quais o primeiro ajuste acrescentou quatro falsos positivos. A regra final acrescentou três acertos e nenhum falso positivo nessas 48 imagens.
+
+Para verificar a versão final, reservamos outras 50 imagens do [Songdo Vision v2](https://doi.org/10.5281/zenodo.21728430) com 2.220 carros ou vans e 157 caminhões. Os IDs são distintos das 154 imagens anteriores. A amostra contém dez quadros por faixa de densidade, de 1 a 19, 20 a 38, 39 a 57, 58 a 76 e 77 a 95 alvos. Os critérios de correspondência e o ambiente de teste são os mesmos descritos na seção da 0.9.9.
+
+| Amostra | Versão | Acertos | Falsos positivos | Veículos perdidos | Precisão | Veículos encontrados |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 60 imagens anteriores | 0.9.9 | 2.342 | 69 | 234 | 97,14% | 90,92% |
+| 60 imagens anteriores | 0.9.10 | 2.353 | 69 | 223 | 97,15% | 91,34% |
+| 50 imagens reservadas | 0.9.9 | 2.157 | 79 | 220 | 96,47% | 90,74% |
+| 50 imagens reservadas | 0.9.10 | 2.162 | 79 | 215 | 96,47% | 90,95% |
+
+Em duas rodadas nas 50 imagens reservadas, alternando a ordem das versões, as medianas de preparação e análise no Mac foram de 84,33 e 84,22 ms na 0.9.9 e de 83,67 e 83,63 ms na 0.9.10. A diferença é inferior a 1 ms. Ainda é necessário medir latência, consumo e aquecimento no controle físico.
+
+<details>
+<summary>IDs das 50 imagens reservadas para a 0.9.10</summary>
+
+```text
+00097 00313 00336 00381 00474 00637 00722 00773 00895 00929
+01069 01257 01304 01501 01546 01637 01676 01787 01835 01898
+01964 02022 02099 02132 02171 02218 02247 02410 02446 02692
+02925 03152 03266 03359 03482 03535 03587 03649 03669 03779
+03938 04115 04492 04679 04725 04792 04895 05048 05334 05377
+```
+
+</details>
+
+### Avaliação do modo Aéreo na versão 0.9.9
+
+Após os ajustes, avaliamos as duas versões em 60 imagens reservadas da partição de teste do [Songdo Vision v2](https://doi.org/10.5281/zenodo.21728430), distintas das 30 imagens de desenvolvimento e das 16 da comparação anterior. São 2.409 anotações de carros ou vans e 167 de caminhões. As contagens são por quadro. Cada previsão corresponde a no máximo uma anotação ainda livre, com interseção sobre união de pelo menos 0,50. Ônibus e motos ficam fora da categoria avaliada.
+
+| Versão | Acertos | Falsos positivos | Veículos perdidos | Precisão | Veículos encontrados | Mediana por quadro em duas rodadas |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0.9.8 | 2.349 | 87 | 227 | 96,43% | 91,19% | 85,01 e 85,27 ms |
+| 0.9.9 | 2.342 | 69 | 234 | 97,14% | 90,92% | 86,80 e 86,86 ms |
+
+O ajuste reduziu as marcações sem correspondência em 20,7% e perdeu sete acertos no saldo final. A medição no Mac M1 Pro inclui a preparação da prévia e a análise com ONNX após quatro aquecimentos. A segunda rodada inverteu a ordem das versões. Captura, comunicação entre processos, OCR e desenho ficaram fora da medição. O [modelo foi treinado com imagens de Songdo](https://huggingface.co/enazif/mayaku-n-det-street#training-data-and-credits), e pode haver locais de voo repetidos. O teste não mede desempenho no DJI RC Pro Enterprise ou precisão em filmagens da IJA.
+
+Para repetir, compile `tests/AerialAndroidBench.java` e `tests/AerialBench.java` junto com o app no ambiente de testes do Robolectric, com SDK 34, gráficos nativos, Java 17, ONNX Runtime 1.20.0 para desktop e os assets do detector. Execute a classe `br.com.ijadrones.larvascan.AerialAndroidBench` com JUnit 4 e `-Daerial.images=/caminho/dos/pares`. Coloque no diretório os JPG e TXT YOLO originais do conjunto de teste. O teste reduz as imagens para 1280 × 720 com o Android. A comparação antiga abaixo usa Java2D, que pode produzir pixels e resultados diferentes.
+
+<details>
+<summary>IDs das 60 imagens de avaliação</summary>
+
+```text
+00027 00232 00297 00397 00429 00554 00609 00707 00751 01007
+01126 01237 01273 01319 01620 01658 01691 01818 01948 01993
+02084 02117 02153 02264 02350 02425 02471 02567 02602 02811
+02910 03025 03114 03167 03342 03387 03466 03689 03726 03834
+03993 04031 04100 04324 04365 04461 04509 04630 04699 04745
+04874 04984 05021 05102 05139 05177 05268 05313 05351 05393
+```
+
+</details>
+
+### Comparação de bancada da versão 0.9.8
+
+Foram usadas 16 imagens da partição de teste do [Songdo Vision v2](https://doi.org/10.5281/zenodo.21728430), de Robert Fonod, Haechan Cho, Hwasoo Yeo e Nikolas Geroliminis, sob [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). [Artigo da equipe](https://doi.org/10.1016/j.trc.2025.105205). Os quadros com marcações verticais foram captados por DJI Mavic 3 a 140–150 m. A base Songdo foi usada pelos autores do Mayaku no treinamento. A amostra ajuda a comparar os modos e não estabelece a precisão em voos da IJA.
+
+| Modo | Acertos | Caixas sem correspondência | Veículos perdidos | Mediana da inferência no Mac |
+| --- | ---: | ---: | ---: | ---: |
+| Leve | 0 | 1 | 678 | 22 ms |
+| Aéreo | 599 | 21 | 79 | 85 ms |
+
+Cada caixa conta uma vez com interseção sobre união de pelo menos 0,50. Foram considerados 647 carros ou vans e 31 caminhões. O teste usa uma simulação da captura a 1280 × 720 com redimensionamento bilinear por Java2D. Os tempos medidos após aquecimento no Mac M1 Pro excluem captura, transferência, OCR e desenho. O desempenho no DJI RC Pro Enterprise ainda requer validação.
+
+Para repetir, use Java 17 e ONNX Runtime 1.20.0 para desktop. Compile `tests/AerialBench.java` com `src/main/java` como diretório de fontes. Execute `br.com.ijadrones.larvascan.AerialBench` com o caminho do ONNX, o diretório com os pares JPG/TXT YOLO e a largura da prévia. Use `pessoas.onnx` do APK com 471 e `veiculos/aereo.onnx` com 800. A amostra usa os IDs 00167, 00513, 00842, 01182, 01524, 01859, 02200, 02532, 02871, 03214, 03556, 03894, 04227, 04572, 04912 e 05231.
+
+## Visualização de carros · 0.9.7
+
+- Em **Carros**, os contornos verdes marcam veículos. Os números seguem a posição da esquerda para a direita em cada quadro e podem mudar quando a cena muda. A porcentagem indica a confiança do detector de veículos. Em áreas cheias, o app mostra só o número ou omite a etiqueta para evitar sobreposições.
+- Em **Abrir vídeo → Ver detecção**, toque em um carro ou no número para ampliar o recorte daquele quadro. Use **Anterior** e **Próximo** para percorrer os veículos. **Todos** volta à cena completa. O horário mostrado pertence ao quadro em revisão. A ampliação digital preserva a resolução disponível na amostra.
+- Para inspecionar uma área sem marcação, pause o vídeo e abra **Ver quadro** se o detector não encontrou carros ou **Ver detecção** se há carros marcados. Toque na área livre para ampliar 3×. Toque novamente ou use **Voltar** para retornar. O zoom manual não cria registros de veículos.
+- Em **Ao vivo**, a sobreposição deixa os toques passarem para o aplicativo da câmera. Se o controle permitir a sobreposição, o resultado da leitura aparece junto da miniatura de origem. Em vídeo gravado, a miniatura fica no rodapé. Ela pode mostrar um veículo que já saiu da cena. Uma placa legível permanece por até 5,5 segundos ou até outra placa substituí-la. Uma sugestão de modelo ou uma tentativa sem leitura tem duração de até 3,2 segundos.
+- Apenas o texto das leituras úteis fica em **Registros**. O recorte é temporário e permanece em memória. O APK continua sem permissão de internet e sem consulta externa de placas. O detector pode perder carros pequenos ou vistos de cima. Confirme a leitura na imagem.
 
 ## Cadastro da frota · 0.9.6
 
@@ -29,10 +271,10 @@ O teste `tests/FleetBench.java` usa os pesos do APK e nove fotos externas numera
 
 ## Carros e tela compacta · 0.9.5
 
-Use **Carros → Abrir vídeo** ou **Carros → Ao vivo → Compartilhar tela**. Se o DJI Pilot não abrir pelo seletor, use **Trocar manualmente** e abra a câmera no aplicativo do controle. O teste ao vivo termina em 60 s. No vídeo gravado, toque na imagem para ocultar ou restaurar as barras superiores. No modo compacto há quatro atalhos e o botão **Mais** para Aproximação, Água rasa e Rostos.
+Use **Carros → Abrir vídeo** ou **Carros → Ao vivo → Compartilhar tela**. Se o DJI Pilot 2 não abrir pelo seletor, use **Trocar manualmente** e abra a câmera no aplicativo do controle. O teste ao vivo termina em 60 s. No vídeo gravado, toque na imagem para ocultar ou restaurar as barras superiores. No modo compacto há quatro atalhos e o botão **Mais** para Aproximação, Água rasa e Rostos.
 
 - As caixas verdes marcam automóveis e caminhões. O [NanoDet do OpenCV](https://github.com/opencv/opencv_zoo/tree/main/models/object_detection_nanodet) usa as classes 2 e 7. A categoria caminhão inclui algumas picapes com baú. Em vídeo vertical, quando o quadro inteiro fica sem detecções, o app tenta também a metade central da imagem. Nesse recorte, aceita propostas grandes de caminhão a partir de 0,25. Há falsos positivos, inclusive em telhados.
-- O detector recebe até 125 mil pixels. A etapa de leitura usa um quadro local de até 1.280 pixels no lado maior. Um processo privado recebe apenas um recorte de até 175 mil pixels por vez, com intervalo mínimo de 1,4 s entre envios. Com vários veículos, os recortes se alternam. O texto **Última** corresponde à leitura anterior e pode pertencer a um carro que saiu da cena.
+- O detector Leve recebe até 125 mil pixels. A etapa de leitura usa um quadro local de até 1.280 pixels no lado maior. Um processo privado recebe apenas um recorte de até 175 mil pixels por vez, com intervalo mínimo de 1,4 s entre envios na mesma sessão. Com vários veículos, os recortes se alternam.
 - [Open Image Models](https://github.com/ankandrew/open-image-models) localiza a placa. O [Fast Plate OCR](https://github.com/ankandrew/fast-plate-ocr) sugere sete caracteres no formato brasileiro antigo ou Mercosul. A leitura exige largura de pelo menos 36 pixels, altura de 10 e verificação das pontuações. Uma foto de cima pode não mostrar a placa. **Placa IJA** significa que o texto lido coincidiu com o cadastro local. **Possível IJA** indica semelhança de aparência na ausência de uma leitura válida. Uma placa diferente bloqueia a associação visual.
 - **Toyota Hilux** vem do cadastro informado pela equipe. Para outros veículos, [ResNet50 Cars](https://huggingface.co/zededa/resnet50-cars) sugere uma das 196 categorias do Stanford Cars quando a pontuação é suficiente. O catálogo não cobre toda a frota brasileira. Modelos fora dele podem ser confundidos com outros.
 - **Carros → Registros** guarda até 60 sugestões de texto na área privada do app, com origem e horário. O app evita repetir a mesma placa por um minuto. Sem placa, agrupa sugestões iguais nesse intervalo. Isso não fornece contagem de veículos únicos. Toque em uma linha para corrigir ou apagar, ou em **Limpar tudo**. A captura e as imagens dos veículos não são gravadas pelo app.
@@ -169,15 +411,15 @@ O teste com 144 quadros locais de áreas e 27 recortes de larvas inclui imagens 
 | T01 ou T02 | O serviço de captura não iniciou ou o sistema recusou o compartilhamento. |
 | T03 ou T04 | A tela não entregou imagem no prazo ou falhou a leitura. |
 
-Se o vídeo falhar, abra o mesmo arquivo no player do CrystalSky e anote o código exibido no LarvaScan. Um MP4 H.264 em 720p ajuda a testar a compatibilidade de formato. O suporte a MOV, vídeos H.265 e arquivos 4K depende dos codecs e recursos disponíveis no monitor. Se o app for interrompido, na próxima abertura poderá indicar a última etapa registrada. Esse indicador local não contém o nome do arquivo nem imagens e não estabelece a causa do encerramento.
+Se o vídeo falhar, abra o mesmo arquivo no player do CrystalSky e anote o código exibido no IJA Drones. Um MP4 H.264 em 720p ajuda a testar a compatibilidade de formato. O suporte a MOV, vídeos H.265 e arquivos 4K depende dos codecs e recursos disponíveis no monitor. Se o app for interrompido, na próxima abertura poderá indicar a última etapa registrada. Esse indicador local não contém o nome do arquivo nem imagens e não estabelece a causa do encerramento.
 
-O player usa MediaPlayer e TextureView. O processo privado de análise só é iniciado ao ativar a IA. Processa uma imagem por vez e limita a amostra a 125 mil pixels. Se a IA está ocupada, a próxima análise usa a imagem mais recente. O intervalo mínimo entre inícios é de 100 ms no Rápido e 700 ms no Detalhado. A interface mostra em miniatura a imagem que produziu a caixa quando o vídeo já avançou 400 ms no Rápido ou 900 ms no Detalhado. Desconexões, falta de resposta e avisos de pouca memória desativam a análise. O Android ainda pode encerrar o aplicativo.
+O player usa MediaPlayer e TextureView. O processo privado de análise só é iniciado ao ativar a IA. Processa uma imagem por vez, com prévias de até 836.608 pixels em Pessoas → Aéreo, 384 mil em Carros → Aéreo e 125 mil nos demais modos. Se a IA está ocupada, a próxima análise usa a imagem mais recente. O intervalo mínimo entre inícios é de 100 ms no Rápido e 700 ms no Detalhado. A interface mostra em miniatura a imagem que produziu a caixa quando o vídeo já avançou 400 ms no Rápido ou 900 ms no Detalhado. Desconexões, falta de resposta e avisos de pouca memória desativam a análise. O Android ainda pode encerrar o aplicativo.
 
 ## Captura ao vivo
 
-Em solo, toque em **Ao vivo → Compartilhar tela** e autorize o Android. O LarvaScan permanece aberto até receber a primeira imagem. Ao aparecer **Captura pronta**, escolha **Abrir DJI Pilot**, **Abrir DJI GO 4** ou **Trocar manualmente**. A autorização por si só não minimiza o app. Há 30 s para abrir a câmera. A imagem inicial do LarvaScan é descartada.
+Em solo, toque em **Ao vivo → Compartilhar tela** e autorize o Android. O IJA Drones permanece aberto até receber a primeira imagem. Ao aparecer **Captura pronta**, escolha **Abrir DJI Pilot 2**, **Abrir DJI GO 4** ou **Trocar manualmente**. A autorização por si só não minimiza o app. Há 30 s para abrir a câmera. A imagem inicial do IJA Drones é descartada.
 
-A análise começa quando o LarvaScan passa para segundo plano após a escolha. Ela dura até 60 s. Caso a notificação ofereça a ação **Usar Larvas** ou **Usar Água**, é possível trocar a etapa nela. Volte ao LarvaScan ou toque no corpo da notificação para parar. A captura pode incluir toda a tela e notificações. Evite abrir dados particulares. As imagens não são gravadas pelo LarvaScan. A captura, a sobreposição e as notificações dependem do firmware e ainda exigem teste no CrystalSky. Não use o protótipo para pilotagem.
+A análise começa quando o IJA Drones passa para segundo plano após a escolha. Ela dura até 60 s. Caso a notificação ofereça a ação **Usar Larvas** ou **Usar Água**, é possível trocar a etapa nela. Volte ao IJA Drones ou toque no corpo da notificação para parar. A captura pode incluir toda a tela e notificações. Evite abrir dados particulares. As imagens não são gravadas pelo IJA Drones. A captura, a sobreposição e as notificações dependem do firmware e ainda exigem teste no CrystalSky. Não use o protótipo para pilotagem.
 
 ## Compilação e testes
 

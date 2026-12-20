@@ -39,10 +39,9 @@ public final class LiveService extends Service {
     private ScanView overlay;
     private AnalysisClient client;
     private VehicleClient vehicles;
-    private String lastVehicle="";
-    private long vehicleUntil;
+    private String carCount="";
     private final LarvaAlert alert=new LarvaAlert();
-    private boolean sound,fast;
+    private boolean sound,fast,aerial,vertical;
     private ResultReceiver reply;
     private boolean firstImage=true;
     private volatile boolean wantsImage;
@@ -86,7 +85,7 @@ public final class LiveService extends Service {
             b.addAction(R.drawable.ic_status,mode==Detector.LARVAE?"Usar Água":"Usar Larvas",change);
         }
         return b.setSmallIcon(R.drawable.ic_status).setOngoing(true).setOnlyAlertOnce(true)
-            .setContentTitle("LarvaScan  ·  Toque para parar").setContentText(body)
+            .setContentTitle("IJA Drones  ·  Toque para parar").setContentText(body)
             .setContentIntent(stop).setCategory(Notification.CATEGORY_SERVICE).build();
     }
     @Override public int onStartCommand(Intent intent,int flags,int id) {
@@ -113,6 +112,8 @@ public final class LiveService extends Service {
             if(projection==null) throw new SecurityException();
             projection.registerCallback(endProjection,main);
             mode=intent.getIntExtra("mode",Detector.WATER);
+            aerial=Detector.nano(mode) && intent.getBooleanExtra("aerial",true);
+            vertical=mode==Detector.PEOPLE && aerial && intent.getBooleanExtra("vertical",false);
             sound=intent.getBooleanExtra("sound",true);
             fast=intent.getBooleanExtra("fast",true);
             waterFilter=intent.getIntExtra("waterFilter",Detector.BOTH);
@@ -123,11 +124,14 @@ public final class LiveService extends Service {
             double area=mode==Detector.CARS?1250000.:125000.;
             double shrink=Math.min(1.,Math.min(edge/Math.max(dm.widthPixels,dm.heightPixels),
                     Math.sqrt(area/((double)dm.widthPixels*dm.heightPixels))));
+            // People need the detector resolution only. No second full-size crop or OCR.
+            if(mode==Detector.PEOPLE && aerial)
+                shrink=VehicleClient.AerialPreview.captureScale(dm.widthPixels,dm.heightPixels);
             width=2*Math.max(1,(int)(dm.widthPixels*shrink/2));
             height=2*Math.max(1,(int)(dm.heightPixels*shrink/2));
             reader=ImageReader.newInstance(width,height,PixelFormat.RGBA_8888,3);
             reader.setOnImageAvailableListener(this::received,worker);
-            mirror=projection.createVirtualDisplay("LarvaScan",width,height,dm.densityDpi,
+            mirror=projection.createVirtualDisplay("IJA Drones",width,height,dm.densityDpi,
                     DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,reader.getSurface(),null,main);
             if(mirror==null) throw new IllegalStateException();
             running=true;
@@ -158,13 +162,17 @@ public final class LiveService extends Service {
             public void result(int job,int at,FrameAnalyzer.Result result) {
                 if(stopped || !cameraRequested) return;
                 if(result.stage!=mode) {sample();return;}
+                if(aerial && client.backup()) {
+                    aerial=false;vertical=false;
+                    toast("Detector aéreo indisponível. Usando Leve.");
+                }
                 report(result.filtered(waterFilter));
             }
             public void failure(String reason) {end("I02 · "+reason);}
         });
         updateNotice(Detector.TITLES[mode]+" · Aguardando imagem da câmera");
         try {addOverlay();} catch(RuntimeException | OutOfMemoryError e) {overlay=null;}
-        if(overlay==null) toast("Sem marcações na tela. Veja o resultado ao voltar ao LarvaScan.");
+        if(overlay==null) toast("Sem marcações na tela. Volte ao app IJA Drones para ver o resultado.");
         main.postDelayed(()->end("Teste concluído"),SECONDS*1000L);
         main.postDelayed(this::sample,1500);
     }
@@ -208,21 +216,33 @@ public final class LiveService extends Service {
             }
             if(!wantsImage || !cameraRequested) return;
             wantsImage=false;
-            if(frame==null) {
-                frame=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);
-                pixels=new int[width*height];
-            }
+            if(frame==null) frame=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);
             Image.Plane plane=image.getPlanes()[0];
-            readRgba(plane.getBuffer(),plane.getRowStride(),plane.getPixelStride(),width,height,pixels);
-            frame.setPixels(pixels,0,width,0,0,width,height);
+            ByteBuffer buffer=plane.getBuffer();
+            if(mode!=Detector.PEOPLE || !aerial ||
+                    !copyPackedRgba(buffer,plane.getRowStride(),plane.getPixelStride(),frame)) {
+                if(pixels==null) pixels=new int[width*height];
+                readRgba(buffer,plane.getRowStride(),plane.getPixelStride(),width,height,pixels);
+                frame.setPixels(pixels,0,width,0,0,width,height);
+            }
             main.post(()->{
                 if(stopped || !cameraRequested) return;
                 main.removeCallbacks(noFrame);
                 try {
-                    client.submit(frames+1,0,mode,mode==Detector.CARS?VehicleClient.preview(frame):frame,false,false,fast);
+                    client.submit(frames+1,0,mode,frame,false,false,fast,aerial,vertical);
                 } catch(RuntimeException | OutOfMemoryError e) {fail(e);}
             });
         } catch(RuntimeException | LinkageError | OutOfMemoryError e) {fail(e);}
+    }
+
+    // A packed RGBA display plane already has the native ARGB_8888 byte layout.
+    // Avoid a full int[] and three Java buffer accesses per pixel when possible.
+    static boolean copyPackedRgba(ByteBuffer raw,int pitch,int step,Bitmap target) {
+        if(step!=4 || pitch!=target.getRowBytes() || raw.remaining()<target.getByteCount()
+                || target.getConfig()!=Bitmap.Config.ARGB_8888) return false;
+        target.setHasAlpha(false);
+        target.copyPixelsFromBuffer(raw);
+        return true;
     }
 
     static void readRgba(ByteBuffer raw,int pitch,int step,int w,int h,int[] pixels) {
@@ -248,14 +268,22 @@ public final class LiveService extends Service {
         alert.update(result,sound);
         String label=result.label();
         if(mode==Detector.CARS && frame!=null) {
+            label=(aerial?"Aéreo · ":"Leve · ")+label;
+            carCount=label;
             if(vehicles==null) vehicles=new VehicleClient(this,s->{
-                lastVehicle=s;vehicleUntil=SystemClock.uptimeMillis()+4200;
+                if(stopped || !cameraRequested) return;
+                if(overlay!=null) overlay.reading(vehicles.latest());
+                updateNotice(s.isEmpty()?carCount:"Recorte · "+s+" · "+carCount);
             });
+            if(overlay!=null) overlay.show(null,result,label);
             vehicles.offer(frame,result,"Ao vivo");
-            if(SystemClock.uptimeMillis()<vehicleUntil) label+=" · Última · "+lastVehicle;
+            if(vehicles.latest()!=null) label="Recorte · "+vehicles.latest().title()+" · "+label;
+        } else {
+            if(mode==Detector.PEOPLE) label=(vertical?"Vertical · ":aerial?"Aéreo · ":"Leve · ")+label;
+            if(overlay!=null) overlay.show(null,result,"IJA Drones  ·  "+label);
+            label=Detector.TITLES[mode]+" · "+label;
         }
-        if(overlay!=null) overlay.show(null,result,"LarvaScan  ·  "+label);
-        if(frames==1 || frames%3==0) updateNotice(Detector.TITLES[mode]+" · "+label);
+        if(frames==1 || frames%3==0) updateNotice(label);
         main.postDelayed(this::sample,fast?150:700);
     }
     private void updateNotice(String label) {

@@ -3,7 +3,6 @@ package br.com.ijadrones.larvascan;
 import android.app.*;
 import android.content.*;
 import android.text.InputType;
-import android.view.*;
 import android.widget.*;
 import java.text.SimpleDateFormat;
 import java.util.*;
@@ -20,9 +19,10 @@ final class VehicleBook {
         catch(JSONException ex) {return new JSONArray();}
     }
     static String title(String plate,String model,int company) {
-        if(company==VehicleVision.MATCH) return "Placa IJA · "+model+" · "+plate;
+        if(company==VehicleVision.MATCH) return plate+" · Placa IJA · "+model;
         if(company==VehicleVision.POSSIBLE) return "Possível frota IJA · sem placa legível";
-        return (model.isEmpty()?"Modelo incerto":model+"?")+" · "+(plate.isEmpty()?"Sem leitura":plate);
+        String label=plate.isEmpty()?"Placa ilegível":plate;
+        return model.isEmpty()?label:label+" · Sugestão · "+model;
     }
     private static void save(Context context,JSONArray records) {
         prefs(context).edit().putString("recent",records.toString()).apply();
@@ -80,7 +80,8 @@ final class VehicleBook {
         for(int i=0;i<list.length();i++) {
             JSONObject ob=list.optJSONObject(i);
             String plate=ob.optString("plate"),model=ob.optString("model");
-            String text=ob.optBoolean("manual")?"Revisado · "+model+" · "+plate:title(plate,model,ob.optInt("company"));
+            String text=ob.optBoolean("manual")?(plate.isEmpty()?"":plate+" · ")+"Revisado"+(model.isEmpty()?"":" · "+model)
+                    :title(plate,model,ob.optInt("company"));
             rows[i]=text+"\n"+fmt.format(new Date(ob.optLong("time")))+"  ·  "+ob.optString("source");
         }
         AlertDialog.Builder ui=new AlertDialog.Builder(a).setTitle("Veículos · últimas "+rows.length+" anotações")

@@ -12,7 +12,11 @@ public class AnalysisService extends Service {
     private final HandlerThread thread=new HandlerThread("LarvaScan-inference",android.os.Process.THREAD_PRIORITY_BACKGROUND);
     private Handler worker;
     private FrameAnalyzer analyzer;
+    private int lastGeneration;
+    private boolean lastRecorded;
     private Messenger receiver;
+    // Only the inference thread reads or recycles this destination.
+    private Bitmap peoplePreview;
 
     @Override public void onCreate() {
         super.onCreate();
@@ -22,6 +26,26 @@ public class AnalysisService extends Service {
     }
     @Override public IBinder onBind(Intent intent) {return receiver.getBinder();}
 
+    private void releasePreview() {
+        if(peoplePreview!=null) {peoplePreview.recycle();peoplePreview=null;}
+    }
+
+    @SuppressWarnings("deprecation")
+    Bitmap readInput(Message request) throws Exception {
+        Bundle data=request.getData();
+        if(request.what!=2 && request.arg2==Detector.PEOPLE && VehicleClient.AerialPreview.highResolution()
+                && data.containsKey(PeopleFrameBuffer.KEY)) {
+            Bitmap frame=PeopleFrameBuffer.read(data,peoplePreview);
+            if(frame!=peoplePreview) {
+                releasePreview();
+                peoplePreview=frame;
+            }
+            return frame;
+        }
+        releasePreview();
+        return request.what==2?ModelCheck.frame(getAssets(),request.arg2):data.getParcelable("bitmap");
+    }
+
     private boolean infer(Message request) {
         if(request.replyTo==null) return true;
         Message result=Message.obtain(null,1,request.arg1,request.arg2);
@@ -29,19 +53,27 @@ public class AnalysisService extends Service {
         try {
             int stage=request.arg2;
             Bundle source=request.getData();
-            if(request.what==2) input=ModelCheck.frame(getAssets(),stage);
-            else input=source.getParcelable("bitmap");
+            input=readInput(request);
             if(input==null) throw new IllegalArgumentException("Imagem indisponível");
             if(analyzer==null) analyzer=new FrameAnalyzer(getAssets());
+            boolean recorded=source.getBoolean("recorded");
+            int generation=source.getInt("generation");
+            // Live tickets advance on every sample. In a recording they change
+            // on seeks and playback transitions, including short forward seeks.
+            if(recorded!=lastRecorded || (recorded && generation!=lastGeneration))
+                analyzer.resetMotion();
+            lastRecorded=recorded;
+            lastGeneration=generation;
             boolean primary=!(this instanceof BackupService) && !Detector.directOnnx(stage);
             result.setData(encode(primary ?
-                analyzer.system(input,stage,source.getInt("at"),source.getInt("generation"),
-                    request.what==2 || source.getBoolean("detail"),source.getBoolean("recorded"),source.getBoolean("fast",true)) :
-                analyzer.analyze(input,stage)));
+                analyzer.system(input,stage,source.getInt("at"),generation,
+                    request.what==2 || source.getBoolean("detail"),recorded,source.getBoolean("fast",true)) :
+                analyzer.analyze(input,stage,source.getBoolean("aerial",true),source.getBoolean("vertical"),
+                    recorded?source.getInt("at"):SystemClock.elapsedRealtime())));
         } catch(Exception | LinkageError | OutOfMemoryError error) {
             result.getData().putString("error",FrameAnalyzer.explain(error));
         } finally {
-            if(input!=null) input.recycle();
+            if(input!=null && input!=peoplePreview) input.recycle();
         }
         try {request.replyTo.send(result);} catch(RemoteException ignored) {}
         return true;
@@ -62,10 +94,12 @@ public class AnalysisService extends Service {
     static FrameAnalyzer.Result decode(Bundle data,int stage) {
         List<Detector.Box> boxes=new ArrayList<>();
         float[] raw=data.getFloatArray("boxes");
-        if(raw==null || raw.length%6!=0 || raw.length>24*6) throw new IllegalArgumentException();
+        int limit=stage==Detector.CARS?Aerial.LIMIT:stage==Detector.PEOPLE?Aerial.PEOPLE_LIMIT:24;
+        if(raw==null || raw.length%6!=0 || raw.length>limit*6) throw new IllegalArgumentException();
         for(int i=0;i<raw.length;i+=6) {
             int k=(int)raw[i];
-            if(k<0 || k>=Detector.LABELS.length) throw new IllegalArgumentException();
+            if(k<0 || k>=Detector.LABELS.length || (stage==Detector.PEOPLE && k!=Detector.PERSON_BOX))
+                throw new IllegalArgumentException();
             boxes.add(new Detector.Box(k,raw[i+1],raw[i+2],raw[i+3],raw[i+4],raw[i+5]));
         }
         return new FrameAnalyzer.Result(boxes,data.getLong("ms"),data.getBoolean("dark"),stage);
@@ -73,6 +107,7 @@ public class AnalysisService extends Service {
     @Override public void onDestroy() {
         worker.removeCallbacksAndMessages(null);
         worker.post(()->{
+            releasePreview();
             if(analyzer!=null) analyzer.close();
             thread.quitSafely();
         });

@@ -16,9 +16,11 @@ final class AnalysisClient implements Closeable {
     private final Handler ui=new Handler(Looper.getMainLooper());
     private Messenger remote;
     private ServiceConnection connection;
-    private boolean closed,backup,waiting,checking,detail,recorded,fast;
+    private boolean closed,backup,waiting,checking,detail,recorded,fast,aerial,vertical;
     private int ticket,time,stage,serial;
     private Bitmap input;
+    private VehicleClient.AerialPreview preview;
+    private PeopleFrameBuffer shared;
     private String firstProblem;
     private final Runnable timeout=()->fail("I05 · Tempo de resposta esgotado.");
 
@@ -26,15 +28,38 @@ final class AnalysisClient implements Closeable {
         this.context=context;this.callback=callback;
     }
     boolean backup() {return backup;}
-    void submit(int id,int position,int stage,Bitmap image,boolean detail,boolean recorded,boolean fast) {
-        if(image==null) throw new IllegalArgumentException("Quadro vazio");
-        queue(id,position,stage,image,detail,recorded,fast);
+    void submit(int id,int position,int stage,Bitmap image,boolean detail,boolean recorded,boolean fast,boolean overhead) {
+        submit(id,position,stage,image,detail,recorded,fast,overhead,false);
     }
-    void checkModel(int id,int stage,boolean fast) {queue(id,0,stage,null,true,true,fast);}
-    private void queue(int id,int at,int type,Bitmap image,boolean full,boolean file,boolean quick) {
+    void submit(int id,int position,int stage,Bitmap image,boolean detail,boolean recorded,boolean fast,
+                boolean overhead,boolean straightDown) {
+        if(image==null) throw new IllegalArgumentException("Quadro vazio");
+        queue(id,position,stage,image,detail,recorded,fast,overhead,straightDown);
+    }
+    void checkModel(int id,int stage,boolean fast) {queue(id,0,stage,null,true,true,fast,false,false);}
+    private void queue(int id,int at,int type,Bitmap image,boolean full,boolean file,boolean quick,boolean overhead,boolean straightDown) {
         if(closed || waiting) return;
-        ticket=id;time=at;stage=type;input=image;checking=image==null;
-        detail=full;recorded=file;fast=quick;waiting=true;
+        aerial=!backup && Detector.nano(type) && overhead;
+        vertical=aerial && type==Detector.PEOPLE && straightDown;
+        ticket=id;time=at;stage=type;checking=image==null;
+        detail=full;recorded=file;fast=quick;
+        if(shared!=null && (!aerial || type!=Detector.PEOPLE || checking)) releaseShared();
+        // Do not overwrite a preview until the worker (including any retry)
+        // has replied. The original image stays with the player or live view.
+        if(aerial && image!=null) {
+            try {
+                if(preview==null) preview=new VehicleClient.AerialPreview();
+                image=preview.draw(image,type==Detector.PEOPLE);
+            } catch(RuntimeException | LinkageError | OutOfMemoryError error) {
+                input=image;waiting=true;
+                fail("I08 · Falha ao preparar a prévia aérea.");
+                return;
+            }
+        } else {
+            preview=null;
+            if(Detector.nano(type) && image!=null) image=VehicleClient.preview(image);
+        }
+        input=image;waiting=true;
         attempt();
     }
     private void attempt() {
@@ -63,11 +88,19 @@ final class AnalysisClient implements Closeable {
         Message m=Message.obtain(null,checking?2:1,ticket,stage);
         m.replyTo=new Messenger(new Handler(Looper.getMainLooper(),r->reply(request,r)));
         Bundle data=m.getData();
-        if(!checking) data.putParcelable("bitmap",input);
         data.putInt("at",time);data.putInt("generation",ticket);
         data.putBoolean("fast",fast);data.putBoolean("detail",detail);data.putBoolean("recorded",recorded);
-        try {remote.send(m);}
-        catch(RemoteException | RuntimeException | OutOfMemoryError e) {fail("I08 · Falha no envio do quadro.");}
+        data.putBoolean("aerial",aerial && !backup);
+        data.putBoolean("vertical",vertical && !backup);
+        try {
+            if(!checking && aerial && !backup && stage==Detector.PEOPLE && VehicleClient.AerialPreview.highResolution()) {
+                if(shared==null) shared=new PeopleFrameBuffer();
+                shared.write(input,data);
+            } else if(!checking) data.putParcelable("bitmap",input);
+            remote.send(m);
+        } catch(RemoteException | android.system.ErrnoException | RuntimeException | LinkageError | OutOfMemoryError e) {
+            fail("I08 · Falha no envio do quadro.");
+        }
     }
     public void onServiceDisconnected(ComponentName name) {
         if(!waiting) {disconnect();return;}
@@ -88,9 +121,19 @@ final class AnalysisClient implements Closeable {
     private void fail(String reason) {
         if(closed) return;
         disconnect();
-        if(!backup && waiting && !Detector.directOnnx(stage)) {
+        if(!backup && waiting && (!Detector.directOnnx(stage) || aerial)) {
             backup=true;
             firstProblem=reason;
+            // A failed send can itself be due to Binder pressure. Retry with
+            // the smaller preview used by the light detector.
+            if(aerial && input!=null) {
+                try {input=VehicleClient.preview(input);preview=null;}
+                catch(RuntimeException | OutOfMemoryError e) {
+                    close();
+                    callback.failure(reason+" Reserva · Falha ao reduzir a imagem.");
+                    return;
+                }
+            }
             attempt();
             return;
         }
@@ -99,14 +142,18 @@ final class AnalysisClient implements Closeable {
     }
     private void disconnect() {
         ui.removeCallbacks(timeout);
+        releaseShared();
         serial++;
         ServiceConnection old=connection;
         connection=null;remote=null;
         if(old!=null) try {context.unbindService(old);} catch(RuntimeException ignored) {}
     }
+    private void releaseShared() {
+        if(shared!=null) {shared.close();shared=null;}
+    }
     @Override public void close() {
         if(closed) return;
-        closed=true;input=null;waiting=false;
+        closed=true;input=null;preview=null;waiting=false;
         disconnect();
     }
 }

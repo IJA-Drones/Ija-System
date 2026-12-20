@@ -11,27 +11,64 @@ import android.provider.Settings;
 import android.view.*;
 import android.widget.*;
 import java.util.Locale;
+import static br.com.ijadrones.larvascan.ScanStyle.*;
 
 public final class MainActivity extends Activity {
     private static final int VIDEO=11, LIVE=12;
-    private static final int BG=0xff0a202a,INK=0xffedf8f9,MINT=0xff65ebc1,MUTED=0xffadc4ca,PANEL=0xff173742;
     private static final long FAST_GAP=100, DETAIL_GAP=700;
-    private boolean fast=true,framePending;
+    private boolean fast=true,framePending,aerial=true;
+    private enum PeopleMode {
+        VERTICAL("Vertical"), AERIAL("Aéreo"), LIGHT("Leve");
+        final String label;
+        PeopleMode(String label) {this.label=label;}
+    }
+    private PeopleMode peopleMode=PeopleMode.VERTICAL;
     private Button strategy,extra;
-    private boolean tight,expanded;
-    private LinearLayout header,modeRow;
+    private boolean tight,expanded,inPlayer,revealMode;
+    private int dockIndex;
+    private LinearLayout root,header,brand,modeRow,files;
+    private ScrollView rail;
+    private TextView current,title,local,version;
+    private Button back,fullscreen,live;
     private void expand(boolean state) {
         expanded=state;
-        int visibility=expanded?View.GONE:View.VISIBLE;
-        header.setVisibility(visibility);modeRow.setVisibility(visibility);
-        if(video!=null) video.setContentDescription(expanded?"Mostrar controles":"Ampliar vídeo");
+        header.setVisibility(state?View.GONE:View.VISIBLE);
+        rail.setVisibility(inPlayer && !state?View.VISIBLE:View.GONE);
+        String label=state?"Mostrar controles":"Ampliar vídeo";
+        fullscreen.setContentDescription(label);
+        icon(fullscreen,state?R.drawable.ic_collapse:R.drawable.ic_expand,20,false);
+        fullscreen.setCompoundDrawablePadding(0);
+        if(video!=null) video.setContentDescription(label);
     }
     private VehicleClient vehicles;
-    private String lastVehicle="";
-    private long vehicleUntil;
+    private ImageView vehicleThumb;
+    private String carCount="";
+    private boolean sentVehicleFrame;
     private void releaseVehicles() {
         if(vehicles!=null) vehicles.close();
-        vehicles=null;lastVehicle="";vehicleUntil=0;
+        vehicles=null;
+        if(vehicleThumb!=null) {
+            vehicleThumb.setImageDrawable(null);
+            vehicleThumb.setVisibility(View.GONE);
+        }
+        carCount="";
+    }
+    private void vehicleUpdate(String text) {
+        VehicleClient.Reading item=vehicles.latest();
+        if(item==null) vehicleThumb.setImageDrawable(null);
+        else vehicleThumb.setImageBitmap(item.crop);
+        vehicleThumb.setVisibility(item==null?View.GONE:View.VISIBLE);
+        if(item!=null) showReading(item);
+        else message(text.isEmpty()?carCount:text);
+    }
+    private void showReading(VehicleClient.Reading item) {
+        message(item.title()+"\nRecorte · "+item.source+"    /    "+carCount);
+    }
+    private void resetReviewPosition() {
+        if(!Detector.nano(mode)) return;
+        if(mode==Detector.CARS) releaseVehicles();
+        clearDetection();
+        message(Detector.TITLES[mode]);
     }
     private void chooseExtra() {
         int[] options={Detector.NEAR,Detector.SHALLOW,Detector.FACES};
@@ -66,8 +103,8 @@ public final class MainActivity extends Activity {
     private final Runnable resample=this::sample;
     private long switchingUntil;
     private SeekBar seek;
-    private LinearLayout transport, welcome;
-    private FrameLayout canvas;
+    private LinearLayout transport;
+    private FrameLayout canvas,welcome;
     private boolean playing,ready,resumed,loading,autoPlay;
     private int mode,position,duration,processed;
     private int generation,sourceId;
@@ -86,41 +123,84 @@ public final class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        getWindow().setStatusBarColor(BG);
-        getWindow().setNavigationBarColor(BG);
         int sw=getResources().getConfiguration().screenWidthDp;
         int sh=getResources().getConfiguration().screenHeightDp;
-        tight=sw<730 || sh<435 || (sw<=1024 && getResources().getDisplayMetrics().density>=1.5f);
-        boolean compact=tight;
-        LinearLayout root=new LinearLayout(this);
+        tight=sw<730 || sh<390;
+        root=new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        int pad=dp(tight?6:12);
-        root.setBackgroundColor(BG);root.setPadding(pad,dp(tight?0:4),pad,dp(tight?1:6));
+        int pad=dp(tight?8:16);
+        root.setBackgroundColor(BG);
+        root.setPadding(pad,0,pad,0);
         setContentView(root);
-        LinearLayout bar=row();header=bar;
-        root.addView(bar,full(tight?40:50));
-        ImageView logo=new ImageView(this);
-        logo.setImageResource(R.drawable.ic_launcher);
-        if(!tight) bar.addView(logo,new LinearLayout.LayoutParams(dp(36),dp(36)));
-        TextView name=text("LarvaScan",compact?17:21,INK,true);
-        name.setPadding(dp(6),0,0,0);
-        if(tight) {name.setSingleLine();name.setText(sw>=640?"LarvaScan":"");name.setEllipsize(android.text.TextUtils.TruncateAt.END);}
-        bar.addView(name,weight(tight?38:42));
-        if(!tight && sw>=790) {
-            TextView offline=text("LOCAL   /   0.9.6   ",11,MINT,true);
-            bar.addView(offline);
+        hasClips=hasOsClips();
+        buildHeader();
+        buildHome(sw);
+        buildPlayback();
+        showPlayer(false);
+        select(Detector.WATER);
+        String previous=getPreferences(0).getString("active",null);
+        if(previous!=null) {
+            message("Última sessão interrompida em "+previous+". A IA começa desligada.");
+            mark(null);
         }
-        strategy=button("Rápido",true,v->{
+        handleOpen(getIntent());
+    }
+
+    private void buildHeader() {
+        header=row();
+        root.addView(header,full(tight?50:68));
+        brand=row();
+        ImageView logo=new ImageView(this);
+        logo.setImageResource(R.drawable.ic_status);
+        brand.addView(logo,new LinearLayout.LayoutParams(dp(tight?36:51),dp(tight?40:56)));
+        TextView name=text("IJA Drones",tight?18:23,INK,true);
+        name.setSingleLine();
+        name.setPadding(dp(tight?6:10),0,0,0);
+        brand.addView(name);
+        header.addView(brand,weight(tight?46:62));
+        back=iconButton("Voltar ao início",R.drawable.ic_back,v->{
+            reset();
+            select(mode);
+        });
+        header.addView(back,new LinearLayout.LayoutParams(dp(42),dp(42)));
+        current=text("",tight?14:18,INK,true);
+        current.setSingleLine();
+        current.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        current.setPadding(dp(10),0,0,0);
+        header.addView(current,weight(44));
+        local=text("IA embarcada",13,MINT,true);
+        GradientDrawable dot=surface(local,MINT,0,4);
+        dot.setBounds(0,0,dp(7),dp(7));
+        local.setCompoundDrawables(dot,null,null,null);
+        local.setCompoundDrawablePadding(dp(7));
+        local.setPadding(0,0,dp(12),0);
+        header.addView(local);
+        strategy=button("Rápido",false,v->{
+            if(Detector.nano(mode)) {
+                if(mode==Detector.PEOPLE) {
+                    PeopleMode[] modes=PeopleMode.values();
+                    peopleMode=modes[(peopleMode.ordinal()+1)%modes.length];
+                } else aerial=!aerial;
+                if(ready && enabled) {
+                    invalidateAnalysis();
+                    releaseAnalyzer();
+                }
+                averageLatency=0;
+                updateStrategy();
+                message(!useAerial()?"Leve · Menor uso de processamento":useVertical()?
+                        "Vertical · Câmera apontada para baixo":mode==Detector.PEOPLE?
+                        "Aéreo · Para imagens inclinadas":"Aéreo · Para carros vistos de cima");
+                if(ready && enabled) sample();
+                return;
+            }
             fast=!fast;
-            strategy.setText(fast?"Rápido":"Detalhado");
-            paint(strategy,fast);
+            updateStrategy();
             averageLatency=0;
             message(fast?"Rápido · Só o modelo selecionado":"Detalhado · Análise completa da IJA");
             if(ready && enabled) {invalidateAnalysis();sample();}
         });
-        strategy.setTextSize(compact?12:14);
-        strategy.setPadding(dp(8),0,dp(8),0);
-        bar.addView(strategy,gap());
+
+        header.addView(strategy,gap());
         sound=getPreferences(0).getBoolean("sound",true);
         soundButton=button(sound?"Som ligado":"Sem som",sound,v->{
             sound=!sound;
@@ -129,83 +209,195 @@ public final class MainActivity extends Activity {
             getPreferences(0).edit().putBoolean("sound",sound).apply();
             if(!sound) alert.close();
         });
-        bar.addView(soundButton,gap());
+        header.addView(soundButton,gap());
         filter=button("Filtro",false,v->{
             if(mode==Detector.CARS) {pause();VehicleBook.show(this);}
             else chooseFilter();
         });
-        filter.setTextSize(compact?12:14);
-        filter.setPadding(dp(9),0,dp(9),0);
-        bar.addView(filter,gap());
-        hasClips=hasOsClips();
-        choose=button("Outro vídeo",false,v->{if(hasClips) pickClip();else pickVideo();});
-        choose.setVisibility(View.GONE);bar.addView(choose,gap());
-        Button live=button("Ao vivo",false,v->liveDialog());
-        bar.addView(live,gap());
-        if(compact) for(Button b:new Button[]{live,soundButton,choose,filter}) {
-            b.setTextSize(12);b.setPadding(dp(5),0,dp(5),0);
-        }
 
-        LinearLayout chips=row();modeRow=chips;
-        root.addView(chips,full(tight?39:44));
-        if(!tight && sw>=795) chips.addView(text("MODELO    ",11,MUTED,true));
-        for(int index=0;index<Detector.DISPLAY_ORDER.length;index++) {
-            final int i=Detector.DISPLAY_ORDER[index];
-            if(tight && (i==Detector.NEAR || i==Detector.SHALLOW || i==Detector.FACES)) continue;
-            final int k=i;
-            stages[i]=button(Detector.TITLES[i],false,v->select(k));
-            stages[i].setTextSize(sw<510?12:14);
-            stages[i].setSingleLine();
-            stages[i].setPadding(0,0,0,0);
-            LinearLayout.LayoutParams p=weight(37);
-            p.weight=tight?1:i==1?1.5f:i==2?1.2f:1;
-            p.rightMargin=dp(tight?4:index==stages.length-1?0:5);
-            stageStyle(stages[i]);
-            chips.addView(stages[i],p);
+        header.addView(filter,gap());
+        choose=button("Outro vídeo",false,v->{if(hasClips) pickClip();else pickVideo();});
+        header.addView(choose,gap());
+        if(!tight) icon(choose,R.drawable.ic_folder,18,false);
+        for(Button b:new Button[]{strategy,soundButton,filter,choose}) {
+            b.setTextSize(tight?12:14);
+            b.setPadding(dp(tight?7:13),0,dp(tight?7:13),0);
         }
-        if(tight) {
-            extra=button("Mais ▾",false,v->chooseExtra());
-            extra.setTextSize(12);extra.setSingleLine();extra.setPadding(0,0,0,0);stageStyle(extra);
-            LinearLayout.LayoutParams ep=weight(37);ep.weight=1.25f;chips.addView(extra,ep);
-        }
+    }
+
+    private void buildHome(int sw) {
+        LinearLayout middle=row();
+        root.addView(middle,new LinearLayout.LayoutParams(-1,0,1));
+        rail=new ScrollView(this);
+        rail.setFillViewport(true);
+        rail.setScrollBarStyle(View.SCROLLBARS_OUTSIDE_OVERLAY);
+        rail.setPadding(0,0,dp(4),0);
+        // Keep the selected mode in view when a very short screen needs scrolling.
+        rail.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+            if(b-t==ob-ot && !revealMode) return;
+            revealMode=false;
+            Button active=stages[mode]!=null?stages[mode]:extra;
+            rail.scrollTo(0,Math.max(0,active.getBottom()-v.getHeight()));
+        });
+        LinearLayout.LayoutParams side=new LinearLayout.LayoutParams(dp(tight?118:154),-1);
+        side.rightMargin=dp(tight?6:10);
+        middle.addView(rail,side);
         canvas=new FrameLayout(this);
-        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,0,1);
-        p.topMargin=dp(tight?1:5);p.bottomMargin=dp(tight?1:4);root.addView(canvas,p);
-        canvas.setBackgroundColor(0xff06141b);
-        welcome=new LinearLayout(this);welcome.setOrientation(LinearLayout.VERTICAL);
-        welcome.setGravity(Gravity.CENTER);
-        TextView title=text("Filmagens do drone",compact?17:22,INK,true);
-        welcome.addView(title);
-        detail=text("",compact?12:15,MUTED,false);
-        detail.setGravity(Gravity.CENTER);detail.setPadding(0,dp(4),0,dp(12));
-        welcome.addView(detail);
-        LinearLayout files=row();
-        files.addView(button("Abrir vídeo",true,v->pickVideo()),new LinearLayout.LayoutParams(-2,dp(42)));
-        if(hasClips) files.addView(button("Vídeos de OS",false,v->pickClip()),gap());
-        if(hasClips) files.addView(button("Testar IA",false,v->{
-            if(modelCheck!=null) modelCheck.close();
-            modelCheck=new ModelCheck(this,fast);
-            modelCheck.open();
-        }),gap());
-        if(tight) for(int i=0;i<files.getChildCount();i++) {
-            Button b=(Button)files.getChildAt(i);
-            b.setTextSize(13);b.setPadding(dp(9),0,dp(9),0);
+        canvas.setBackgroundColor(0xff050c13);
+        middle.addView(canvas,new LinearLayout.LayoutParams(0,-1,1));
+        welcome=new FrameLayout(this);
+        welcome.setBackground(surface(welcome,0xff101e2c,0,tight?12:18));
+        welcome.setClipToOutline(true);
+        welcome.addView(new SurveyBackdrop(this),new FrameLayout.LayoutParams(-1,-1));
+        TextView kicker=text("MODO SELECIONADO",12,MINT,true);
+        ScrollView scroll=new ScrollView(this) {
+            @Override protected void onMeasure(int width,int height) {
+                int space=MeasureSpec.getSize(height);
+                // Keep both sources within one tap even with Android's system bars visible.
+                kicker.setVisibility(!tight && space>=dp(204)?VISIBLE:GONE);
+                detail.setVisibility(space>=dp(tight?130:175)?VISIBLE:GONE);
+                super.onMeasure(width,height);
+            }
+        };
+        scroll.setFillViewport(true);
+        LinearLayout intro=new LinearLayout(this);
+        intro.setOrientation(LinearLayout.VERTICAL);
+        intro.setGravity(Gravity.CENTER_VERTICAL);
+        int inset=dp(tight?14:30);
+        intro.setPadding(inset,dp(5),0,dp(5));
+        kicker.setLetterSpacing(.13f);
+        icon(kicker,R.drawable.ic_target,17,false);
+        intro.addView(kicker);
+        title=text("",tight?23:sw>=900?39:32,INK,true);
+        title.setLetterSpacing(-.025f);
+        title.setPadding(0,dp(tight?0:6),0,0);
+        intro.addView(title);
+        detail=text("",tight?13:16,0xffc5d7e5,false);
+        detail.setLineSpacing(dp(2),1);
+        detail.setPadding(0,dp(tight?3:7),0,dp(tight?10:22));
+        intro.addView(detail);
+        files=row();
+        live=button("Ao vivo",true,v->liveDialog());
+        Button open=button("Abrir vídeo",false,v->pickVideo());
+        for(Button b:new Button[]{live,open}) {
+            LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(-2,dp(tight?42:52));
+            if(b==open) size.leftMargin=dp(tight?7:12);
+            files.addView(b,size);
+            sourceStyle(b,b==live);
         }
-        welcome.addView(files);
+        intro.addView(files);
+        if(hasClips) {
+            LinearLayout internal=row();
+            internal.setPadding(0,dp(7),0,0);
+            internal.addView(button("Vídeos de OS",false,v->pickClip()),new LinearLayout.LayoutParams(-2,dp(42)));
+            internal.addView(button("Testar IA",false,v->{
+                if(modelCheck!=null) modelCheck.close();
+                modelCheck=new ModelCheck(this,fast);
+                modelCheck.open();
+            }),gap());
+            intro.addView(internal);
+        }
+        scroll.addView(intro,new ScrollView.LayoutParams(-1,-2));
+        welcome.addView(scroll,new FrameLayout.LayoutParams(dp((int)(sw*.49f)),-1));
         canvas.addView(welcome,new FrameLayout.LayoutParams(-1,-1));
 
-        transport=row();root.addView(transport,full(tight?39:42));
+        modeRow=row();
+        for(int i:Detector.DISPLAY_ORDER) {
+            if(sw<730 && (i==Detector.NEAR || i==Detector.SHALLOW || i==Detector.FACES)) continue;
+            stages[i]=button(Detector.TITLES[i],false,v->select(i));
+            stages[i].setTag(i);
+            modeRow.addView(stages[i]);
+        }
+        if(sw<730) {
+            extra=button("Mais ▾",false,v->chooseExtra());
+            extra.setTag(-1);
+            modeRow.addView(extra);
+        }
+        dockIndex=root.getChildCount();
+        dockModes(false);
+    }
+
+    private void sourceStyle(Button b,boolean camera) {
+        paint(b,camera);
+        b.setTextSize(tight?14:16);
+        int pad=dp(tight?13:21);
+        b.setPadding(pad,0,pad,0);
+        icon(b,camera?R.drawable.ic_live:R.drawable.ic_folder,tight?18:21,false);
+    }
+
+    // Only move the controls. The TextureView must remain attached throughout playback.
+    private void dockModes(boolean side) {
+        if(modeRow.getParent()!=null) ((ViewGroup)modeRow.getParent()).removeView(modeRow);
+        modeRow.setOrientation(side?LinearLayout.VERTICAL:LinearLayout.HORIZONTAL);
+        int spacing=dp(tight?5:8);
+        for(int i=0;i<modeRow.getChildCount();i++) {
+            Button b=(Button)modeRow.getChildAt(i);
+            int stage=(int)b.getTag();
+            ScanStyle.mode(b,stage,side,tight);
+            LinearLayout.LayoutParams p=side?new LinearLayout.LayoutParams(-1,dp(38),1):weight(tight?44:76);
+            if(!side && stage==Detector.NEAR) p.weight=1.18f;
+            if(!side && b==extra) p.weight=1.25f;
+            if(i>0) {
+                if(side) p.topMargin=dp(4); else p.leftMargin=spacing;
+            }
+            b.setLayoutParams(p);
+        }
+        if(side) {
+            revealMode=true;
+            rail.addView(modeRow,new ScrollView.LayoutParams(-1,-2));
+        } else {
+            LinearLayout.LayoutParams strip=full(tight?44:76);
+            strip.topMargin=dp(tight?7:12);
+            root.addView(modeRow,dockIndex,strip);
+        }
+    }
+
+    private void showPlayer(boolean show) {
+        if(inPlayer!=show) {
+            inPlayer=show;
+            dockModes(show);
+            ((ViewGroup)live.getParent()).removeView(live);
+            if(show) {
+                paint(live,false);
+                live.setTextSize(tight?12:14);
+                int pad=dp(tight?7:12);
+                live.setPadding(pad,0,pad,0);
+                if(tight) live.setCompoundDrawables(null,null,null,null);
+                else icon(live,R.drawable.ic_live,18,false);
+                header.addView(live,gap());
+            } else {
+                sourceStyle(live,true);
+                files.addView(live,0,new LinearLayout.LayoutParams(-2,dp(tight?42:52)));
+            }
+        }
+        int home=show?View.GONE:View.VISIBLE;
+        int player=show?View.VISIBLE:View.GONE;
+        header.setLayoutParams(full(tight?50:show?52:68));
+        brand.setVisibility(home);
+        local.setVisibility(tight?View.GONE:home);
+        welcome.setVisibility(home);
+        version.setVisibility(home);
+        current.setVisibility(player);
+        back.setVisibility(player);
+        choose.setVisibility(player);
+        if(!show) transport.setVisibility(View.GONE);
+        expand(false);
+    }
+
+    private void buildPlayback() {
+        transport=row();root.addView(transport,full(tight?46:48));
         speedButton=button("1×",false,v->chooseSpeed());
+        speedButton.setContentDescription("Velocidade do vídeo 1×");
         speedButton.setPadding(0,0,0,0);
         toggle=button("Pausar",false,v->{
             if(playing) pause();
             else if(ready) {
-                if(position>=duration) invalidateAnalysis();
+                if(position>=duration) {invalidateAnalysis();resetReviewPosition();}
                 play();
             }
         });
         toggle.setPadding(0,0,0,0);
-        transport.addView(toggle,new LinearLayout.LayoutParams(dp(tight?74:88),dp(38)));
+        transport.addView(toggle,new LinearLayout.LayoutParams(dp(tight?73:99),dp(tight?40:44)));
         ai=button("Ligar IA",false,v->{
             if(!initialized) {beginAnalysis();return;}
             enabled=!enabled;
@@ -220,7 +412,7 @@ public final class MainActivity extends Activity {
             }
         });
         ai.setPadding(0,0,0,0);
-        LinearLayout.LayoutParams ap=new LinearLayout.LayoutParams(dp(tight?82:104),dp(38));
+        LinearLayout.LayoutParams ap=new LinearLayout.LayoutParams(dp(tight?80:108),dp(tight?40:44));
         ap.leftMargin=dp(6);transport.addView(ai,ap);
         reference=button("Ir a 8 s",false,v->{
             if(!ready) return;
@@ -230,23 +422,31 @@ public final class MainActivity extends Activity {
             if(!ready) return;
             invalidateAnalysis();
             toggle.setText("Continuar");
+            resetReviewPosition();
             video.seek(8000);
             if(!enabled) message("Ponto de referência da OS. Selecione Larvas e toque em Ligar IA.");
         });
         reference.setPadding(dp(6),0,dp(6),0);
         reference.setVisibility(View.GONE);
         transport.addView(reference,gap());
-        LinearLayout.LayoutParams speedSize=new LinearLayout.LayoutParams(dp(tight?53:64),dp(38));
+        LinearLayout.LayoutParams speedSize=new LinearLayout.LayoutParams(dp(tight?53:68),dp(tight?40:44));
         speedSize.leftMargin=dp(5);transport.addView(speedButton,speedSize);
         seek=new SeekBar(this);
+        seek.setContentDescription("Posição no vídeo");
         seek.setProgressTintList(android.content.res.ColorStateList.valueOf(MINT));
         seek.setThumbTintList(android.content.res.ColorStateList.valueOf(MINT));
         transport.addView(seek,weight(42));
         if(tight) for(Button b:new Button[]{toggle,ai,reference}) {b.setTextSize(12);b.setSingleLine();}
-        time=text("",tight?11:13,MUTED,true);transport.addView(time);
+        time=text("",tight?11:13,INK,true);
+        time.setSingleLine();
+        transport.addView(time);
+        fullscreen=iconButton("Ampliar vídeo",R.drawable.ic_expand,v->expand(!expanded));
+        LinearLayout.LayoutParams zoom=new LinearLayout.LayoutParams(dp(44),dp(42));
+        zoom.leftMargin=dp(tight?5:12);
+        transport.addView(fullscreen,zoom);
         transport.setVisibility(View.GONE);
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            public void onStartTrackingTouch(SeekBar s) {scrubbing=true;pause();invalidateAnalysis();}
+            public void onStartTrackingTouch(SeekBar s) {scrubbing=true;pause();invalidateAnalysis();resetReviewPosition();}
             public void onProgressChanged(SeekBar s,int value,boolean user) {
                 if(user) time.setText(clock(value)+" / "+clock(duration));
             }
@@ -259,21 +459,30 @@ public final class MainActivity extends Activity {
                 }
             }
         });
-        status=text("",compact?11:14,MUTED,false);
+        status=text("",tight?12:14,MUTED,false);
+        icon(status,R.drawable.ic_info,tight?14:16,false);
         LinearLayout foot=row();
-        status.setMaxLines(2);status.setEllipsize(android.text.TextUtils.TruncateAt.END);foot.addView(status,weight(tight?35:40));
+        vehicleThumb=new ImageView(this);
+        vehicleThumb.setVisibility(View.GONE);
+        vehicleThumb.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        vehicleThumb.setPadding(0,0,dp(6),0);
+        vehicleThumb.setContentDescription("Recorte analisado");
+        foot.addView(vehicleThumb,new LinearLayout.LayoutParams(dp(tight?58:74),dp(tight?34:40)));
+        status.setMaxLines(2);
+        status.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        status.setOnClickListener(v->{
+            if(status.getLineCount()>0 && status.getLayout().getEllipsisCount(status.getLineCount()-1)>0)
+                new AlertDialog.Builder(this).setMessage(status.getText()).setPositiveButton("Fechar",null).show();
+        });
+        foot.addView(status,weight(tight?35:42));
+        version=text("v0.9.15",tight?11:12,MUTED,false);
+        version.setPadding(dp(8),0,0,0);
+        foot.addView(version);
         review=button("Ver detecção",true,v->reviewFrame());
         if(tight) {review.setTextSize(12);review.setPadding(dp(6),0,dp(6),0);}
         review.setVisibility(View.GONE);
         foot.addView(review,gap());
-        root.addView(foot,full(tight?36:42));
-        select(Detector.WATER);
-        String previous=getPreferences(0).getString("active",null);
-        if(previous!=null) {
-            message("Última sessão interrompida em "+previous+". A IA começa desligada.");
-            mark(null);
-        }
-        handleOpen(getIntent());
+        root.addView(foot,full(tight?38:46));
     }
 
     private void mark(String phase) {
@@ -305,6 +514,7 @@ public final class MainActivity extends Activity {
     }
     private void applyRate(float speed) {
         speedButton.setText(rateIndex==SYNC?"Quadros":rateIndex==AUTO?"Auto":SPEED_LABELS[rateIndex]);
+        speedButton.setContentDescription("Velocidade do vídeo "+speedButton.getText());
         speedButton.setTextSize(rateIndex==SYNC?12:14);
         if(speed!=currentRate) {
             currentRate=speed;
@@ -320,11 +530,59 @@ public final class MainActivity extends Activity {
             }).setNegativeButton("Cancelar",null).show();
     }
 
+    private boolean useAerial() {
+        return mode==Detector.PEOPLE?peopleMode!=PeopleMode.LIGHT:mode==Detector.CARS && aerial;
+    }
+    private boolean useVertical() {
+        return mode==Detector.PEOPLE && peopleMode==PeopleMode.VERTICAL;
+    }
+    private void updateStrategy() {
+        boolean selectable=Detector.nano(mode);
+        strategy.setVisibility(selectable || !Detector.directOnnx(mode)?View.VISIBLE:View.GONE);
+        strategy.setText(mode==Detector.PEOPLE?peopleMode.label:
+                selectable?(aerial?"Aéreo":"Leve"):(fast?"Rápido":"Detalhado"));
+        strategy.setContentDescription("Alternar análise. Modo atual "+strategy.getText());
+        if(!tight) icon(strategy,selectable || !fast?R.drawable.ic_switch_mode:R.drawable.ic_bolt,18,false);
+        current.setText(Detector.TITLES[mode]);
+        updateGuide();
+    }
+
+    private void updateGuide() {
+        title.setText(Detector.TITLES[mode]);
+        String guide;
+        switch(mode) {
+            case Detector.WATER:
+                if(waterFilter==Detector.BOTH) {
+                    title.setText("Água e recipientes");
+                    guide="Água visível em azul.\nPossíveis recipientes em amarelo.";
+                } else if(waterFilter==Detector.WATER_ONLY) guide="As áreas com água visível aparecem em azul.";
+                else {
+                    title.setText("Recipientes");
+                    guide="Procure em amarelo os locais que podem acumular água.";
+                }
+                break;
+            case Detector.LARVAE: guide="Aproxime a câmera e mantenha a superfície da água em foco.";break;
+            case Detector.PEOPLE:
+                guide=useVertical()?"Aponte a câmera para baixo e mantenha o enquadramento estável.":
+                        useAerial()?"Use a câmera inclinada para localizar pessoas à distância.":
+                        "Use em imagens mais próximas para reduzir o processamento.";
+                break;
+            case Detector.CARS:
+                guide=useAerial()?"Localize veículos vistos de cima. Pause o vídeo para ampliar.":
+                        "Analise veículos mais próximos com menor uso de processamento.";
+                break;
+            case Detector.NEAR: guide="Observe a água enquanto aproxima a câmera.";break;
+            case Detector.SHALLOW: guide="Analise superfícies rasas com a câmera próxima da água.";break;
+            default: guide="Localize rostos no quadro sem identificar as pessoas.";
+        }
+        detail.setText(guide);
+    }
     private void select(int chosen) {
         clearDetection();
         releaseVehicles();
+        if(client!=null && client.backup() && (Detector.nano(mode) || Detector.nano(chosen))) releaseAnalyzer();
         mode=chosen;averageLatency=0;
-        strategy.setVisibility(Detector.directOnnx(mode)?View.GONE:View.VISIBLE);
+        updateStrategy();
         soundButton.setVisibility(mode==Detector.LARVAE?View.VISIBLE:View.GONE);
         for(int i=0;i<stages.length;i++) if(stages[i]!=null) stages[i].setSelected(i==mode);
         if(extra!=null) {
@@ -333,23 +591,10 @@ public final class MainActivity extends Activity {
         }
         filter.setVisibility(mode==Detector.WATER || mode==Detector.CARS?View.VISIBLE:View.GONE);
         filter.setText(mode==Detector.CARS?"Registros":FILTERS[waterFilter]+" ▾");
-        String guide;
-        switch(mode) {
-            case Detector.WATER:
-                guide=waterFilter==Detector.BOTH?"Azul para água visível. Amarelo para possíveis recipientes.":
-                    waterFilter==Detector.WATER_ONLY?"Marque áreas de água visível na primeira passagem.":
-                    "Procure recipientes ou estruturas que podem acumular água.";
-                break;
-            case Detector.LARVAE: guide="Use uma imagem bem próxima e focada da superfície da água.";break;
-            case Detector.CARS: guide="Carros e caminhões em verde. Placas e sugestões ficam em Registros.";break;
-            case Detector.NEAR: guide="Analise a água durante a aproximação da câmera.";break;
-            case Detector.SHALLOW: guide="Analise superfícies rasas em tomadas próximas.";break;
-            default: guide=Detector.TITLES[mode]+" por quadro, sem identificar pessoas.";
-        }
-        detail.setText(guide);
+        if(!tight) icon(filter,mode==Detector.CARS?R.drawable.ic_records:R.drawable.ic_filter,18,false);
         // Browsing modes alone cannot open a file, load a network or start a service.
         if(!ready) {
-            if(!loading) message("Abra uma filmagem ou toque em Ao vivo. As marcações exigem revisão.");
+            if(!loading) message("Confira as marcações da IA e também as áreas sem destaque.");
             return;
         }
         invalidateAnalysis();
@@ -391,7 +636,7 @@ public final class MainActivity extends Activity {
         catch(ActivityNotFoundException e) {
             open.setAction(Intent.ACTION_GET_CONTENT);
             try {startActivityForResult(open,VIDEO);}
-            catch(ActivityNotFoundException ignored) {message("Use o Explorer e escolha Abrir com LarvaScan.");}
+            catch(ActivityNotFoundException ignored) {message("Use o gerenciador de arquivos e escolha Abrir com IJA Drones.");}
         }
     }
 
@@ -401,7 +646,7 @@ public final class MainActivity extends Activity {
             .setMessage("Após autorizar, aguarde o teste da tela aqui. Escolha o aplicativo da câmera quando a captura estiver pronta.\n\n"
                 +"O Android pode compartilhar a tela inteira, inclusive notificações. As imagens não são gravadas nem enviadas.\n\n"
                 +(mode==Detector.CARS?"Em Carros, até 60 anotações de texto ficam no controle. Confira ou apague em Registros.\n\n":"")
-                +"Teste em solo. Toque na notificação ou volte ao LarvaScan para parar.")
+                +"Teste em solo. Toque na notificação ou volte ao IJA Drones para parar.")
             .setNegativeButton("Cancelar",null).setPositiveButton("Compartilhar tela",(d,b)->askConsent());
         if(Build.VERSION.SDK_INT>=23 && !Settings.canDrawOverlays(this)) {
             dialog.setNeutralButton("Permitir marcações",(d,b)->{
@@ -439,7 +684,7 @@ public final class MainActivity extends Activity {
         final int session=++liveSession;
         mark("teste de compartilhamento de tela");
         message("Compartilhamento autorizado. Verificando a captura…");
-        showWaiting("Teste de tela","Aguardando a primeira imagem do CrystalSky…");
+        showWaiting("Teste de tela","Aguardando a primeira imagem do controle…");
         ResultReceiver reply=new ResultReceiver(ui) {
             @Override protected void onReceiveResult(int state,Bundle details) {
                 if(session!=liveSession || isDestroyed() || isFinishing()) return;
@@ -453,7 +698,9 @@ public final class MainActivity extends Activity {
             }
         };
         Intent live=new Intent(this,LiveService.class).putExtra("consent",consent)
-            .putExtra("mode",mode).putExtra("fast",fast).putExtra("waterFilter",waterFilter).putExtra("reply",reply).putExtra("sound",sound);
+            .putExtra("mode",mode).putExtra("aerial",useAerial()).putExtra("fast",Detector.nano(mode) || fast)
+            .putExtra("vertical",useVertical())
+            .putExtra("waterFilter",waterFilter).putExtra("reply",reply).putExtra("sound",sound);
         ui.postDelayed(liveTimeout,12000);
         try {
             ComponentName started=Build.VERSION.SDK_INT>=26?startForegroundService(live):startService(live);
@@ -473,7 +720,7 @@ public final class MainActivity extends Activity {
     private void chooseCamera(String title) {
         switching=false;
         message("Imagem recebida. A IA começa quando você abrir a câmera.");
-        String[] choices={"Abrir DJI Pilot","Abrir DJI GO 4","Trocar manualmente"};
+        String[] choices={"Abrir DJI Pilot 2","Abrir DJI GO 4","Trocar manualmente"};
         livePanel=livePrompt(title).setItems(choices,(d,index)->{
             if(!resumed || livePanel!=d) return;
             Intent target=null;
@@ -487,8 +734,8 @@ public final class MainActivity extends Activity {
                 }
             }
             switching=true;
-            showWaiting("Aguardando a câmera","Abra o DJI Pilot ou o DJI GO 4 pela lista de aplicativos. "
-                +"A análise dura até 60 segundos. Volte ao LarvaScan para parar.");
+            showWaiting("Aguardando a câmera","Abra o DJI Pilot 2 ou o DJI GO 4 pela lista de aplicativos. "
+                +"A análise dura até 60 segundos. Volte ao IJA Drones para parar.");
             // Only the user's explicit selection can open another app.
             if(target!=null) {
                 try {startActivity(target);}
@@ -559,11 +806,10 @@ public final class MainActivity extends Activity {
                 if(id==sourceId) {reset();message(text);}
             }
         });
-        choose.setVisibility(View.VISIBLE);
+        showPlayer(true);
         video.setOnClickListener(v->{if(ready) expand(!expanded);});
         video.setContentDescription("Ampliar vídeo");
         canvas.addView(video,0,new FrameLayout.LayoutParams(-1,-1));
-        welcome.setVisibility(View.GONE);
         if(clip>=0) video.openClip(clip);else video.open(uri);
     }
     private void lockPlayback(boolean lock) {
@@ -591,6 +837,7 @@ public final class MainActivity extends Activity {
     }
     private void play() {
         if(!ready || !initialized) return;
+        if(markedResult!=null && markedResult.boxes.isEmpty()) clearDetection();
         autoPlay=false;playing=true;toggle.setText("Pausar");
         ui.removeCallbacks(expire);
         video.overlay(null);
@@ -622,9 +869,13 @@ public final class MainActivity extends Activity {
         long now=SystemClock.uptimeMillis();
         if(now<switchingUntil || (!forceSample && (!playing || now<nextAnalysis))) return;
         requestedAt=now;
-        busy=true;forceSample=false;framePending=false;nextAnalysis=now+(fast?FAST_GAP:DETAIL_GAP);
+        busy=true;forceSample=false;framePending=false;nextAnalysis=now+(Detector.nano(mode) || fast?FAST_GAP:DETAIL_GAP);
         final Bitmap image;
-        try {image=mode==Detector.CARS && (vehicles==null || vehicles.ready())?video.vehicleSample():video.sample();}
+        // The crop must come from a full-size sample even if the worker becomes
+        // idle while the detector is still processing a smaller preview.
+        sentVehicleFrame=mode==Detector.CARS && (!playing || vehicles==null || vehicles.ready());
+        boolean overhead=useAerial();
+        try {image=sentVehicleFrame?video.vehicleSample():overhead?video.aerialSample(mode==Detector.PEOPLE):video.sample();}
         catch(RuntimeException | OutOfMemoryError problem) {
             disableAnalysis("I01 · A imagem não ficou disponível para a IA.");return;
         }
@@ -644,7 +895,7 @@ public final class MainActivity extends Activity {
         });
         ui.postDelayed(slow,2400);
         try {
-            client.submit(generation,position,mode,mode==Detector.CARS?VehicleClient.preview(image):image,!playing,true,fast);
+            client.submit(generation,position,mode,image,!playing,true,fast,overhead,useVertical());
         } catch(RuntimeException | OutOfMemoryError problem) {disableAnalysis("I03 · Memória insuficiente para o quadro.");}
     }
     private void deliver(int job,int at,FrameAnalyzer.Result result) {
@@ -654,20 +905,26 @@ public final class MainActivity extends Activity {
         if(job!=generation) {if(forceSample) sample();return;}
         if(!ready || !enabled) return;
         result=result.filtered(waterFilter);
-        if(mode==Detector.CARS && frame!=null && result.stage==mode && !result.boxes.isEmpty()) {
-            if(vehicles==null) vehicles=new VehicleClient(this,s->{
-                lastVehicle=s;vehicleUntil=SystemClock.uptimeMillis()+4500;
-                message("Última leitura · "+s);
-            });
+        if(useAerial() && client!=null && client.backup()) {
+            if(mode==Detector.PEOPLE) peopleMode=PeopleMode.LIGHT;
+            else aerial=false;
+            updateStrategy();
+            Toast.makeText(this,"Detector aéreo indisponível. Usando Leve.",Toast.LENGTH_LONG).show();
+        }
+        if(mode==Detector.CARS) carCount=result.label();
+        if(sentVehicleFrame && frame!=null && result.stage==Detector.CARS && !result.boxes.isEmpty()) {
+            if(vehicles==null) vehicles=new VehicleClient(this,this::vehicleUpdate);
             vehicles.offer(frame,result,"Vídeo "+clock(at));
         }
         processed++;
-        if(frame!=null && !result.boxes.isEmpty() &&
+        boolean inspectArea=Detector.nano(result.stage) && !result.dark && !playing && !autoPlay;
+        if(frame!=null && (inspectArea || !result.boxes.isEmpty()) &&
                 (!LarvaAlert.present(markedResult) || LarvaAlert.present(result))) {
             markedFrame=frame;markedResult=result;markedAt=at;
+            review.setText(result.boxes.isEmpty()?"Ver quadro":"Ver detecção");
             review.setVisibility(View.VISIBLE);
         }
-        boolean fresh=Math.abs(position-at)<(fast?400:900);
+        boolean fresh=Math.abs(position-at)<(Detector.nano(mode) || fast?400:900);
         ui.removeCallbacks(expire);
         boolean starting=!initialized;
         if(starting) {
@@ -698,13 +955,13 @@ public final class MainActivity extends Activity {
         String label=result.label();
         String motor=client!=null && client.backup()?"Reserva":Detector.directOnnx(mode)?"ONNX":fast?"Rápido":"Detalhado";
         if(rateIndex>=AUTO) motor+=" · "+Float.toString(currentRate).replace('.',',')+"×";
-        if(mode==Detector.CARS && SystemClock.uptimeMillis()<vehicleUntil)
-            message(label+" · Última leitura · "+lastVehicle);
+        if(mode==Detector.CARS && vehicles!=null && vehicles.latest()!=null)
+            showReading(vehicles.latest());
         else if(tight) message(Detector.TITLES[mode]+" · "+label+(fresh?"":" · "+clock(at)));
         else message(motor+" · "+Detector.TITLES[mode]+" · "+label+" · "+processed+
             (processed==1?" análise":" análises")+(fresh?"":" · "+clock(at)));
         // Take a new snapshot of the current texture, never one that waited in a queue.
-        if(framePending && playing && fast && position<duration) sample();
+        if(framePending && playing && (Detector.nano(mode) || fast) && position<duration) sample();
     }
     private void clearDetection() {
         if(reviewPanel!=null) {reviewPanel.dismiss();reviewPanel=null;}
@@ -715,11 +972,78 @@ public final class MainActivity extends Activity {
         if(!ready || markedFrame==null || markedResult==null || markedFrame.isRecycled()) return;
         scrubbing=true;pause();scrubbing=false;
         if(!ready || markedFrame==null) return;
-        ScanView view=new ScanView(this,false);
-        view.show(markedFrame,markedResult,Detector.TITLES[markedResult.stage]+"  ·  "+clock(markedAt));
-        reviewPanel=new AlertDialog.Builder(this).setView(view)
-            .setPositiveButton("Fechar",null).show();
+        if(markedResult.stage==Detector.CARS || markedResult.stage==Detector.PEOPLE) {
+            reviewPanel=new CarReview(markedFrame,markedResult,clock(markedAt)).dialog;
+        } else {
+            ScanView view=new ScanView(this,false);
+            view.show(markedFrame,markedResult,Detector.TITLES[markedResult.stage]+"  ·  "+clock(markedAt));
+            reviewPanel=new AlertDialog.Builder(this).setView(view)
+                .setPositiveButton("Fechar",null).show();
+        }
         reviewPanel.getWindow().setLayout(WindowManager.LayoutParams.MATCH_PARENT,WindowManager.LayoutParams.MATCH_PARENT);
+        reviewPanel.setOnDismissListener(d->{if(reviewPanel==d) reviewPanel=null;});
+    }
+
+    private final class CarReview {
+        final AlertDialog dialog;
+        final FrameAnalyzer.Result result;
+        final String stamp;
+        final ScanView view=new ScanView(MainActivity.this,false);
+        final TextView label=text("",12,INK,true);
+        private int selected;
+        final Button all=button("Todos",false,v->focus(-1));
+        final Button previous=button("Anterior",false,v->focus(selected-1));
+        final Button next=button("Ampliar",true,v->advance());
+        CarReview(Bitmap frame,FrameAnalyzer.Result result,String stamp) {
+            this.result=result;this.stamp=stamp;
+            LinearLayout layout=new LinearLayout(MainActivity.this);
+            layout.setOrientation(LinearLayout.VERTICAL);
+            layout.setBackgroundColor(BG);
+            view.show(frame,result,null);
+            view.setOnClickListener(v->{
+                if(view.zoomed()) focus(-1);
+                else if(view.tappedCar()>=0) focus(view.tappedCar());
+                else manualZoom(false);
+            });
+            layout.addView(view,new LinearLayout.LayoutParams(-1,0,1));
+            LinearLayout controls=row();
+            controls.setPadding(dp(8),0,dp(8),0);
+            controls.addView(label,weight(42));
+            Button close=button("Fechar",false,v->reviewPanel.dismiss());
+            for(Button b:new Button[]{all,previous,next,close}) {
+                b.setTextSize(12);b.setPadding(dp(9),0,dp(9),0);
+                controls.addView(b,gap());
+            }
+            layout.addView(controls,full(48));
+            focus(-1);
+            dialog=new AlertDialog.Builder(MainActivity.this).setView(layout).show();
+        }
+
+        private void advance() {
+            if(result.boxes.isEmpty()) manualZoom(true);
+            else focus(selected+1);
+        }
+        private void manualZoom(boolean center) {
+            if(!view.zoomArea(center)) return;
+            label.setText("Ampliação manual · 3× · "+stamp);
+            all.setText("Voltar");all.setVisibility(View.VISIBLE);
+            previous.setVisibility(View.GONE);next.setVisibility(View.GONE);
+        }
+        private void focus(int index) {
+            int count=result.boxes.size();
+            if(index < -1 || index>=count) return;
+            selected=index;
+            view.zoomCar(index);
+            boolean people=result.stage==Detector.PEOPLE;
+            String title=index<0?"Toque na imagem para ampliar":
+                (people?"Pessoa ":"Carro ")+(index+1)+" de "+count+" · "+Math.round(result.boxes.get(index).score*100)+"%";
+            label.setText(title+"  ·  "+stamp);
+            all.setText(people?"Todas":"Todos");
+            all.setVisibility(index<0?View.GONE:View.VISIBLE);
+            previous.setVisibility(index>0?View.VISIBLE:View.GONE);
+            next.setVisibility(index<0 || index+1<count?View.VISIBLE:View.GONE);
+            next.setText(index<0?"Ampliar":people?"Próxima":"Próximo");
+        }
     }
     private void disableAnalysis(String reason) {
         if(!ready) return;
@@ -740,15 +1064,15 @@ public final class MainActivity extends Activity {
     }
     private void message(String value) {status.setText(value);}
     private void reset() {
-        expand(false);
         sourceId++;invalidateAnalysis();mark(null);
-        choose.setVisibility(View.GONE);autoPlay=false;enabled=false;
+        autoPlay=false;enabled=false;
         ready=false;playing=false;loading=false;scrubbing=false;
-        initialized=false;decoderRetried=false;rateIndex=2;currentRate=1f;averageLatency=0;speedButton.setTextSize(14);speedButton.setText("1×");alert.close();
+        initialized=false;decoderRetried=false;rateIndex=2;currentRate=1f;averageLatency=0;
+        applyRate(1f);alert.close();
         if(video!=null) {
             video.close();canvas.removeView(video);video=null;
         }
-        welcome.setVisibility(View.VISIBLE);transport.setVisibility(View.GONE);
+        showPlayer(false);
         releaseAnalyzer();
     }
     @Override public void onBackPressed() {
@@ -759,7 +1083,7 @@ public final class MainActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         LiveService.cameraRequested=false;
-        if(away) stopLive("Você voltou ao LarvaScan. Encerrando análise.");
+        if(away) stopLive("Você voltou ao IJA Drones. Encerrando análise.");
         if(livePanel==null) showReport();
     }
     @Override protected void onResume() {
@@ -797,7 +1121,7 @@ public final class MainActivity extends Activity {
     private LinearLayout.LayoutParams full(int h) {return new LinearLayout.LayoutParams(-1,dp(h));}
     private LinearLayout.LayoutParams weight(int h) {return new LinearLayout.LayoutParams(0,dp(h),1);}
     private LinearLayout.LayoutParams gap() {
-        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-2,dp(tight?36:41));p.leftMargin=dp(tight?4:6);return p;
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-2,dp(tight?38:42));p.leftMargin=dp(tight?4:6);return p;
     }
     private TextView text(String s,float size,int color,boolean bold) {
         TextView v=new TextView(this);v.setText(s);v.setTextColor(color);v.setTextSize(size);
@@ -805,27 +1129,24 @@ public final class MainActivity extends Activity {
         if(bold) v.setTypeface(Typeface.DEFAULT_BOLD);
         return v;
     }
-    private void stageStyle(Button b) {
-        int[] selected={android.R.attr.state_selected};
-        int[] normal={};
-        android.graphics.drawable.StateListDrawable bg=new android.graphics.drawable.StateListDrawable();
-        for(int i=0;i<2;i++) {
-            GradientDrawable pill=new GradientDrawable();
-            pill.setCornerRadius(dp(8));pill.setColor(i==0?MINT:PANEL);
-            bg.addState(i==0?selected:normal,pill);
-        }
-        b.setBackground(bg);
-        b.setTextColor(new android.content.res.ColorStateList(new int[][]{selected,normal},new int[]{BG,INK}));
-    }
-    private void paint(Button b,boolean primary) {
-        GradientDrawable bg=new GradientDrawable();bg.setCornerRadius(dp(8));
-        bg.setColor(primary?MINT:PANEL);b.setBackground(bg);b.setTextColor(primary?BG:INK);
+    private Button iconButton(String description,int resource,View.OnClickListener action) {
+        Button b=button("",false,action);
+        b.setTextSize(0);
+        b.setPadding(dp(11),0,0,0);
+        b.setContentDescription(description);
+        icon(b,resource,20,false);
+        b.setCompoundDrawablePadding(0);
+        return b;
     }
     private Button button(String label,boolean primary,View.OnClickListener action) {
         Button v=new Button(this);
         v.setAllCaps(false);v.setSingleLine();v.setTypeface(Typeface.DEFAULT_BOLD);v.setTextSize(14);
         v.setText(label);v.setMinHeight(0);v.setMinWidth(0);v.setMinimumWidth(0);v.setMinimumHeight(0);
         v.setPadding(dp(14),0,dp(14),0);v.setGravity(Gravity.CENTER);
-        v.setOnClickListener(action);paint(v,primary);return v;
+        v.setStateListAnimator(null);
+        v.setElevation(0);
+        v.setOnClickListener(action);
+        paint(v,primary);
+        return v;
     }
 }

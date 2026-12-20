@@ -1,0 +1,81 @@
+Detecção de pessoas em imagens aéreas
+
+Para melhorar a detecção de pessoas que ocupam poucos pixels na imagem,
+treinamos duas saídas sobre as mesmas camadas iniciais de Mayaku. Uma
+usou 335 imagens com 2.982 caixas. A outra usou essas mesmas imagens
+e mais 81 de ambientes naturais, totalizando 416 imagens e 3.077 caixas.
+Somente os grupos dev e more entraram no treinamento. Usamos 118 imagens
+de check para comparar ajustes e 84 de hold para a verificação da 0.9.12.
+O arquivo training/people-splits.csv identifica os grupos.
+
+Na versão 0.9.13, adaptamos as duas saídas para a vista vertical em
+pessoas-vertical.onnx. O ajuste com 4.037 recortes de 277 imagens incluiu
+rotações, variação de escala, desfoque, contraste e compressão JPEG.
+Usamos 224 imagens dos grupos de treino anteriores e 53 imagens do
+conjunto adicional abaixo, com 655 caixas de pessoa. As avaliações
+temporais usaram quadros precedentes da mesma sequência, fora do treino.
+
+Preparamos os rótulos no formato YOLO com uma única classe de pessoa.
+O treino incluiu redimensionamento, pequenos recortes, transformações
+geométricas e fotométricas e predição de caixas pelo modelo local.
+O APK não inclui as imagens nem os rótulos desses conjuntos.
+
+Fontes e licenças dos dados
+
+Small Object Aerial Person Detection Dataset
+Rafael Makrigiorgis, Christos Kyrkou e Panayiotis Kolios. Coleta por
+Sophia Ioannou e Petros Petrides, Universidade do Chipre, 2023.
+https://doi.org/10.5281/zenodo.7740081
+Creative Commons Atribuição 4.0 Internacional (CC BY 4.0).
+https://creativecommons.org/licenses/by/4.0/
+Selecionamos quadros de people_0007, people_0042 e people_0043 para
+o ajuste do Vertical com os arquivos originais de rótulos YOLO.
+A sequência people_0008 ficou separada para avaliação.
+
+Aerial Dataset for Car and Person Detection
+Alexandros Vasileiadis, Antonis Savva e Christos Kyrkou.
+KIOS Research and Innovation Center of Excellence, Zenodo, v1, 2026.
+https://doi.org/10.5281/zenodo.21216709
+Creative Commons Atribuição 4.0 Internacional (CC BY 4.0).
+https://creativecommons.org/licenses/by/4.0/
+De people-data usamos 36 imagens e 521 caixas em dev e 96 imagens
+com 1.389 caixas em more.
+O vídeo 11 forneceu as 12 imagens de extra, com 183 caixas.
+Mantivemos os rótulos Human e removemos os de veículos.
+
+Drone Imagery Object Detection - YOLO
+Kürşat Kömürcü. Mendeley Data, v1, 2024.
+https://doi.org/10.17632/2x835nv2nh.1
+Creative Commons Atribuição 4.0 Internacional (CC BY 4.0).
+https://creativecommons.org/licenses/by/4.0/
+De people-urban usamos 39 imagens e 203 caixas em dev e 144 imagens
+com 841 caixas em more.
+Interpretamos a classe 3 como pedestre após conferir exemplos visuais.
+Remapeamos essa classe para 0 e descartamos as outras classes.
+
+HERIDAL
+Base original de Dunja Božić-Štulić, Željko Marušić e Sven Gotovac.
+Deep Learning Approach in Aerial Imagery for Supporting Land Search and
+Rescue Missions. International Journal of Computer Vision, 2019.
+https://doi.org/10.1007/s11263-019-01177-1
+Versão adaptada por Pasi Pyrrö, HERIDAL dataset in keras-retinanet
+PASCAL VOC format. Zenodo, 2021.
+https://doi.org/10.5281/zenodo.5662351
+Creative Commons Atribuição 3.0 Não Adaptada (CC BY 3.0).
+https://creativecommons.org/licenses/by/3.0/
+De people-nature usamos 20 imagens e 28 caixas em dev e 81 imagens
+com 95 caixas em more.
+Convertemos as caixas de person de PASCAL VOC para coordenadas
+normalizadas pelas dimensões das fotos. Quatro imagens têm anotações
+vazias na fonte, sem confirmação independente da ausência de pessoas.
+
+Modelo de base
+
+Mayaku Nano Street, Copyright 2026 the mayaku authors.
+Adaptação local em pessoas-aereo.onnx e pessoas-vertical.onnx.
+Aproveitamos as camadas iniciais
+com passos de 4, 8 e 16 pixels, mudamos a resolução e substituímos as
+camadas finais pelas duas saídas de pessoa treinadas localmente.
+https://huggingface.co/enazif/mayaku-n-det-street/tree/98b3641999644e038ab75c5192f46391d1527652
+O modelo de base segue a licença Apache 2.0 incluída em
+nanodet-LICENSE.txt. Os créditos e avisos estão em mayaku-NOTICE.txt.

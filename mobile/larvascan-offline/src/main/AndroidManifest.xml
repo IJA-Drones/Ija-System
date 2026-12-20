@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="br.com.ijadrones.larvascan" android:versionCode="15" android:versionName="0.9.6">
+    package="br.com.ijadrones.larvascan" android:versionCode="24" android:versionName="0.9.15">
     <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="34" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
@@ -8,8 +8,8 @@
         <package android:name="com.dji.industry.pilot" />
         <package android:name="dji.go.v4" />
     </queries>
-    <application android:allowBackup="false" android:label="LarvaScan" android:icon="@drawable/ic_launcher"
-        android:theme="@android:style/Theme.Material.NoActionBar" android:usesCleartextTraffic="false"
+    <application android:allowBackup="false" android:label="IJA Drones" android:icon="@drawable/ic_launcher"
+        android:theme="@style/ScanTheme" android:usesCleartextTraffic="false"
         android:hardwareAccelerated="true" android:extractNativeLibs="true">
         <activity android:name=".MainActivity" android:screenOrientation="sensorLandscape"
             android:exported="true" android:launchMode="singleTop" android:resizeableActivity="false">

@@ -36,28 +36,39 @@ final class Detector implements Closeable {
     private final OrtSession session;
     private final OnnxTensor input;
     private final int mode;
+    private final Aerial.Outputs aerialOutputs;
     private final float larvaScore;
     private final FloatBuffer pixels;
     private final float[] channel;
 
     Detector(byte[] model, int stage, float threshold) throws OrtException {
+        this(model,stage,threshold,false);
+    }
+    Detector(byte[] model, int stage, float threshold,boolean overhead) throws OrtException {
         mode=stage;
+        boolean aerial=overhead && nano(mode);
         int edge=nano(mode)?People.SIZE:SIZE;
-        pixels=ByteBuffer.allocateDirect(edge*edge*3*4).order(ByteOrder.nativeOrder()).asFloatBuffer();
-        channel=new float[edge*edge];
+        int width=aerial?Aerial.WIDTH:edge,height=aerial?Aerial.HEIGHT:edge;
+        if(aerial && mode==PEOPLE) {width=AerialPeople.WIDTH;height=AerialPeople.HEIGHT;}
+        pixels=ByteBuffer.allocateDirect(width*height*3*4).order(ByteOrder.nativeOrder()).asFloatBuffer();
+        channel=new float[width*height];
         larvaScore=threshold;
         OrtEnvironment env=OrtEnvironment.getEnvironment();
         env.setTelemetry(false);
         try (OrtSession.SessionOptions options = new OrtSession.SessionOptions()) {
-            options.setIntraOpNumThreads(1);
+            options.setIntraOpNumThreads(aerial?2:1);
             options.setCPUArenaAllocator(false);
             options.setInterOpNumThreads(1);
             options.setSessionLogLevel(OrtLoggingLevel.ORT_LOGGING_LEVEL_ERROR);
             session = env.createSession(model,options);
         }
+        OnnxTensor tensor=null;
         try {
-            input=OnnxTensor.createTensor(env,pixels,new long[]{1,3,edge,edge});
+            tensor=OnnxTensor.createTensor(env,pixels,new long[]{1,3,height,width});
+            input=tensor;
+            aerialOutputs=aerial?new Aerial.Outputs(env,input,mode==PEOPLE):null;
         } catch (OrtException | RuntimeException | Error e) {
+            if(tensor!=null) tensor.close();
             session.close(); throw e;
         }
     }
@@ -66,7 +77,17 @@ final class Detector implements Closeable {
         return run(argb,width,height,false);
     }
     List<Box> run(int[] argb, int width, int height,boolean centralCrop) throws OrtException {
+        return run(argb,width,height,centralCrop,null);
+    }
+    List<Box> run(int[] argb, int width, int height,boolean centralCrop,VerticalPeople vertical) throws OrtException {
         if (argb.length < channel.length || width<1 || height<1) throw new IllegalArgumentException();
+        if(aerialOutputs!=null) {
+            pixels.clear();
+            if(mode==PEOPLE) AerialPeople.normalize(argb,channel,pixels);
+            else Aerial.normalize(argb,channel,pixels,width,height);
+            pixels.rewind();
+            return aerialOutputs.decode(session,width,height,vertical);
+        }
         if(nano(mode)) {
             pixels.clear();
             People.normalize(argb,channel,pixels);
@@ -138,6 +159,7 @@ final class Detector implements Closeable {
     }
 
     @Override public void close() {
+        if(aerialOutputs!=null) aerialOutputs.close();
         input.close();
         try {session.close();} catch (OrtException ignored) {}
     }

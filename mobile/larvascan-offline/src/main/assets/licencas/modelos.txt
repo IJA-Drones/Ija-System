@@ -2,6 +2,12 @@ Modelo de pessoas e veículos NanoDet-Plus-m-1.5x 416. Fonte OpenCV Zoo.
 https://github.com/opencv/opencv_zoo/tree/main/models/object_detection_nanodet
 Arquivo object_detection_nanodet_2022nov.onnx, com ajuste local na classe pessoa em 0.9.4. Licença Apache 2.0 incluída em nanodet-LICENSE.txt.
 
+Veículos no modo aéreo · Mayaku Nano Street, copyright 2026 the mayaku authors.
+https://huggingface.co/enazif/mayaku-n-det-street/tree/98b3641999644e038ab75c5192f46391d1527652
+Pesos mayaku-n-det-street.pth convertidos para ONNX FP32, entrada 800 × 480, por mayaku 3.1.1.
+Usamos as classes de automóvel e caminhão, com pós-processamento local adaptado para o controle.
+Apache 2.0, texto integral em nanodet-LICENSE.txt e atribuições em mayaku-NOTICE.txt.
+
 Modelo de rostos YuNet. Fonte OpenCV Zoo.
 https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet
 Arquivo face_detection_yunet_2023mar.onnx, sem alterações de pesos. Licença MIT incluída em yunet-LICENSE.txt.

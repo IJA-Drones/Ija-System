@@ -262,6 +262,11 @@ final class VideoReader extends FrameLayout implements Closeable, TextureView.Su
         double k=Math.min(1.,Math.min(1280./Math.max(width,height),Math.sqrt(1250000./((double)width*height))));
         return texture.getBitmap(Math.max(1,(int)(width*k)),Math.max(1,(int)(height*k)));
     }
+    Bitmap aerialSample(boolean people) {
+        if(closed || !prepared || seeking || !textureReady || !texture.isAvailable()) return null;
+        double k=people?VehicleClient.AerialPreview.captureScale(width,height):Math.min(1.,Aerial.fit(width,height));
+        return texture.getBitmap(Math.max(1,(int)Math.round(width*k)),Math.max(1,(int)Math.round(height*k)));
+    }
     Bitmap sample() {
         if(closed || !prepared || seeking || !textureReady || !texture.isAvailable()) return null;
         // Keep one uncompressed image well below the per-process Binder transaction budget.

@@ -39,33 +39,59 @@ public class ScreenTest {
         }
         return null;
     }
-    private void compactLayout() {
+    private static void layoutAt(View top,int w,int h) {
+        top.measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.EXACTLY));
+        top.layout(0,0,w,h);
+    }
+    private static void assertFits(String name,View view,int w,int h) {
+        assertNotNull(name,view);
+        assertTrue(name,view.isShown());
+        int width=view.getWidth(),height=view.getHeight();
+        int[] at=new int[2];
+        view.getLocationInWindow(at);
+        String bounds=name+" at ("+at[0]+","+at[1]+") "+width+"×"+height+" in "+w+"×"+h;
+        assertTrue(bounds,width>0 && height>0);
+        assertTrue(bounds,at[0]>=0 && at[1]>=0 && at[0]+width<=w+1 && at[1]+height<=h+1);
+        android.graphics.Rect visible=new android.graphics.Rect();
+        assertTrue(bounds,view.getLocalVisibleRect(visible));
+        assertTrue(bounds+" visible="+visible,visible.width()>=width-1 && visible.height()>=height-1);
+        if(view instanceof TextView) {
+            TextView label=(TextView)view;
+            float textWidth=label.getPaint().measureText(label.getText().toString());
+            int space=width-label.getCompoundPaddingLeft()-label.getCompoundPaddingRight();
+            assertTrue(bounds+" text="+label.getText(),space>=textWidth-1);
+        }
+    }
+    private void compactLayout(boolean allModes) {
         try(ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup()) {
             MainActivity a=controller.get();
             View top=a.getWindow().getDecorView();
             int w=a.getResources().getDisplayMetrics().widthPixels;
             int h=a.getResources().getDisplayMetrics().heightPixels;
+            String[] modes=allModes?Detector.TITLES:new String[]{"Água","Larvas","Pessoas","Carros","Mais ▾"};
             for(String name:new String[]{"Pessoas","Carros","Água","Larvas","Carros"}) {
                 lookup(top,name).performClick();
-                top.measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.EXACTLY));
-                top.layout(0,0,w,h);
-                for(String text:new String[]{"Água","Larvas","Pessoas","Carros","Mais ▾","Ao vivo","Abrir vídeo"}) {
-                    Button btn=lookup(top,text);
-                    assertNotNull(text,btn);assertTrue(text,btn.isShown());
-                    assertTrue(text+" width="+btn.getWidth(),btn.getWidth()>0);
-                    assertTrue(text,btn.getMeasuredWidth()>=btn.getPaint().measureText(text)-1);
-                    int[] at={0,0};btn.getLocationOnScreen(at);
-                    assertTrue(text,at[0]>=0 && at[0]+btn.getWidth()<=w+1);
-                }
+                layoutAt(top,w,h);
+                for(String text:modes) assertFits(text,lookup(top,text),w,h);
+                assertFits("Ao vivo",lookup(top,"Ao vivo"),w,h);
+                assertFits("Abrir vídeo",lookup(top,"Abrir vídeo"),w,h);
             }
             assertTrue(lookup(top,"Carros").isSelected());
-            assertFalse(lookup(top,"Rápido").isShown());
+            assertTrue(lookup(top,"Aéreo").isShown());
+            lookup(top,"Aéreo").performClick();
+            assertTrue(lookup(top,"Leve").isShown());
+            lookup(top,"Leve").performClick();
             lookup(top,"Registros").performClick();
             AlertDialog history=ShadowAlertDialog.getLatestAlertDialog();
             assertTrue(history.isShowing());history.dismiss();
-            lookup(top,"Mais ▾").performClick();
-            Shadows.shadowOf(ShadowAlertDialog.getLatestAlertDialog()).clickOnItem(1);
+            if(allModes) {
+                assertNull(lookup(top,"Mais ▾"));
+                lookup(top,"Água rasa").performClick();
+            } else {
+                lookup(top,"Mais ▾").performClick();
+                Shadows.shadowOf(ShadowAlertDialog.getLatestAlertDialog()).clickOnItem(1);
+            }
             advance(80);
             assertEquals(Detector.SHALLOW,(int)ReflectionHelpers.getField(a,"mode"));
             lookup(top,"Carros").performClick();
@@ -73,13 +99,88 @@ public class ScreenTest {
             advance(50);
             Intent service=Shadows.shadowOf(a).getNextStartedService();
             assertEquals(Detector.CARS,service.getIntExtra("mode",-1));
+            assertTrue(service.getBooleanExtra("aerial",false));
             assertEquals(LiveService.class.getName(),service.getComponent().getClassName());
         }
     }
-    @Test @Config(qualifiers="w640dp-h360dp-land-mdpi") public void compactToolbar640(){compactLayout();}
-    @Test @Config(qualifiers="w960dp-h540dp-land-xhdpi") public void compactToolbar1080(){compactLayout();}
-    @Test @Config(qualifiers="w540dp-h320dp-land-mdpi") public void compactToolbar540(){compactLayout();}
-    @Test public void carsUseOneNetworkAndRoundTripTheCarBox() throws Exception {
+    @Test @Config(qualifiers="w640dp-h360dp-land-mdpi") public void compactToolbar640(){compactLayout(false);}
+    @Test @Config(qualifiers="w960dp-h540dp-land-xhdpi") public void compactToolbar1080(){compactLayout(true);}
+    @Test @Config(qualifiers="w540dp-h320dp-land-mdpi") public void compactToolbar540(){compactLayout(false);}
+
+    private void compactPlayer() {
+        try(ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity a=controller.get();
+            View top=a.getWindow().getDecorView();
+            android.util.DisplayMetrics screen=a.getResources().getDisplayMetrics();
+            int w=screen.widthPixels,h=screen.heightPixels-Math.round(60*screen.density);
+            lookup(top,"Carros").performClick();
+            ReflectionHelpers.callInstanceMethod(a,"showPlayer",ReflectionHelpers.ClassParameter.from(boolean.class,true));
+            // Exercise the most crowded layout without opening a decoder or starting a worker.
+            for(String name:new String[]{"transport","reference","review"}) {
+                View control=ReflectionHelpers.getField(a,name);
+                control.setVisibility(View.VISIBLE);
+            }
+            TextView time=ReflectionHelpers.getField(a,"time");
+            time.setText("00:32.1 / 12:00.0");
+            ReflectionHelpers.setField(a,"enabled",true);
+            ReflectionHelpers.callInstanceMethod(a,"lockPlayback",ReflectionHelpers.ClassParameter.from(boolean.class,true));
+            View header=ReflectionHelpers.getField(a,"header");
+            View rail=ReflectionHelpers.getField(a,"rail");
+            Button fullscreen=ReflectionHelpers.getField(a,"fullscreen");
+            layoutAt(top,w,h);
+            assertFits("Ao vivo",lookup(header,"Ao vivo"),w,h);
+            assertFits("Carros",lookup(rail,"Carros"),w,h);
+            assertTrue(lookup(rail,"Carros").isSelected());
+            for(String name:new String[]{"transport","toggle","ai","speedButton","seek","time",
+                    "reference","review","fullscreen","choose","canvas"}) {
+                assertFits(name,ReflectionHelpers.getField(a,name),w,h);
+            }
+            fullscreen.performClick();
+            layoutAt(top,w,h);
+            assertFalse(header.isShown());
+            assertFalse(rail.isShown());
+            assertFits("transport",ReflectionHelpers.getField(a,"transport"),w,h);
+            assertFits("fullscreen",fullscreen,w,h);
+            assertFits("canvas",ReflectionHelpers.getField(a,"canvas"),w,h);
+            fullscreen.performClick();
+            layoutAt(top,w,h);
+            assertTrue(header.isShown());
+            assertTrue(rail.isShown());
+            ReflectionHelpers.callInstanceMethod(a,"showPlayer",ReflectionHelpers.ClassParameter.from(boolean.class,false));
+            layoutAt(top,w,h);
+            assertFalse(rail.isShown());
+            assertFits("Abrir vídeo",lookup(top,"Abrir vídeo"),w,h);
+            assertFits("Ao vivo",lookup(top,"Ao vivo"),w,h);
+            assertTrue(lookup(top,"Carros").isSelected());
+        }
+    }
+    @Test @Config(qualifiers="w640dp-h360dp-land-mdpi") public void compactPlayer640(){compactPlayer();}
+    @Test @Config(qualifiers="w960dp-h540dp-land-xhdpi") public void compactPlayer1080(){compactPlayer();}
+    @Test @Config(qualifiers="w540dp-h320dp-land-mdpi") public void compactPlayer540(){compactPlayer();}
+
+    @Test @Config(sdk=34,qualifiers="w960dp-h480dp-land-xhdpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void whiteLauncherMarkFitsCircularMasks() {
+        Application app=RuntimeEnvironment.getApplication();
+        assertEquals("IJA Drones",app.getApplicationInfo().loadLabel(app.getPackageManager()).toString());
+        android.graphics.drawable.Drawable icon=app.getDrawable(R.drawable.ic_launcher);
+        Bitmap image=Bitmap.createBitmap(192,192,Bitmap.Config.ARGB_8888);
+        try {
+            icon.setBounds(0,0,192,192);
+            icon.draw(new android.graphics.Canvas(image));
+            int white=0;
+            for(int y=0;y<192;y++) for(int x=0;x<192;x++) {
+                int color=image.getPixel(x,y);
+                if(android.graphics.Color.red(color)<220) continue;
+                assertTrue(android.graphics.Color.green(color)>=220 && android.graphics.Color.blue(color)>=220);
+                assertTrue("Logo fora da máscara circular",Math.hypot(x-95.5,y-95.5)<96);
+                white++;
+            }
+            assertTrue("Logo ausente",white>1000);
+        } finally {image.recycle();}
+    }
+
+    @Test public void lightCarDetectorSharesWeightsAndRoundTripsTheCarBox() throws Exception {
         assertTrue(Detector.directOnnx(Detector.CARS));
         assertTrue(Detector.nano(Detector.CARS));
         assertEquals(Detector.FILES[Detector.PEOPLE],Detector.FILES[Detector.CARS]);
@@ -100,6 +201,432 @@ public class ScreenTest {
         overlay.draw(new android.graphics.Canvas(shot));
         shot.recycle();preview.recycle();
     }
+    @Test public void aerialDecoderMapsPaddedCoordinatesAndFiltersOtherClasses() {
+        int plane=25*15,anchor=7*25+12;
+        float[] classes=new float[22*plane],dist=new float[64*plane];
+        java.util.Arrays.fill(classes,-20f);
+        classes[4*plane+anchor]=3;
+        classes[4*plane+anchor+1]=1;
+        classes[6*plane+anchor+1]=5; // bus beats the car logit
+        for(int side=0;side<4;side++) dist[(side*16+1)*plane+anchor]=40;
+        java.util.List<Detector.Box> boxes=new java.util.ArrayList<>();
+        Aerial.level(boxes,new java.util.ArrayList<>(),java.nio.FloatBuffer.wrap(classes),java.nio.FloatBuffer.wrap(dist),32,800,450);
+        assertEquals(1,boxes.size());
+        Detector.Box car=boxes.get(0);
+        assertEquals(Detector.CAR_BOX,car.kind);
+        assertEquals(368f/800,car.left,.0001);
+        assertEquals(193f/450,car.top,.0001);
+        assertEquals(257f/450,car.bottom,.0001);
+        assertEquals(.95257f,car.score,.0001);
+    }
+    @Test public void peopleOutputChecksDimensionsAndLandscapePadding() {
+        assertEquals(1216,AerialPeople.WIDTH);
+        assertEquals(688,AerialPeople.HEIGHT);
+        assertEquals(1216./1920,AerialPeople.fit(1920,1080),1e-7);
+        try {
+            AerialPeople.decode(java.nio.FloatBuffer.allocate(20*60*100),1920,1080);
+            fail("stale 800x480 output");
+        } catch(IllegalArgumentException expected) {}
+    }
+
+    @Test public void smallPeopleRequireSupportAndMapTheSameSubcellInBothHeads() {
+        int plane=152*86,i=29*152+49;
+        float[] raw=new float[40*plane];
+        for(int group=0;group<8;group++) java.util.Arrays.fill(raw,group*5*plane,(group*5+1)*plane,-20f);
+        java.nio.FloatBuffer data=java.nio.FloatBuffer.wrap(raw);
+        raw[0]=4;
+        raw[2*plane]=-3; // points beyond the top of the visible image
+        raw[15*plane+i]=.5f;
+        assertTrue(AerialPeople.decode(data,1920,1080).isEmpty());
+        raw[15*plane+i]=4;
+        assertTrue(AerialPeople.decode(data,1920,1080).isEmpty());
+        raw[35*plane+i]=4;
+        java.util.List<Detector.Box> boxes=AerialPeople.decode(data,1920,1080);
+        assertEquals(1,boxes.size());
+        assertEquals(Detector.PERSON_BOX,boxes.get(0).kind);
+        assertEquals(393f/1216,boxes.get(0).left,.0001);
+        assertEquals(229f/684,boxes.get(0).top,.0001);
+        raw[15*plane+i]=1.2f;
+        raw[10*plane+i]=1.1f;
+        raw[11*plane+i]=1; // second vote points to the same center
+        raw[35*plane+i]=1;
+        raw[30*plane+i]=1;
+        raw[31*plane+i]=1;
+        boxes=AerialPeople.decode(data,1920,1080);
+        assertEquals(1,boxes.size());
+        assertEquals(393f/1216,boxes.get(0).left,.0001);
+    }
+
+    @Test public void peopleVotesRejectWeakClustersAndPreserveTwoAdjacentPeople() {
+        java.util.List<Detector.Box> votes=new java.util.ArrayList<>();
+        java.util.List<Detector.Box> boxes=new java.util.ArrayList<>();
+        for(int i=0;i<12;i++) votes.add(new Detector.Box(Detector.PERSON_BOX,.35f,.07f,.2f,.08f,.22f));
+        AerialPeople.fuse(votes,boxes);
+        assertTrue(boxes.isEmpty());
+        votes.clear();
+        for(float x:new float[]{.09f,.10f}) {
+            for(int i=0;i<6;i++) votes.add(new Detector.Box(Detector.PERSON_BOX,.65f,x,.2f,x+.011f,.22f));
+        }
+        AerialPeople.fuse(votes,boxes);
+        assertEquals(2,boxes.size());
+        assertEquals(.65f,boxes.get(0).score,.0001f);
+    }
+
+    @Test public void verticalKeepsStaticPeopleAndRequiresModelEvidenceForMotion() {
+        VerticalPeople view=new VerticalPeople();
+        int[] frame=new int[AerialPeople.WIDTH*AerialPeople.HEIGHT];
+        java.util.List<Detector.Box> boxes=new java.util.ArrayList<>();
+        view.begin(frame,1216,684,0,false);
+        view.accept(boxes,.7f,1.2f,.495f,.49f,.505f,.51f);
+        assertTrue(boxes.isEmpty());
+        view.accept(boxes,.9f,1.95f,.495f,.49f,.505f,.51f);
+        assertEquals(1,boxes.size());
+        assertEquals(.5f,(boxes.get(0).left+boxes.get(0).right)/2,.0001);
+        assertTrue(boxes.get(0).left<.495f);
+        view.remember();
+        boxes.clear();
+        for(int i=-3;i<=3;i++) for(int j=-3;j<=3;j++) frame[(344+i)*1216+608+j]=0xffffffff;
+        view.begin(frame,1216,684,400,false);
+        view.accept(boxes,.35f,.5f,.495f,.49f,.505f,.51f);
+        assertTrue(boxes.isEmpty());
+        view.accept(boxes,.7f,1.2f,.495f,.49f,.505f,.51f);
+        assertEquals(1,boxes.size());
+        view.remember();
+        boxes.clear();
+        view.begin(frame,1216,684,800,false);
+        view.accept(boxes,.7f,1.2f,.495f,.49f,.505f,.51f);
+        assertTrue(boxes.isEmpty());
+    }
+
+    @Test public void verticalLimitsPaddingForCrowdsAndClipsIsolatedMarksAtBorders() {
+        VerticalPeople view=new VerticalPeople();
+        view.begin(new int[1216*688],1216,684,0,false);
+        java.util.List<Detector.Box> boxes=new java.util.ArrayList<>();
+        for(int i=0;i<4;i++) {
+            float x=.30f+i*.015f;
+            boxes.add(new Detector.Box(Detector.PERSON_BOX,.8f,x,.49f,x+.01f,.51f));
+        }
+        view.fitMargins(boxes);
+        assertEquals(.30f,boxes.get(0).left,.00001);
+        assertEquals(.31f,boxes.get(0).right,.00001);
+        boxes.clear();
+        boxes.add(new Detector.Box(Detector.PERSON_BOX,.8f,0,.98f,.01f,1));
+        view.fitMargins(boxes);
+        assertEquals(0,boxes.get(0).left,0);
+        assertEquals(1,boxes.get(0).bottom,0);
+        assertEquals(.01f+2f/1216,boxes.get(0).right,.00001);
+    }
+
+    @Test public void verticalCompensatesForTwoPixelDriftBeforeAcceptingLocalChanges() {
+        VerticalPeople view=new VerticalPeople();
+        int[] frame=new int[1216*688];
+        for(int i=0;i<frame.length;i++) {
+            int shade=64+((i*31+i/1216*7)%25);
+            frame[i]=shade*0x010101;
+        }
+        view.begin(frame,1216,684,100,false);
+        view.remember();
+        System.arraycopy(frame,2,frame,0,frame.length-2);
+        java.util.List<Detector.Box> boxes=new java.util.ArrayList<>();
+        for(int i=-3;i<=3;i++) for(int j=-3;j<=3;j++) frame[(344+i)*1216+608+j]=0xffffffff;
+        view.begin(frame,1216,684,400,false);
+        assertEquals(2,(int)ReflectionHelpers.getField(view,"offset"));
+        view.accept(boxes,.65f,1.2f,.245f,.49f,.255f,.51f);
+        assertTrue(boxes.isEmpty());
+        view.accept(boxes,.65f,1.2f,.495f,.49f,.505f,.51f);
+        assertEquals(1,boxes.size());
+        Detector.Box found=boxes.get(0);
+        assertEquals(.5f,(found.left+found.right)/2,1.01f/1216);
+        assertEquals(.5f,(found.top+found.bottom)/2,1.01f/684);
+        view.reset();
+        view.begin(frame,1216,684,700,false);
+        assertEquals(0,(int)ReflectionHelpers.getField(view,"offset"));
+    }
+
+    @Test public void verticalSuppressesDuplicatesAfterPaddingAndPreservesNeighbors() {
+        VerticalPeople view=new VerticalPeople();
+        int[] frame=new int[1216*688];
+        view.begin(frame,1216,684,0,false);
+        view.remember();
+        view.begin(frame,1216,684,300,false);
+        java.util.List<Detector.Box> boxes=new java.util.ArrayList<>();
+        for(int x:new int[]{50,55,66})
+            boxes.add(new Detector.Box(Detector.PERSON_BOX,1-.005f*x,x/1216f,.20f,(x+8)/1216f,.212f));
+        view.fitMargins(boxes);
+        assertEquals(2,boxes.size());
+        assertEquals(.75f,boxes.get(0).score,.0001f);
+        assertEquals(.67f,boxes.get(1).score,.0001f);
+    }
+
+    @Test public void verticalDoesNotEnlargeTinyBoxesOnTexturedBackgrounds() {
+        VerticalPeople view=new VerticalPeople();
+        int[] frame=new int[1216*688];
+        for(int i=0;i<frame.length;i++) frame[i]=((i+i/1216)&1)*0x00ffffff;
+        view.begin(frame,1216,684,0,false);
+        java.util.List<Detector.Box> boxes=new java.util.ArrayList<>();
+        boxes.add(new Detector.Box(Detector.PERSON_BOX,.8f,.25f,.20f,.26f,.212f));
+        view.fitMargins(boxes);
+        Detector.Box box=boxes.get(0);
+        assertEquals(.25f+.5f/1216,box.left,.00001f);
+        assertEquals(.26f-.5f/1216,box.right,.00001f);
+        assertEquals(.206f,(box.top+box.bottom)/2,.00001f);
+        view.remember();
+        // Repeating patterns cannot justify global alignment on their own.
+        for(int i=0;i<frame.length;i++) frame[i]^=0x000c0c0c;
+        view.begin(frame,1216,684,300,false);
+        assertEquals(0,(int)ReflectionHelpers.getField(view,"offset"));
+    }
+
+    @Test public void verticalDiscardsMotionAfterCutsSeeksAndResolutionChanges() {
+        VerticalPeople view=new VerticalPeople();
+        int[] frame=new int[AerialPeople.WIDTH*AerialPeople.HEIGHT];
+        java.util.List<Detector.Box> boxes=new java.util.ArrayList<>();
+        for(int test=0;test<7;test++) {
+            java.util.Arrays.fill(frame,0);
+            view.begin(frame,1216,684,1000,false);
+            view.remember();
+            if(test==0) {
+                java.util.Arrays.fill(frame,0xff555555);
+                for(int i=-12;i<=12;i++) for(int j=-12;j<=12;j++) frame[(344+i)*1216+608+j]=0;
+            }
+            if(test==1) view.begin(frame,1216,684,1100,true);
+            if(test==6) view.reset();
+            for(int i=-3;i<=3;i++) for(int j=-3;j<=3;j++) frame[(344+i)*1216+608+j]=0xffffffff;
+            view.begin(frame,1216,test==2?608:684,test==3?2600:test==4?800:test==5?1000:1300,false);
+            view.accept(boxes,.7f,1.2f,.495f,.49f,.505f,.51f);
+            assertTrue("case "+test,boxes.isEmpty());
+        }
+    }
+
+    @Test public void aerialThresholdIsStricterOnlyAtTheVisibleBoundary() {
+        int plane=25*15,row=7*25;
+        float[] classes=new float[22*plane],dist=new float[64*plane];
+        java.util.Arrays.fill(classes,-20f);
+        for(int x:new int[]{0,6,12,24}) {
+            int anchor=row+x;
+            classes[4*plane+anchor]=x==6?-.25f:x==24?.6f:0f;
+            for(int side=0;side<4;side++) dist[(side*16+1)*plane+anchor]=40;
+        }
+        java.util.List<Detector.Box> boxes=new java.util.ArrayList<>();
+        java.util.List<Detector.Box> votes=new java.util.ArrayList<>();
+        Aerial.level(boxes,votes,java.nio.FloatBuffer.wrap(classes),java.nio.FloatBuffer.wrap(dist),32,800,450);
+        assertEquals(2,votes.size());
+        Aerial.recover(boxes,votes,800,450);
+        assertEquals(2,boxes.size());
+        assertEquals(.5f,boxes.get(0).score,.0001);
+        assertEquals(368f/800,boxes.get(0).left,.0001);
+        assertEquals(1f,boxes.get(1).right,.0001);
+    }
+    private static Detector.Box roof(float score,float x,float y) {
+        return new Detector.Box(Detector.CAR_BOX,score,x,y,x+.05f,y+.04f);
+    }
+    private static java.util.List<Detector.Box> roofVotes(float x,float y) {
+        return new java.util.ArrayList<>(java.util.Arrays.asList(
+                roof(.25f,x+.002f,y),roof(.40f,x,y),roof(.32f,x-.002f,y)));
+    }
+    @Test public void aerialRecoveryNeedsThreeVotesAndThreeDistinctNearbyCars() {
+        java.util.List<Detector.Box> cars=new java.util.ArrayList<>(java.util.Arrays.asList(
+                roof(.8f,.35f,.45f),roof(.9f,.55f,.45f)));
+        java.util.List<Detector.Box> votes=roofVotes(.45f,.45f);
+        Aerial.recover(cars,votes,800,450);
+        assertEquals(2,cars.size());
+        cars.add(roof(.85f,.65f,.45f));
+        Aerial.recover(cars,votes.subList(0,2),800,450);
+        assertEquals(3,cars.size());
+        Aerial.recover(cars,votes,800,450);
+        assertEquals(4,cars.size());
+        assertEquals(.40f,cars.get(3).score,.00001f);
+        Aerial.recover(cars,votes,800,450);
+        assertEquals(4,cars.size());
+    }
+    @Test public void aerialRecoveryRejectsClippedNestedAndIsolatedCandidates() {
+        java.util.List<Detector.Box> cars=new java.util.ArrayList<>(java.util.Arrays.asList(
+                roof(.88f,.10f,.45f),roof(.86f,.20f,.45f),roof(.90f,.30f,.45f)));
+        Aerial.recover(cars,roofVotes(.01f,.45f),800,450);
+        Aerial.recover(cars,roofVotes(.45f,.45f),800,450);
+        assertEquals(3,cars.size());
+        cars.add(new Detector.Box(Detector.CAR_BOX,.91f,.36f,.36f,.60f,.56f));
+        Aerial.recover(cars,roofVotes(.38f,.45f),800,450);
+        assertEquals(4,cars.size());
+    }
+    @Test public void aerialRecoveryDoesNotCountWeakVotesAsNeighbours() {
+        java.util.List<Detector.Box> cars=new java.util.ArrayList<>(java.util.Arrays.asList(
+                roof(.8f,.25f,.45f),roof(.9f,.35f,.45f),roof(.85f,.45f,.45f)));
+        java.util.List<Detector.Box> votes=roofVotes(.535f,.45f);
+        votes.addAll(roofVotes(.62f,.45f));
+        Aerial.recover(cars,votes,800,450);
+        assertEquals(4,cars.size());
+        assertEquals(.535f,cars.get(3).left,.00001f);
+    }
+    @Test public void aerialSharpeningKeepsPaddingAndNeverChangesTheSource() {
+        int plane=Aerial.WIDTH*Aerial.HEIGHT,first=15*Aerial.WIDTH;
+        int[] pixels=new int[plane];
+        java.util.Arrays.fill(pixels,0xff727272);
+        java.util.Arrays.fill(pixels,first,plane-first,0xff646464);
+        int center=plane/2+100;
+        pixels[center]=0xff96ff00;
+        java.nio.FloatBuffer rgb=java.nio.FloatBuffer.allocate(3*plane);
+        Aerial.normalize(pixels,new float[plane],rgb,800,450);
+        assertEquals(3*plane,rgb.position());
+        assertEquals(114/255f,rgb.get(first-1),.0001);
+        assertEquals(100/255f,rgb.get(first+10),.0001);
+        assertEquals(180/255f,rgb.get(center),.0001);
+        assertEquals(1f,rgb.get(plane+center),.0001);
+        assertEquals(0f,rgb.get(plane*2+center),.0001);
+        assertEquals(0xff96ff00,pixels[center]);
+    }
+    @Test public void nestedCabIsOneVehicleAndParkingLotSurvivesTransport() {
+        Detector.Box cab=new Detector.Box(Detector.CAR_BOX,.95f,.15f,.1f,.29f,.30f);
+        Detector.Box pickup=new Detector.Box(Detector.CAR_BOX,.86f,.1f,.1f,.3f,.45f);
+        Detector.Box neighbour=new Detector.Box(Detector.CAR_BOX,.78f,.31f,.1f,.52f,.45f);
+        java.util.List<Detector.Box> visible=Aerial.distinct(new java.util.ArrayList<>(
+            java.util.Arrays.asList(cab,pickup,neighbour)));
+        assertEquals(2,visible.size());
+        assertTrue(visible.contains(pickup));
+        assertTrue(visible.contains(neighbour));
+        java.util.List<Detector.Box> lot=new java.util.ArrayList<>();
+        for(int i=0;i<Aerial.LIMIT;i++) {
+            float x=(i%12)/12f,y=(i/12)/8f;
+            lot.add(new Detector.Box(Detector.CAR_BOX,.7f,x,y,x+.04f,y+.07f));
+        }
+        FrameAnalyzer.Result result=new FrameAnalyzer.Result(lot,67,false,Detector.CARS);
+        android.os.Bundle data=AnalysisService.encode(result);
+        FrameAnalyzer.Result decoded=AnalysisService.decode(data,Detector.CARS);
+        assertEquals(Aerial.LIMIT,decoded.boxes.size());
+        try {AnalysisService.decode(data,Detector.PEOPLE);fail("non-car limit");}
+        catch(IllegalArgumentException expected) {}
+        VehicleOverlay overlay=new VehicleOverlay(1);
+        Bitmap screen=Bitmap.createBitmap(640,360,Bitmap.Config.ARGB_8888);
+        overlay.draw(new android.graphics.Canvas(screen),decoded.boxes,0,0,640,360);
+        assertEquals(Aerial.LIMIT-1,overlay.hit(594,320,Aerial.LIMIT));
+        screen.recycle();
+    }
+    @Test public void peopleTransportAccepts64PeopleButRejectsOverflowAndCars() {
+        java.util.List<Detector.Box> crowd=new java.util.ArrayList<>();
+        for(int i=0;i<64;i++) {
+            float x=(i%8)/8f,y=(i/8)/8f;
+            crowd.add(new Detector.Box(Detector.PERSON_BOX,.72f,x,y,x+.04f,y+.09f));
+        }
+        android.os.Bundle data=AnalysisService.encode(new FrameAnalyzer.Result(crowd,51,false,Detector.PEOPLE));
+        FrameAnalyzer.Result decoded=AnalysisService.decode(data,Detector.PEOPLE);
+        assertEquals(64,decoded.boxes.size());
+        assertTrue(decoded.label().contains("64 possíveis pessoas"));
+        for(Detector.Box box:decoded.boxes) assertEquals(Detector.PERSON_BOX,box.kind);
+        crowd.add(crowd.get(0));
+        android.os.Bundle overflow=AnalysisService.encode(new FrameAnalyzer.Result(crowd,51,false,Detector.PEOPLE));
+        try {AnalysisService.decode(overflow,Detector.PEOPLE);fail("65 people");}
+        catch(IllegalArgumentException expected) {}
+        // Well within the limit, so a failure here must be due to the class.
+        try {AnalysisService.decode(AnalysisService.encode(twoCars()),Detector.PEOPLE);fail("car in people mode");}
+        catch(IllegalArgumentException expected) {}
+    }
+
+    @Test public void aerialPreviewIsReusedOnlyAfterReplyAndResizedOnRotation() throws Exception {
+        Application app=RuntimeEnvironment.getApplication();
+        java.util.ArrayList<Message> jobs=new java.util.ArrayList<>();
+        Messenger worker=new Messenger(new Handler(Looper.getMainLooper(),m->{jobs.add(Message.obtain(m));return true;}));
+        Shadows.shadowOf(app).setComponentNameAndServiceForBindService(new ComponentName(app,AnalysisService.class),worker.getBinder());
+        Bitmap wide=Bitmap.createBitmap(1280,720,Bitmap.Config.ARGB_8888);
+        Bitmap tall=Bitmap.createBitmap(720,1280,Bitmap.Config.ARGB_8888);
+        try(AnalysisClient client=new AnalysisClient(app,new AnalysisClient.Callback() {
+            public void result(int id,int at,FrameAnalyzer.Result result) {}
+            public void failure(String reason) {fail(reason);}
+        })) {
+            client.submit(1,0,Detector.CARS,wide,false,true,true,true);
+            advance(100);
+            Bitmap first=ReflectionHelpers.getField(client,"input");
+            assertNotSame(wide,first);
+            assertEquals(Bitmap.Config.RGB_565,first.getConfig());
+            assertEquals(800,first.getWidth());assertEquals(450,first.getHeight());
+            client.submit(2,0,Detector.CARS,tall,false,true,true,true);
+            assertSame(first,ReflectionHelpers.getField(client,"input"));
+            completeInference(jobs.get(0),-1);advance(100);
+            client.submit(3,0,Detector.CARS,wide,false,true,true,true);
+            assertSame(first,ReflectionHelpers.getField(client,"input"));
+            advance(100);
+            completeInference(jobs.get(1),-1);advance(100);
+            client.submit(4,0,Detector.CARS,tall,false,true,true,true);
+            Bitmap portrait=ReflectionHelpers.getField(client,"input");
+            assertNotSame(first,portrait);
+            assertEquals(270,portrait.getWidth());assertEquals(480,portrait.getHeight());
+            assertFalse(wide.isRecycled());assertFalse(tall.isRecycled());
+        } finally {wide.recycle();tall.recycle();}
+    }
+    @Test public void aerialWorkerFailureFallsBackToLightOnlyOnce() throws Exception {
+        Application app=RuntimeEnvironment.getApplication();
+        java.util.ArrayList<Message> jobs=new java.util.ArrayList<>();
+        Messenger worker=new Messenger(new Handler(Looper.getMainLooper(),m->{jobs.add(Message.obtain(m));return true;}));
+        Shadows.shadowOf(app).setComponentNameAndServiceForBindService(new ComponentName(app,AnalysisService.class),worker.getBinder());
+        java.util.List<String> failures=new java.util.ArrayList<>();
+        try(AnalysisClient client=new AnalysisClient(app,new AnalysisClient.Callback() {
+            public void result(int id,int at,FrameAnalyzer.Result result) {fail();}
+            public void failure(String reason) {failures.add(reason);}
+        })) {
+            Bitmap input=Bitmap.createBitmap(800,450,Bitmap.Config.RGB_565);
+            client.submit(10,0,Detector.CARS,input,false,true,true,true);
+            advance(100);
+            for(int i=0;i<2;i++) {
+                Message job=jobs.get(i);
+                assertEquals(i==0,job.getData().getBoolean("aerial"));
+                Message error=Message.obtain(null,1,job.arg1,job.arg2);
+                error.getData().putString("error","modelo indisponível");
+                job.replyTo.send(error);advance(100);
+            }
+            assertEquals(2,jobs.size());assertEquals(1,failures.size());
+            input.recycle();
+        }
+    }
+    @Test public void peopleBackupKeepsLiveFramesBoundedAndIgnoresLateReplies() throws Exception {
+        Application app=RuntimeEnvironment.getApplication();
+        java.util.List<Message> jobs=new java.util.ArrayList<>();
+        Messenger worker=new Messenger(new Handler(Looper.getMainLooper(),m->{jobs.add(Message.obtain(m));return true;}));
+        Shadows.shadowOf(app).setComponentNameAndServiceForBindService(new ComponentName(app,AnalysisService.class),worker.getBinder());
+        java.util.List<Integer> delivered=new java.util.ArrayList<>();
+        Bitmap capture=Bitmap.createBitmap(800,450,Bitmap.Config.ARGB_8888);
+        try(AnalysisClient client=new AnalysisClient(app,new AnalysisClient.Callback() {
+            public void result(int id,int at,FrameAnalyzer.Result result) {
+                assertEquals(Detector.PEOPLE,result.stage);
+                assertEquals(1,result.boxes.size());
+                assertEquals(Detector.PERSON_BOX,result.boxes.get(0).kind);
+                delivered.add(id);
+            }
+            public void failure(String reason) {fail(reason);}
+        })) {
+            client.submit(10,0,Detector.PEOPLE,capture,false,false,true,true,true);advance(100);
+            Message first=jobs.get(0);
+            assertTrue(first.getData().getBoolean("aerial"));
+            assertTrue(first.getData().getBoolean("vertical"));
+            Bitmap preview=first.getData().getParcelable("bitmap");
+            assertEquals(Bitmap.Config.RGB_565,preview.getConfig());
+            assertTrue(preview.getByteCount()<=768000);
+            completeInference(first,Detector.CAR_BOX);advance(100);
+            assertTrue(delivered.isEmpty());
+            assertTrue(client.backup());
+            assertEquals(2,jobs.size());
+            Message retry=jobs.get(1);
+            assertEquals(first.arg1,retry.arg1);assertEquals(Detector.PEOPLE,retry.arg2);
+            assertFalse(retry.getData().getBoolean("aerial",true));
+            assertFalse(retry.getData().getBoolean("vertical",true));
+            Bitmap retryImage=retry.getData().getParcelable("bitmap");
+            assertNotSame(preview,retryImage);
+            assertTrue(retryImage.getWidth()*retryImage.getHeight()<=125000);
+            completeInference(first,Detector.PERSON_BOX);advance(100);
+            assertTrue(delivered.isEmpty());
+            completeInference(retry,Detector.PERSON_BOX);advance(100);
+            assertEquals(java.util.Collections.singletonList(10),delivered);
+            // The live projection retains its original dimensions after the switch to Leve.
+            client.submit(11,0,Detector.PEOPLE,capture,false,false,true,false);advance(100);
+            Message light=jobs.get(2);
+            assertFalse(light.getData().getBoolean("aerial",true));
+            Bitmap scaled=light.getData().getParcelable("bitmap");
+            assertTrue(scaled.getWidth()*scaled.getHeight()<=125000);
+            assertTrue(scaled.getByteCount()<=500000);
+            completeInference(light,Detector.PERSON_BOX);advance(100);
+            assertEquals(java.util.Arrays.asList(10,11),delivered);
+            assertFalse(capture.isRecycled());
+        } finally {capture.recycle();}
+    }
+
     @Test public void savedFleetRemainsSeparateFromHistory() throws Exception {
         if(!Boolean.getBoolean("withOS")) return;
         try(ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup()) {
@@ -128,6 +655,152 @@ public class ScreenTest {
             assertTrue(roster.getText().toString().contains("Renault Master"));
             assertEquals(3,roster.getText().toString().split("\n").length);
             dialog.dismiss();
+        }
+    }
+    private FrameAnalyzer.Result twoCars() {
+        Detector.Box right=new Detector.Box(Detector.CAR_BOX,.93f,.62f,.3f,.95f,.75f);
+        Detector.Box left=new Detector.Box(Detector.CAR_BOX,.51f,.1f,.2f,.42f,.6f);
+        return new FrameAnalyzer.Result(java.util.Arrays.asList(right,left),51,false,Detector.CARS);
+    }
+    @Test public void peopleOverlayNumbersTinyNeighboursInTurquoiseWithoutShowingAPlate() {
+        Detector.Box left=new Detector.Box(Detector.PERSON_BOX,.62f,.10f,.25f,.11f,.29f);
+        Detector.Box right=new Detector.Box(Detector.PERSON_BOX,.94f,.116f,.25f,.126f,.29f);
+        FrameAnalyzer.Result people=new FrameAnalyzer.Result(java.util.Arrays.asList(right,left),43,false,Detector.PEOPLE);
+        assertSame(left,people.boxes.get(0));
+        ScanView live=new ScanView(RuntimeEnvironment.getApplication(),true);
+        live.layout(0,0,640,360);
+        Bitmap screen=Bitmap.createBitmap(640,360,Bitmap.Config.ARGB_8888);
+        Bitmap previous=Bitmap.createBitmap(80,50,Bitmap.Config.ARGB_8888);
+        try {
+            live.reading(new VehicleClient.Reading(previous,"TST1A23","Exemplo",0,"Ao vivo"));
+            live.show(null,people,null);
+            // The SDK 22 shadow does not record the RectF overload of drawRect.
+            java.util.List<Integer> colors=new java.util.ArrayList<>();
+            java.util.List<String> labels=new java.util.ArrayList<>();
+            java.util.List<Float> baselines=new java.util.ArrayList<>();
+            android.graphics.Canvas canvas=new android.graphics.Canvas(screen) {
+                @Override public void drawRect(android.graphics.RectF r,android.graphics.Paint paint) {
+                    colors.add(paint.getColor());
+                    super.drawRect(r,paint);
+                }
+                @Override public void drawText(String text,float x,float y,android.graphics.Paint paint) {
+                    labels.add(text);baselines.add(y);
+                    super.drawText(text,x,y,paint);
+                }
+            };
+            live.draw(canvas);
+            assertEquals(java.util.Arrays.asList(0xb0051d22,0xff4df3d4,0xb0051d22,0xff4df3d4),colors);
+            assertEquals(java.util.Arrays.asList("1","2"),labels);
+            // Both tags would overlap above the boxes, so the second goes below.
+            assertTrue(baselines.get(0)<left.top*360);
+            assertTrue(baselines.get(1)>right.bottom*360);
+            assertFalse(live.isClickable());
+        } finally {screen.recycle();previous.recycle();}
+    }
+
+    @Test public void carTagsAndTapsFollowFramePositionInsteadOfScore() {
+        FrameAnalyzer.Result result=twoCars();
+        assertEquals(.1f,result.boxes.get(0).left,.001f);
+        Bitmap bitmap=Bitmap.createBitmap(640,360,Bitmap.Config.ARGB_8888);
+        VehicleOverlay overlay=new VehicleOverlay(1);
+        overlay.draw(new android.graphics.Canvas(bitmap),result.boxes,0,0,640,360);
+        assertEquals(0,overlay.hit(101,110,2));
+        assertEquals(1,overlay.hit(500,180,2));
+        assertEquals(-1,overlay.hit(601,359,2));
+        assertEquals(0,overlay.hit(70,60,2)); // number tag above the first car
+        android.graphics.RectF[] tags=ReflectionHelpers.getField(overlay,"tags");
+        assertFalse(android.graphics.RectF.intersects(tags[0],tags[1]));
+        ScanView live=new ScanView(RuntimeEnvironment.getApplication(),true);
+        live.layout(0,0,640,360);
+        live.show(null,result,result.label());
+        live.reading(new VehicleClient.Reading(bitmap,"TST1A23","Exemplo",0,"Ao vivo"));
+        assertFalse(live.isClickable());
+        live.show(null,null,null);
+        assertNull(ReflectionHelpers.getField(live,"result"));
+        bitmap.recycle();
+    }
+    @Test @Config(qualifiers="w540dp-h320dp-land-mdpi")
+    public void carReviewCanZoomEachOriginalCropAndReturnToOverview() {
+        try(ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity a=c.get();
+            View top=a.getWindow().getDecorView();
+            lookup(top,"Carros").performClick();
+            Bitmap frame=Bitmap.createBitmap(1280,720,Bitmap.Config.ARGB_8888);
+            FrameAnalyzer.Result result=twoCars();
+            ReflectionHelpers.setField(a,"markedFrame",frame);
+            ReflectionHelpers.setField(a,"markedResult",result);
+            ReflectionHelpers.setField(a,"ready",true);
+            ReflectionHelpers.callInstanceMethod(a,"reviewFrame");
+            advance(100);
+            AlertDialog panel=ShadowAlertDialog.getLatestAlertDialog();
+            View content=panel.getWindow().getDecorView();
+            Button zoom=lookup(content,"Ampliar");
+            LinearLayout layout=(LinearLayout)zoom.getParent().getParent();
+            ScanView view=(ScanView)layout.getChildAt(0);
+            assertSame(frame,ReflectionHelpers.getField(view,"frame"));
+            assertNull(ReflectionHelpers.getField(view,"zoom"));
+            zoom.performClick();
+            assertEquals(VehicleClient.region(result.boxes.get(0),1280,720),ReflectionHelpers.getField(view,"zoom"));
+            lookup(content,"Próximo").performClick();
+            assertEquals(VehicleClient.region(result.boxes.get(1),1280,720),ReflectionHelpers.getField(view,"zoom"));
+            lookup(content,"Anterior").performClick();
+            assertEquals(VehicleClient.region(result.boxes.get(0),1280,720),ReflectionHelpers.getField(view,"zoom"));
+            lookup(content,"Todos").performClick();
+            assertNull(ReflectionHelpers.getField(view,"zoom"));
+            lookup(content,"Fechar").performClick();advance(100);
+            assertNull(ReflectionHelpers.getField(a,"reviewPanel"));
+            ReflectionHelpers.setField(a,"ready",false);
+        }
+    }
+    @Test public void lastPlateKeepsItsOwnCropUntilExpiryAndLateRepliesAreIgnored() throws Exception {
+        Application app=RuntimeEnvironment.getApplication();
+        app.getSharedPreferences("vehicle_notes",0).edit().clear().commit();
+        java.util.ArrayList<Message> jobs=new java.util.ArrayList<>();
+        Messenger remote=new Messenger(new Handler(Looper.getMainLooper(),message->{
+            jobs.add(Message.obtain(message));return true;
+        }));
+        Shadows.shadowOf(app).setComponentNameAndServiceForBindService(new ComponentName(app,VehicleService.class),remote.getBinder());
+        Bitmap frame=Bitmap.createBitmap(1280,720,Bitmap.Config.ARGB_8888);
+        try(ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity a=c.get();
+            lookup(a.getWindow().getDecorView(),"Carros").performClick();
+            VehicleClient client=new VehicleClient(a,s->ReflectionHelpers.callInstanceMethod(a,"vehicleUpdate",
+                ReflectionHelpers.ClassParameter.from(String.class,s)));
+            ReflectionHelpers.setField(a,"vehicles",client);
+            TextView status=ReflectionHelpers.getField(a,"status");
+            ImageView thumb=ReflectionHelpers.getField(a,"vehicleThumb");
+            client.offer(frame,twoCars(),"Vídeo 00:01.0");advance(100);
+            Message first=jobs.get(0);
+            Bitmap crop=first.getData().getParcelable("crop");
+            Message hit=Message.obtain(null,1,first.arg1,0);
+            hit.getData().putString("plate","TST1A23");
+            first.replyTo.send(hit);advance(1500);
+            assertSame(crop,client.latest().crop);
+            assertEquals(View.VISIBLE,thumb.getVisibility());
+            assertTrue(status.getText().toString().startsWith("TST1A23"));
+            client.offer(frame,twoCars(),"Vídeo 00:02.5");advance(100);
+            Message second=jobs.get(1);
+            Message weak=Message.obtain(null,1,second.arg1,0);
+            weak.getData().putString("model","Sugestão de outro carro");
+            second.replyTo.send(weak);advance(100);
+            assertSame(crop,client.latest().crop);
+            assertTrue(status.getText().toString().contains("00:01.0"));
+            assertFalse(status.getText().toString().contains("outro carro"));
+            advance(4000);
+            assertNull(client.latest());
+            assertNull(thumb.getDrawable());
+            client.offer(frame,twoCars(),"Vídeo 00:07.0");advance(100);
+            Message last=jobs.get(2);
+            ReflectionHelpers.callInstanceMethod(a,"resetReviewPosition");
+            Message late=Message.obtain(null,1,last.arg1,0);
+            late.getData().putString("plate","TST4B56");
+            last.replyTo.send(late);advance(100);
+            assertNull(ReflectionHelpers.getField(a,"vehicles"));
+            assertEquals("Carros",status.getText().toString());
+            assertEquals(2,VehicleBook.entries(a).length());
+        } finally {
+            app.getSharedPreferences("vehicle_notes",0).edit().clear().commit();
+            frame.recycle();
         }
     }
     @Test public void truckRowsRequireThreeSeparateBoxesAndAlignment() {
@@ -221,6 +894,53 @@ public class ScreenTest {
             advance(100);assertEquals(0,VehicleBook.entries(app).length());
         }
     }
+    private void checkPeopleLiveIntent(MainActivity a,boolean aerial,boolean vertical) {
+        a.onActivityResult(12,Activity.RESULT_OK,new Intent());
+        advance(50);
+        Intent service=Shadows.shadowOf(a).getNextStartedService();
+        assertEquals(LiveService.class.getName(),service.getComponent().getClassName());
+        assertEquals(Detector.PEOPLE,service.getIntExtra("mode",-1));
+        assertEquals(aerial,service.getBooleanExtra("aerial",!aerial));
+        assertEquals(vertical,service.getBooleanExtra("vertical",!vertical));
+        assertTrue(service.getBooleanExtra("fast",false));
+        assertNotNull(service.getParcelableExtra("consent"));
+        ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+        advance(50);
+        assertNotNull(Shadows.shadowOf(a).getNextStoppedService());
+    }
+
+    @Test public void peopleLiveModeIsIndependentFromCarsAndWater() {
+        try(ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity a=c.get();
+            View top=a.getWindow().getDecorView();
+            lookup(top,"Rápido").performClick();
+            lookup(top,"Carros").performClick();
+            lookup(top,"Aéreo").performClick();
+            assertTrue(lookup(top,"Leve").isShown());
+            lookup(top,"Pessoas").performClick();
+            assertTrue(lookup(top,"Vertical").isShown());
+            checkPeopleLiveIntent(a,true,true);
+            lookup(top,"Vertical").performClick();
+            assertTrue(lookup(top,"Aéreo").isShown());
+            assertNull(lookup(top,"Registros"));
+            checkPeopleLiveIntent(a,true,false);
+            lookup(top,"Aéreo").performClick();
+            lookup(top,"Carros").performClick();
+            assertTrue(lookup(top,"Leve").isShown());
+            lookup(top,"Leve").performClick();
+            lookup(top,"Pessoas").performClick();
+            assertTrue(lookup(top,"Leve").isShown());
+            checkPeopleLiveIntent(a,false,false);
+            lookup(top,"Leve").performClick();
+            assertTrue(lookup(top,"Vertical").isShown());
+            lookup(top,"Carros").performClick();
+            assertTrue(lookup(top,"Aéreo").isShown());
+            lookup(top,"Água").performClick();
+            assertTrue(lookup(top,"Detalhado").isShown());
+            assertNull(ReflectionHelpers.getField(a,"vehicles"));
+        }
+    }
+
     @Test public void launchModePickerAndConsent() throws Exception {
         try(ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup()) {
             MainActivity a=controller.get();
@@ -465,6 +1185,177 @@ public class ScreenTest {
             placeholder.delete();
         }
     }
+    @Implements(TextureView.class)
+    public static class CarTexture extends org.robolectric.shadows.ShadowView {
+        @Implementation protected boolean isAvailable() {return true;}
+        @Implementation protected Bitmap getBitmap(int w,int h) {
+            assertTrue(w*h<=1250000);
+            return Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
+        }
+    }
+
+    @Test @Config(shadows=CarTexture.class)
+    public void pausedPeopleReviewKeepsContextAndDoesNotSwitchCarsToBackup() throws Exception {
+        Application app=RuntimeEnvironment.getApplication();
+        ShadowMediaPlayer.setCreateListener((real,shadow)->{
+            ReflectionHelpers.setField(shadow,"videoWidth",1920);
+            ReflectionHelpers.setField(shadow,"videoHeight",1080);
+        });
+        ShadowMediaPlayer.setMediaInfoProvider(data->new ShadowMediaPlayer.MediaInfo(10000,10));
+        java.util.List<Message> jobs=new java.util.ArrayList<>();
+        Messenger worker=new Messenger(new Handler(Looper.getMainLooper(),m->{jobs.add(Message.obtain(m));return true;}));
+        Shadows.shadowOf(app).setComponentNameAndServiceForBindService(new ComponentName(app,AnalysisService.class),worker.getBinder());
+        File f=File.createTempFile("people-review",".mp4",app.getCacheDir());
+        SurfaceTexture st=new SurfaceTexture(0);
+        try(ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity a=c.get();
+            View top=a.getWindow().getDecorView();
+            lookup(top,"Pessoas").performClick();
+            a.onActivityResult(11,Activity.RESULT_OK,new Intent().setData(android.net.Uri.fromFile(f)));
+            VideoReader reader=ReflectionHelpers.getField(a,"video");
+            reader.onSurfaceTextureAvailable(st,640,360);
+            advance(500);reader.onSurfaceTextureUpdated(st);advance(50);
+            completeInference(jobs.get(0),-1);advance(100);
+            lookup(top,"Pausar").performClick();advance(50);
+            Message paused=jobs.get(1);
+            assertEquals(Detector.PEOPLE,paused.arg2);
+            assertTrue(paused.getData().getBoolean("aerial"));
+            assertTrue(paused.getData().getBoolean("vertical"));
+            Bitmap sent=paused.getData().getParcelable("bitmap");
+            assertEquals(Bitmap.Config.RGB_565,sent.getConfig());
+            assertEquals(800,sent.getWidth());assertEquals(450,sent.getHeight());
+            Message error=Message.obtain(null,1,paused.arg1,paused.arg2);
+            error.getData().putString("error","modelo indisponível");
+            paused.replyTo.send(error);advance(100);
+            Message retry=jobs.get(2);
+            assertFalse(retry.getData().getBoolean("aerial",true));
+            assertFalse(retry.getData().getBoolean("vertical",true));
+            Detector.Box left=new Detector.Box(Detector.PERSON_BOX,.61f,.01f,.25f,.02f,.28f);
+            Detector.Box right=new Detector.Box(Detector.PERSON_BOX,.91f,.98f,.25f,.99f,.28f);
+            Message answer=Message.obtain(null,1,retry.arg1,retry.arg2);
+            answer.setData(AnalysisService.encode(new FrameAnalyzer.Result(
+                    java.util.Arrays.asList(right,left),90,false,Detector.PEOPLE)));
+            retry.replyTo.send(answer);advance(100);
+            assertTrue(lookup(top,"Leve").isShown());
+            assertNull(ReflectionHelpers.getField(a,"vehicles"));
+            lookup(top,"Ver detecção").performClick();advance(100);
+            AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
+            View panel=dialog.getWindow().getDecorView();
+            LinearLayout controls=(LinearLayout)lookup(panel,"Ampliar").getParent();
+            TextView label=(TextView)controls.getChildAt(0);
+            ScanView view=(ScanView)((LinearLayout)controls.getParent()).getChildAt(0);
+            Bitmap frame=ReflectionHelpers.getField(view,"frame");
+            assertEquals(Bitmap.Config.ARGB_8888,frame.getConfig());
+            assertEquals(800,frame.getWidth());assertEquals(450,frame.getHeight());
+            view.layout(0,0,640,360);
+            Bitmap screen=Bitmap.createBitmap(640,360,Bitmap.Config.ARGB_8888);
+            view.draw(new android.graphics.Canvas(screen));
+            tap(view,12,78); // tag above the left person
+            assertTrue(label.getText().toString().startsWith("Pessoa 1 de 2 · 61%"));
+            android.graphics.Rect crop=ReflectionHelpers.getField(view,"zoom");
+            assertEquals(0,crop.left);assertTrue(crop.contains(12,119));
+            assertTrue(crop.width()>=frame.getWidth()/4 && crop.height()>=frame.getHeight()/4);
+            assertTrue(crop.width()<frame.getWidth() && crop.height()<frame.getHeight());
+            lookup(panel,"Próxima").performClick();
+            assertTrue(label.getText().toString().startsWith("Pessoa 2 de 2 · 91%"));
+            crop=ReflectionHelpers.getField(view,"zoom");
+            assertEquals(frame.getWidth(),crop.right);assertTrue(crop.contains(788,119));
+            view.draw(new android.graphics.Canvas(screen));
+            lookup(panel,"Todas").performClick();
+            assertFalse(view.zoomed());
+            lookup(panel,"Fechar").performClick();advance(100);
+            screen.recycle();
+            ReflectionHelpers.callInstanceMethod(a,"resetReviewPosition");
+            assertNull(ReflectionHelpers.getField(a,"markedFrame"));
+            assertNull(ReflectionHelpers.getField(a,"markedResult"));
+            assertFalse(lookup(top,"Ver detecção").isShown());
+            lookup(top,"Carros").performClick();advance(300);
+            assertTrue(lookup(top,"Aéreo").isShown());
+            Message car=jobs.get(3);
+            assertEquals(Detector.CARS,car.arg2);
+            assertTrue(car.getData().getBoolean("aerial"));
+            completeInference(car,-1);advance(100);
+        } finally {st.release();ShadowMediaPlayer.resetStaticState();f.delete();}
+    }
+
+    @Test @Config(shadows=CarTexture.class)
+    public void pausedCarVideoWithoutDetectionsSupportsManualZoom() throws Exception {
+        Application app=RuntimeEnvironment.getApplication();
+        ShadowMediaPlayer.setCreateListener((real,shadow)->{
+            ReflectionHelpers.setField(shadow,"videoWidth",1920);
+            ReflectionHelpers.setField(shadow,"videoHeight",1080);
+        });
+        ShadowMediaPlayer.setMediaInfoProvider(data->new ShadowMediaPlayer.MediaInfo(10000,10));
+        java.util.ArrayList<Message> pending=new java.util.ArrayList<>();
+        Messenger replies=new Messenger(new Handler(Looper.getMainLooper(),m->{
+            pending.add(Message.obtain(m));return true;
+        }));
+        Shadows.shadowOf(app).setComponentNameAndServiceForBindService(
+            new ComponentName(app,AnalysisService.class),replies.getBinder());
+        File f=File.createTempFile("car-review",".mp4",app.getCacheDir());
+        try(ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity a=c.get();
+            View top=a.getWindow().getDecorView();
+            lookup(top,"Carros").performClick();
+            a.onActivityResult(11,Activity.RESULT_OK,new Intent().setData(android.net.Uri.fromFile(f)));
+            VideoReader reader=ReflectionHelpers.getField(a,"video");
+            SurfaceTexture st=new SurfaceTexture(0);
+            reader.onSurfaceTextureAvailable(st,640,360);
+            advance(500);reader.onSurfaceTextureUpdated(st);advance(50);
+            completeInference(pending.get(0),-1);advance(100);
+            lookup(top,"Pausar").performClick();advance(50);
+            Bitmap sent=pending.get(1).getData().getParcelable("bitmap");
+            assertTrue(pending.get(1).getData().getBoolean("aerial"));
+            assertEquals(800,sent.getWidth());
+            assertEquals(450,sent.getHeight());
+            assertEquals(Bitmap.Config.RGB_565,sent.getConfig());
+            assertTrue(sent.getByteCount()<=768000);
+            completeInference(pending.get(1),-1);advance(100);
+            assertNull(ReflectionHelpers.getField(a,"vehicles"));
+            lookup(top,"Ver quadro").performClick();advance(100);
+            AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
+            View panel=dialog.getWindow().getDecorView();
+            Button zoom=lookup(panel,"Ampliar");
+            LinearLayout layout=(LinearLayout)zoom.getParent().getParent();
+            ScanView view=(ScanView)layout.getChildAt(0);
+            Bitmap frame=ReflectionHelpers.getField(view,"frame");
+            assertEquals(1280,frame.getWidth());
+            view.layout(0,0,600,400);
+            view.draw(new android.graphics.Canvas(Bitmap.createBitmap(600,400,Bitmap.Config.ARGB_8888)));
+            zoom.performClick();
+            android.graphics.Rect crop=ReflectionHelpers.getField(view,"zoom");
+            assertEquals(640,crop.centerX());assertEquals(360,crop.centerY());
+            lookup(panel,"Voltar").performClick();
+            tap(view,300,10); // letterbox
+            assertFalse(view.zoomed());
+            tap(view,597,364);
+            crop=ReflectionHelpers.getField(view,"zoom");
+            assertEquals(1280,crop.right);assertEquals(720,crop.bottom);
+            assertEquals(1280/3,crop.width());assertEquals(720/3,crop.height());
+            tap(view,300,180);
+            assertFalse(view.zoomed());
+            lookup(panel,"Fechar").performClick();advance(100);
+            lookup(top,"Aéreo").performClick();advance(80);
+            assertTrue(lookup(top,"Leve").isShown());
+            Message light=pending.get(2);
+            assertFalse(light.getData().getBoolean("aerial"));
+            Bitmap small=light.getData().getParcelable("bitmap");
+            assertTrue(small.getWidth()*small.getHeight()<=125000);
+            completeInference(light,-1);advance(100);
+            lookup(top,"Continuar").performClick();advance(50);
+            assertNull(ReflectionHelpers.getField(a,"markedFrame"));
+            st.release();
+        } finally {ShadowMediaPlayer.resetStaticState();f.delete();}
+    }
+    private void tap(View view,int x,int y) {
+        long now=android.os.SystemClock.uptimeMillis();
+        for(int action:new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP}) {
+            MotionEvent event=MotionEvent.obtain(now,now,action,x,y,0);
+            view.dispatchTouchEvent(event);event.recycle();
+        }
+        advance(100);
+    }
+
     @Implements(TextureView.class)
     public static class SimulatedTexture extends org.robolectric.shadows.ShadowView {
         @Implementation protected boolean isAvailable() {return true;}
