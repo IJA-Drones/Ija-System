@@ -31,7 +31,9 @@
             <input class="form-control{% if errors.get('data_baixa') %} is-invalid{% endif %}" id="data-baixa" name="data_baixa" type="date" required value="{{ form.get('data_baixa', '') }}"{% if not editavel %} readonly{% endif %}>
             {% if errors.get('data_baixa') %}<div class="invalid-feedback">{{ errors.data_baixa }}</div>{% endif %}
           {% endif %}
-          {% if lancamento.banco_agro %}
+          {% if lancamento.motivo_caixinha %}
+            <div class="small text-muted mt-2">CAIXINHA · Fora dos saldos bancários</div>
+          {% elif lancamento.banco_agro %}
             <div class="small text-muted mt-2">Banco · {{ lancamento.banco_agro.nome }}</div>
           {% endif %}
           {% if editavel %}

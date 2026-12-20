@@ -107,7 +107,9 @@
     <script src="{{ url_for('static', filename='js/permission-controls.js', v='20261009a') }}" defer></script>
     {% endif %}
     {% if current_user.is_authenticated %}
-    <script type="application/json" data-screen-guide-config>{{ {'groups': azul_practical_catalog|default([]), 'url': azul_help_url|default(none), 'chat_key': azul_chat_key|default('')}|tojson }}</script>
+    {% set guide_groups = azul_practical_catalog|default([]) %}
+    {% if is_financeiro_context %}{% set guide_groups = guide_groups|selectattr('area', 'equalto', 'financeiro')|list %}{% endif %}
+    <script type="application/json" data-screen-guide-config>{{ {'groups': guide_groups, 'url': azul_help_url|default(none), 'chat_key': azul_chat_key|default('')}|tojson }}</script>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/components/screen-guide.css', v='20261119-ia-modulos-2') }}">
     <script src="{{ url_for('static', filename='js/screen-guide.js', v='20261119-ia-modulos-2') }}" defer></script>
     {% endif %}
@@ -287,7 +289,7 @@
                   aria-pressed="{{ 'true' if is_agro_context else 'false' }}"
                  data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.admin_agro')) if central_ti_url_allowed is defined else true) else 'false' }}">
                   <span class="admin-context-btn-icon"><i class="bi bi-tree-fill"></i></span>
-                  <span>Agro</span>
+                  <span>{{ 'Operação agrícola' if is_financeiro_context else 'Agro' }}</span>
                 </button>
                 {% endif %}
                 {% if can_access_financeiro_context %}

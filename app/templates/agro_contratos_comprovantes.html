@@ -13,10 +13,10 @@
   <div class="listing-header mb-4">
     <div>
       <h2 class="text-dark m-0">
-        <i class="bi bi-receipt-cutoff me-2 text-primary"></i> Comprovantes Agro
+        <i class="bi bi-receipt-cutoff me-2 text-primary"></i> Comprovantes
       </h2>
       <p class="text-muted small mb-0">
-        Comprovantes de pagamento vinculados aos contratos Agro.
+        Comprovantes de pagamento vinculados aos contratos.
         Total: <strong>{{ filters.total }}</strong>
         {% if filters.q or filters.equipe_id %}
           <span class="badge bg-filter-custom ms-2">Filtrado</span>
@@ -125,7 +125,7 @@
               <th>Cliente / Fazenda</th>
               <th>Valores</th>
               <th>Operacional</th>
-              <th>Acoes</th>
+              <th>Ações</th>
             </tr>
           </thead>
           <tbody>
@@ -139,7 +139,7 @@
                   </div>
                   <div class="text-muted small">
                     {% if contrato.comprovante_pagamento_path and contrato.comprovante_pagamento_path.startswith('skybox://') %}
-                      Skybox - Comprovantes Agro
+                      Skybox
                     {% else %}
                       Armazenamento local
                     {% endif %}
@@ -150,7 +150,7 @@
                   <div class="fw-bold">#{{ contrato.id }}</div>
                   <div class="text-muted small">{{ contrato.contratante_nome }}</div>
                   <div class="text-muted small">
-                    Protocolo: {{ contrato.orcamento.protocolo or 'Nao informado' }}
+                    Protocolo: {{ contrato.orcamento.protocolo or 'Não informado' }}
                   </div>
                 </td>
 
@@ -163,7 +163,7 @@
                 <td data-label="Valores">
                   <div class="fw-bold">{{ contrato.valor_total|currencybr or '-' }}</div>
                   <div class="text-muted small">Assinatura: {{ contrato.data_assinatura.strftime('%d/%m/%Y') if contrato.data_assinatura else '-' }}</div>
-                  <div class="text-muted small">Culturas: {{ contrato.culturas_formatadas or 'Nao informadas' }}</div>
+                  <div class="text-muted small">Culturas: {{ contrato.culturas_formatadas or 'Não informadas' }}</div>
                 </td>
 
                 <td data-label="Operacional">
@@ -175,7 +175,7 @@
                   </div>
                 </td>
 
-                <td data-label="Acoes" class="listing-cell-actions">
+                <td data-label="Ações" class="listing-cell-actions">
                   <div class="d-flex flex-wrap gap-2">
                     <a href="{{ url_for('main.agro_contrato_comprovante_pagamento', contrato_id=contrato.id) }}" target="_blank" class="btn btn-outline-primary btn-sm" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_contrato_comprovante_pagamento', contrato_id=contrato.id)) if central_ti_url_allowed is defined else true) else 'false' }}">
                       <i class="bi bi-box-arrow-up-right"></i> Abrir
@@ -214,7 +214,7 @@
     {% if filters.total_pages > 1 %}
       <div class="card-footer bg-transparent py-3 border-top">
         <div class="d-flex justify-content-between align-items-center">
-          <span class="small text-muted">Pagina <strong>{{ filters.page }}</strong> de {{ filters.total_pages }}</span>
+          <span class="small text-muted">Página <strong>{{ filters.page }}</strong> de {{ filters.total_pages }}</span>
           <nav>
             <ul class="pagination pagination-sm mb-0 listing-pagination">
               <li class="page-item {% if filters.page <= 1 %}disabled{% endif %}">
@@ -222,7 +222,7 @@
               </li>
               <li class="page-item active"><span class="page-link shadow-none">{{ filters.page }}</span></li>
               <li class="page-item {% if filters.page >= filters.total_pages %}disabled{% endif %}">
-                <a class="page-link shadow-none" href="{{ url_for('main.agro_contratos_comprovantes', page=filters.page+1, **pagination_args) }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_contratos_comprovantes', page=filters.page+1, **pagination_args)) if central_ti_url_allowed is defined else true) else 'false' }}">Proxima</a>
+                <a class="page-link shadow-none" href="{{ url_for('main.agro_contratos_comprovantes', page=filters.page+1, **pagination_args) }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_contratos_comprovantes', page=filters.page+1, **pagination_args)) if central_ti_url_allowed is defined else true) else 'false' }}">Próxima</a>
               </li>
             </ul>
           </nav>
