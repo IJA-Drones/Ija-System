@@ -1,0 +1,17 @@
+<div class="{{ banco_coluna }}">
+  <label for="banco_agro_id" class="form-label fw-bold small text-muted">Banco *</label>
+  <select id="banco_agro_id" name="banco_agro_id" class="form-select {% if errors.get('banco_agro_id') %}is-invalid{% endif %}">
+    <option value="">Selecione</option>
+    <option value="caixinha" {% if form.get('banco_agro_id') == 'caixinha' %}selected{% endif %}>CAIXINHA</option>
+    {% for banco in bancos %}
+      <option value="{{ banco.id }}" {% if form.get('banco_agro_id')|string == banco.id|string %}selected{% endif %}>{{ banco.nome }} - {{ banco.banco_nome }}</option>
+    {% endfor %}
+  </select>
+  {% if errors.get('banco_agro_id') %}<div class="invalid-feedback">{{ errors.get('banco_agro_id') }}</div>{% endif %}
+</div>
+<div id="motivo_caixinha_campo" class="col-12">
+  <label for="motivo_caixinha" class="form-label fw-bold small text-muted">Motivo do uso da CAIXINHA *</label>
+  <textarea id="motivo_caixinha" name="motivo_caixinha" rows="2" maxlength="1000" aria-describedby="motivo_caixinha_ajuda{% if errors.get('motivo_caixinha') %} motivo_caixinha_erro{% endif %}" {% if form.get('banco_agro_id') == 'caixinha' %}required{% endif %} class="form-control {% if errors.get('motivo_caixinha') %}is-invalid{% endif %}">{{ form.get('motivo_caixinha', '') }}</textarea>
+  {% if errors.get('motivo_caixinha') %}<div id="motivo_caixinha_erro" class="invalid-feedback">{{ errors.get('motivo_caixinha') }}</div>{% endif %}
+  <div id="motivo_caixinha_ajuda" class="form-text">Explique por que o valor não passou por um banco cadastrado e por que deve ficar fora do cálculo dos saldos.</div>
+</div>

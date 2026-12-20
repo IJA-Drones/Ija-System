@@ -13,7 +13,7 @@
       <h2 class="agro-page-title">
         <i class="bi bi-cash-coin me-2 text-primary"></i> Painel Financeiro
       </h2>
-      <p class="agro-page-subtitle">Caixa, recebiveis e lancamentos manuais da empresa.</p>
+      <p class="agro-page-subtitle">Caixa, recebíveis e lançamentos manuais da empresa.</p>
     </div>
 
     <div class="agro-actions-inline agro-finance-top-actions">
@@ -42,29 +42,29 @@
           </li>
           <li>
             <a href="{{ url_for('main.agro_financeiro_listar') }}" class="dropdown-item py-2" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_financeiro_listar')) if central_ti_url_allowed is defined else true) else 'false' }}">
-              <i class="bi bi-receipt-cutoff text-primary me-2"></i> Recebiveis
+              <i class="bi bi-receipt-cutoff text-primary me-2"></i> Recebíveis
             </a>
           </li>
           <li>
             <a href="{{ url_for('main.agro_caixa_diario') }}" class="dropdown-item py-2" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_caixa_diario')) if central_ti_url_allowed is defined else true) else 'false' }}">
-              <i class="bi bi-journal-text text-success me-2"></i> Caixa diario
+              <i class="bi bi-journal-text text-success me-2"></i> Caixa diário
             </a>
           </li>
           <li>
             <a href="{{ url_for('main.agro_bancos_conciliacao') }}" class="dropdown-item py-2" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_bancos_conciliacao')) if central_ti_url_allowed is defined else true) else 'false' }}">
-              <i class="bi bi-bank2 text-secondary me-2"></i> Conciliacao bancaria
+              <i class="bi bi-bank2 text-secondary me-2"></i> Conciliação bancária
             </a>
           </li>
           <li>
             <a href="{{ url_for('main.agro_bancos_listar') }}" class="dropdown-item py-2" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_bancos_listar')) if central_ti_url_allowed is defined else true) else 'false' }}">
-              <i class="bi bi-bank text-secondary me-2"></i> Bancos Agro
+              <i class="bi bi-bank text-secondary me-2"></i> Bancos
             </a>
           </li>
         </ul>
       </div>
       {% if (central_ti_ui_guard(['main.agro_financeiro_configuracoes'], (can_manage_competencias)) if central_ti_ui_guard is defined else (can_manage_competencias)) %}
         <a href="{{ url_for('main.agro_financeiro_configuracoes') }}" class="btn btn-primary btn-sm d-flex align-items-center gap-2" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_financeiro_configuracoes')) if central_ti_url_allowed is defined else true) else 'false' }}">
-          <i class="bi bi-sliders"></i> Configuracoes
+          <i class="bi bi-sliders"></i> Configurações
         </a>
       {% endif %}
     </div>
@@ -73,7 +73,7 @@
   <div class="row g-3 mb-4">
     <div class="col-md-3">
       <div class="agro-finance-stat-card is-primary">
-        <span class="agro-stat-label">Recebiveis</span>
+        <span class="agro-stat-label">Recebíveis</span>
         <span class="agro-stat-value">{{ total_recebiveis }}</span>
         <div class="agro-finance-stat-note">{{ total_recebiveis_pendentes }} pendente(s)</div>
       </div>
@@ -86,16 +86,16 @@
     </div>
     <div class="col-md-3">
       <div class="agro-finance-stat-card is-danger">
-        <span class="agro-stat-label">Saidas manuais</span>
+        <span class="agro-stat-label">Saídas manuais</span>
         <span class="agro-stat-value">{{ total_saidas_manuais }}</span>
       </div>
     </div>
     <div class="col-md-3">
       <div class="agro-finance-stat-card is-warning">
-        <span class="agro-stat-label">Bancos Agro</span>
+        <span class="agro-stat-label">Bancos</span>
         <span class="agro-stat-value">{{ total_bancos_agro }}</span>
         {% if can_manage_competencias %}
-          <div class="agro-finance-stat-note">{{ competencias_configuradas }} competencia(s) liberada(s)</div>
+          <div class="agro-finance-stat-note">{{ competencias_configuradas }} competência(s) liberada(s)</div>
         {% endif %}
       </div>
     </div>
@@ -117,28 +117,28 @@
                 <i class="bi bi-wallet2"></i>
               </span>
               <h6 class="agro-shortcut-title">Contas</h6>
-              <p class="agro-shortcut-copy">Visao central das contas a pagar e a receber.</p>
+              <p class="agro-shortcut-copy">Visão geral das contas a pagar e a receber.</p>
             </a>
             <a href="{{ url_for('main.agro_contas_receber_listar') }}" class="agro-panel-card agro-shortcut-card agro-finance-shortcut-card is-success" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_contas_receber_listar')) if central_ti_url_allowed is defined else true) else 'false' }}">
               <span class="agro-shortcut-icon">
                 <i class="bi bi-cash-stack"></i>
               </span>
               <h6 class="agro-shortcut-title">Contas a receber</h6>
-              <p class="agro-shortcut-copy">Acompanhe pendencias e baixas de recebimento.</p>
+              <p class="agro-shortcut-copy">Acompanhe pendências e baixas de recebimento.</p>
             </a>
             <a href="{{ url_for('main.agro_contas_pagar_listar') }}" class="agro-panel-card agro-shortcut-card agro-finance-shortcut-card is-danger" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_contas_pagar_listar')) if central_ti_url_allowed is defined else true) else 'false' }}">
               <span class="agro-shortcut-icon">
                 <i class="bi bi-credit-card-2-front"></i>
               </span>
               <h6 class="agro-shortcut-title">Contas a pagar</h6>
-              <p class="agro-shortcut-copy">Controle os compromissos e pagamentos do Agro.</p>
+              <p class="agro-shortcut-copy">Controle os compromissos e pagamentos da empresa.</p>
             </a>
             <a href="{{ url_for('main.agro_financeiro_listar') }}" class="agro-panel-card agro-shortcut-card agro-finance-shortcut-card" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_financeiro_listar')) if central_ti_url_allowed is defined else true) else 'false' }}">
               <span class="agro-shortcut-icon">
                 <i class="bi bi-receipt-cutoff"></i>
               </span>
-              <h6 class="agro-shortcut-title">Recebiveis</h6>
-              <p class="agro-shortcut-copy">Consulte os lancamentos vinculados aos contratos.</p>
+              <h6 class="agro-shortcut-title">Recebíveis</h6>
+              <p class="agro-shortcut-copy">Consulte os lançamentos vinculados aos contratos.</p>
             </a>
             {% if is_editable %}
               <a href="{{ url_for('main.agro_financeiro_entrada_novo') }}" class="agro-panel-card agro-shortcut-card agro-finance-shortcut-card is-success" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_financeiro_entrada_novo')) if central_ti_url_allowed is defined else true) else 'false' }}">
@@ -152,23 +152,23 @@
                 <span class="agro-shortcut-icon">
                   <i class="bi bi-plus-circle"></i>
                 </span>
-                <h6 class="agro-shortcut-title">Nova saida manual</h6>
-                <p class="agro-shortcut-copy">Registre despesas avulsas com o mesmo padrao visual.</p>
+                <h6 class="agro-shortcut-title">Nova saída manual</h6>
+                <p class="agro-shortcut-copy">Registre despesas avulsas.</p>
               </a>
             {% endif %}
             <a href="{{ url_for('main.agro_bancos_conciliacao') }}" class="agro-panel-card agro-shortcut-card agro-finance-shortcut-card is-secondary" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_bancos_conciliacao')) if central_ti_url_allowed is defined else true) else 'false' }}">
               <span class="agro-shortcut-icon">
                 <i class="bi bi-bank2"></i>
               </span>
-              <h6 class="agro-shortcut-title">Conciliacao bancaria</h6>
-              <p class="agro-shortcut-copy">Conferencias e ajustes por banco e competencia.</p>
+              <h6 class="agro-shortcut-title">Conciliação bancária</h6>
+              <p class="agro-shortcut-copy">Confira os movimentos por banco e competência.</p>
             </a>
             <a href="{{ url_for('main.agro_bancos_listar') }}" class="agro-panel-card agro-shortcut-card agro-finance-shortcut-card is-secondary" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_bancos_listar')) if central_ti_url_allowed is defined else true) else 'false' }}">
               <span class="agro-shortcut-icon">
                 <i class="bi bi-bank"></i>
               </span>
-              <h6 class="agro-shortcut-title">Bancos Agro</h6>
-              <p class="agro-shortcut-copy">Cadastros, contas e saldos bancarios do modulo.</p>
+              <h6 class="agro-shortcut-title">Bancos</h6>
+              <p class="agro-shortcut-copy">Consulte os bancos cadastrados e seus saldos.</p>
             </a>
           </div>
         </div>
@@ -180,7 +180,7 @@
         <div class="agro-card-head">
           <div>
             <h5 class="agro-card-title">Caixa de hoje</h5>
-            <p class="agro-finance-panel-copy">Resumo rapido para saber se o caixa diario ja foi aberto e qual o saldo calculado.</p>
+            <p class="agro-finance-panel-copy">Confira se o caixa diário já foi aberto e consulte o saldo calculado.</p>
           </div>
         </div>
         <div class="agro-card-body">
@@ -197,7 +197,7 @@
             </div>
           {% else %}
             <div class="agro-finance-caixa-item">
-              <div class="small text-muted">Ainda nao existe caixa aberto para hoje.</div>
+              <div class="small text-muted">O caixa de hoje ainda não foi aberto.</div>
             </div>
           {% endif %}
 

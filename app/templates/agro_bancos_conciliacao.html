@@ -36,6 +36,9 @@
     </div>
   </div>
 
+  {% if caixinha %}
+    <p class="text-muted mb-4">Os lançamentos CAIXINHA ficam fora dos saldos bancários.</p>
+  {% else %}
   <div class="row g-3 mb-4">
     <div class="col-md-3">
       <div class="card info status-primary shadow-sm rounded-4 border-0 h-100">
@@ -112,7 +115,7 @@
       <div class="row g-3">
         <div class="col-lg-6">
           <div class="small text-muted">Banco analisado</div>
-          <div class="fw-semibold fs-5">{{ banco_selecionado.nome if banco_selecionado else 'Todos os bancos Agro' }}</div>
+          <div class="fw-semibold fs-5">{{ banco_selecionado.nome if banco_selecionado else 'Todos os bancos' }}</div>
           <div class="text-muted small">
             {{ banco_selecionado.banco_nome if banco_selecionado else 'Visão consolidada de todos os bancos cadastrados.' }}
           </div>
@@ -126,6 +129,8 @@
       </div>
     </div>
   </div>
+
+  {% endif %}
 
   <div class="card shadow-sm rounded-4 mb-4 border-0">
     <div class="card-header border-0 p-3 d-flex justify-content-between align-items-center listing-filter-header"
@@ -145,11 +150,15 @@
     <div class="collapse {% if filters.q or filters.banco_agro_id or filters.mes or filters.ano or filters.conciliacao_status or filters.movimento %}show{% endif %}" id="collapseFiltrosConciliacaoAgro">
       <div class="card-body pt-0 listing-filter-body">
         <form method="GET" action="{{ url_for('main.agro_bancos_conciliacao') }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_bancos_conciliacao'), 'GET') if central_ti_url_allowed is defined else true) else 'false' }}">
+          {% if g.financeiro_empresa and g.financeiro_empresa.slug != 'ija' %}
+            <input type="hidden" name="empresa" value="{{ g.financeiro_empresa.slug }}">
+          {% endif %}
           <div class="row g-2 align-items-end">
             <div class="col-md-3">
               <label class="small text-muted mb-1">Banco</label>
               <select name="banco_agro_id" class="form-select form-select-sm">
                 <option value="">Todos</option>
+                <option value="caixinha" {% if caixinha %}selected{% endif %}>CAIXINHA</option>
                 {% for banco in bancos %}
                   <option value="{{ banco.id }}" {% if filters.banco_agro_id == banco.id %}selected{% endif %}>{{ banco.nome }} - {{ banco.banco_nome }}</option>
                 {% endfor %}
@@ -157,7 +166,7 @@
             </div>
             <div class="col-md-3">
               <label class="small text-muted mb-1">Busca geral</label>
-              <input type="text" class="form-control form-control-sm" name="q" value="{{ filters.q }}" placeholder="Cliente, favorecido, contrato, doc...">
+              <input type="text" class="form-control form-control-sm" name="q" value="{{ filters.q }}" placeholder="Cliente, favorecido, contrato ou documento">
             </div>
             <div class="col-md-2">
               <label class="small text-muted mb-1">Situação</label>
@@ -173,7 +182,7 @@
               <select name="movimento" class="form-select form-select-sm">
                 <option value="">Todos</option>
                 {% for movimento_value in movimento_options %}
-                  <option value="{{ movimento_value }}" {% if filters.movimento == movimento_value %}selected{% endif %}>{{ movimento_value }}</option>
+                  <option value="{{ movimento_value }}" {% if filters.movimento == movimento_value %}selected{% endif %}>{{ 'SAÍDA' if movimento_value == 'SAIDA' else movimento_value }}</option>
                 {% endfor %}
               </select>
             </div>
@@ -229,6 +238,9 @@
                   <div class="fw-bold">{{ item.titulo }}</div>
                   <div class="text-muted small">{{ item.descricao or '-' }}</div>
                   <div class="text-muted small">Doc / Ref: {{ item.documento or '-' }}</div>
+                  {% if item.motivo_caixinha %}
+                    <div class="text-muted small text-break"><strong>CAIXINHA</strong> · {{ item.motivo_caixinha }}</div>
+                  {% endif %}
                 </td>
                 <td>
                   <div class="text-muted small">Previsto: {{ item.previsto_em.strftime('%d/%m/%Y') if item.previsto_em else '-' }}</div>

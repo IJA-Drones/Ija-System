@@ -163,7 +163,12 @@ class FinanceiroCentralTests(unittest.TestCase):
                 self.login(role)
                 response = self.client.get("/financeiro")
                 self.assertEqual(response.status_code, 200)
-                self.assertIn("Suas empresas", response.get_data(as_text=True))
+                html = response.get_data(as_text=True)
+                self.assertIn("Suas empresas", html)
+                self.assertIn("Ambiente financeiro", html)
+                self.assertNotIn("Pendências do Agro", html)
+                self.assertNotIn("Consultar Agro", html)
+                self.assertNotIn("Clientes do Agro", html)
                 self.assertEqual(response.headers["Cache-Control"], "private, no-store")
 
     def test_other_roles_are_denied_before_building_companies(self):

@@ -13,9 +13,9 @@
 <div class="container-fluid py-4 listing-page">
   <div class="listing-header manual-finance-header mb-4">
     <div>
-      <h2 class="text-dark m-0"><i class="bi bi-arrow-up-circle-fill me-2 text-success"></i> Sa&iacute;das Manuais</h2>
+      <h2 class="text-dark m-0"><i class="bi bi-arrow-up-circle-fill me-2 text-success"></i> Saídas manuais</h2>
       <p class="text-muted small mb-0">
-        Despesas, impostos e reten&ccedil;&otilde;es classificados por subcategoria do DRE.
+        Despesas, impostos e retenções classificados por subcategoria da DRE.
         {% if filters.q or filters.tipo_saida or filters.status or filters.mes or filters.ano %}
           <span class="badge bg-filter-custom ms-2">Filtrado</span>
         {% endif %}
@@ -61,14 +61,14 @@
           <div class="row g-2 align-items-end">
             <div class="col-md-4">
               <label class="small text-muted mb-1">Busca geral:</label>
-              <input type="text" class="form-control form-control-sm" name="q" value="{{ filters.q }}" placeholder="Fornecedor, categoria, doc...">
+              <input type="text" class="form-control form-control-sm" name="q" value="{{ filters.q }}" placeholder="Fornecedor, categoria ou documento">
             </div>
             <div class="col-md-3">
               <label class="small text-muted mb-1">Tipo:</label>
               <select name="tipo_saida" class="form-select form-select-sm">
                 <option value="">Todos</option>
                 {% for tipo in tipo_options %}
-                  <option value="{{ tipo }}" {% if filters.tipo_saida == tipo %}selected{% endif %}>{{ tipo }}</option>
+                  <option value="{{ tipo }}" {% if filters.tipo_saida == tipo %}selected{% endif %}>{{ tipo|financeiro_tipo_saida }}</option>
                 {% endfor %}
               </select>
             </div>
@@ -121,14 +121,15 @@
                 <td>
                   <div class="fw-bold">{{ item.fornecedor.nome if item.fornecedor else item.favorecido }}</div>
                   <div class="text-muted small">{{ item.descricao }}</div>
+                  {% if item.motivo_caixinha %}<div class="text-muted small">CAIXINHA</div>{% endif %}
                   {% if item.parcela_total > 1 %}
                     <div class="text-muted small">Parcela {{ item.parcela_numero }}/{{ item.parcela_total }}</div>
                   {% endif %}
-                  <div class="text-muted small">NF / Doc: {{ item.documento_referencia or '-' }}</div>
+                  <div class="text-muted small">NF / documento: {{ item.documento_referencia or '-' }}</div>
                   {% if item.detalhamento_imposto %}<div class="text-muted small">Fiscal: {{ item.detalhamento_imposto }}</div>{% endif %}
                 </td>
                 <td>
-                  <div class="fw-semibold">{{ item.tipo_saida }}</div>
+                  <div class="fw-semibold">{{ item.tipo_saida|financeiro_tipo_saida }}</div>
                   <div class="text-muted small">{{ item.categoria }}</div>
                   <div class="text-muted small">{{ item.subcategoria or '-' }}</div>
                 </td>

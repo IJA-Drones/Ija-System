@@ -38,7 +38,7 @@ def build_financeiro_empresas(user):
         "razao_social": "IJA",
         "cnpj": cnpj,
         "cnpj_formatado": format_documento(cnpj),
-        "operacao": "Agro",
+        "operacao": "Ambiente financeiro",
         "disponivel": can_open_ija,
         "demonstracao": True,
     }]

@@ -103,17 +103,17 @@ def test_salvar_revalida_mes_e_exige_confirmacao(finance, kind, model):
         assert 'class="form-no-loading" data-competencias-url' in html
         confirmed = {**payload, "confirmar_lancamento_retroativo": "1"}
         blocked = finance.client.post(path, data=confirmed).get_data(as_text=True)
-        assert "bloqueada para lancamentos" in blocked
+        assert "bloqueada para lançamentos" in blocked
         assert 'value="Despesa retroativa"' in blocked
         finance.client.post(SETTINGS, data=dict(ano=day.year, mes=day.month, acao="liberar"))
-        assert "Confirme o alerta" in finance.client.post(path, data=payload).get_data(as_text=True)
+        assert "Confirme o aviso" in finance.client.post(path, data=payload).get_data(as_text=True)
         assert db.session.query(model.id).count() == 0
         assert finance.client.post(path, data=confirmed).status_code == 302
         assert db.session.query(model.id).count() == 1
         account_id = db.session.query(model.id).scalar()
         edit_path = f"/financeiro/{kind}/{account_id}/editar"
         changed = {**payload, "data_emissao": day.isoformat()}
-        assert "Confirme o alerta" in finance.client.post(edit_path, data=changed).get_data(as_text=True)
+        assert "Confirme o aviso" in finance.client.post(edit_path, data=changed).get_data(as_text=True)
         assert db.session.query(model.data_emissao).scalar() is None
         assert finance.client.post(edit_path, data={**changed, "confirmar_lancamento_retroativo": "1"}).status_code == 302
         assert db.session.query(model.data_emissao).scalar() == day
