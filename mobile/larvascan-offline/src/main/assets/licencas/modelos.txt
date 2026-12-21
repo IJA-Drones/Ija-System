@@ -11,6 +11,12 @@ Apache 2.0, texto integral em nanodet-LICENSE.txt e atribuições em mayaku-NOTI
 Modelo de rostos YuNet. Fonte OpenCV Zoo.
 https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet
 Arquivo face_detection_yunet_2023mar.onnx, sem alterações de pesos. Licença MIT incluída em yunet-LICENSE.txt.
+
+Modelo de verificação facial SFace (MobileFaceNet). Fonte OpenCV Zoo.
+https://github.com/opencv/opencv_zoo/tree/088c3571ec70df15100a5e4c26894d95951e92e9/models/face_recognition_sface
+Contribuição de Yaoyao Zhong e conversão para ONNX por Chengrui Wang.
+Arquivo face_recognition_sface_2021dec_int8.onnx, sem alterações de pesos. Licença Apache 2.0 incluída em opencv-LICENSE.txt.
+
 OpenCV 4.10.0 para Android. Apache 2.0 em opencv-LICENSE.txt.
 https://github.com/opencv/opencv
 QuickJS Java 0.9.2. Copyright 2021 Square, Inc., Apache 2.0 em opencv-LICENSE.txt.

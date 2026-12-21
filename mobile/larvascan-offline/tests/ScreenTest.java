@@ -11,6 +11,7 @@ import org.robolectric.annotation.Config;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.shadows.ShadowAlertDialog;
 import org.robolectric.shadows.ShadowMediaPlayer;
+import org.robolectric.shadows.ShadowToneGenerator;
 import org.robolectric.util.ReflectionHelpers;
 import android.os.Looper;
 import android.graphics.SurfaceTexture;
@@ -1137,6 +1138,23 @@ public class ScreenTest {
         LiveService.readRgba(raw,12,4,2,2,result);
         assertArrayEquals(new int[]{0xff0a141e,0xff28323c,0xff46505a,0xffff0000},result);
     }
+    @Test @Config(sdk=34) public void liveSessionWaitsForNewFramesPastOneMinuteUntilStopped() {
+        org.robolectric.android.controller.ServiceController<LiveService> c=Robolectric.buildService(LiveService.class).create();
+        LiveService s=c.get();
+        try {
+            LiveService.running=LiveService.cameraRequested=true;
+            ReflectionHelpers.callInstanceMethod(s,"waitForCamera");
+            advance(125000);
+            assertTrue(LiveService.running);
+            assertTrue((boolean)ReflectionHelpers.getField(s,"wantsImage"));
+            assertFalse(Shadows.shadowOf(s).isStoppedBySelf());
+            assertEquals(0,(int)ReflectionHelpers.getField(s,"frames"));
+            s.onStartCommand(new Intent(LiveService.STOP),0,2);
+            assertFalse(LiveService.running);
+            assertFalse(LiveService.cameraRequested);
+            assertTrue(Shadows.shadowOf(s).isStoppedBySelf());
+        } finally {c.destroy();LiveService.lastReport=null;}
+    }
     @Test public void liveServiceRejectsMissingConsent() {
         org.robolectric.android.controller.ServiceController<LiveService> c=Robolectric.buildService(LiveService.class).create();
         LiveService s=c.get();
@@ -1647,6 +1665,548 @@ public class ScreenTest {
         assertFalse(a.trigger(hit,1000));
         assertTrue(a.trigger(hit,8300));
     }
+    private float[] volunteer() {
+        float[] reference=new float[FaceVerifier.DIMENSIONS];
+        reference[0]=1;
+        return reference;
+    }
+    private FrameAnalyzer.Result candidate(float x) {
+        Detector.Box box=new Detector.Box(4,.93f,x,.25f,x+.2f,.60f);
+        FrameAnalyzer.Result result=new FrameAnalyzer.Result(java.util.Collections.singletonList(box),60,false,Detector.FACES);
+        return result.withFace(FaceSearch.State.CANDIDATE,0);
+    }
+    private FrameAnalyzer.Result group(int selected,float... lefts) {
+        java.util.List<Detector.Box> boxes=new java.util.ArrayList<>();
+        for(float x:lefts) boxes.add(candidate(x).boxes.get(0));
+        FrameAnalyzer.Result result=new FrameAnalyzer.Result(boxes,80,false,Detector.FACES);
+        return result.withFace(FaceSearch.State.CANDIDATE,selected);
+    }
+    private float[] similarity(float cosine) {
+        float[] v=volunteer();
+        v[0]=cosine;
+        v[1]=(float)Math.sqrt(1-cosine*cosine);
+        return v;
+    }
+    @Test public void olderControllerBoundsFacePreviewAndNeverEnlargesASmallSource() {
+        assertEquals(640./1920,FaceSearch.captureScale(1920,1080),1e-6);
+        assertEquals(1,FaceSearch.captureScale(320,180),1e-6);
+        assertEquals(800,FaceSearch.gapMs(new FrameAnalyzer.Result(candidate(.1f).boxes,200,false,Detector.FACES)));
+        assertEquals(840,FaceSearch.gapMs(new FrameAnalyzer.Result(candidate(.1f).boxes,2900,false,Detector.FACES)));
+    }
+    @Test @Config(sdk=34) public void facePreviewHasExtraDetailWithoutChangingTheModelSize() {
+        assertEquals(.5,FaceSearch.captureScale(1920,1080),1e-6);
+        assertEquals(.25,FaceSearch.captureScale(3840,2160),1e-6);
+        assertEquals(640,Detector.SIZE);
+    }
+    private int[] noise(int seed) {
+        int[] scene=new int[Detector.PLANE];
+        java.util.Random random=new java.util.Random(seed);
+        for(int i=0;i<scene.length;i++) scene[i]=0xff000000 | (random.nextInt(256)*0x010101);
+        return scene;
+    }
+    private FrameAnalyzer.Result smallFace(float x,float y,FaceMotion.Shift shift) {
+        Detector.Box box=new Detector.Box(4,.96f,x,y,x+.075f,y+.15f);
+        FrameAnalyzer.Result result=new FrameAnalyzer.Result(java.util.Collections.singletonList(box),34,false,Detector.FACES);
+        return result.withFace(FaceSearch.State.CANDIDATE,0,shift);
+    }
+    @Test public void measuredPanCanConfirmASmallFaceWithoutLoweringTheOverlapThreshold() {
+        int[] first=noise(61),next=noise(62);
+        for(int y=16;y<360;y++) System.arraycopy(first,y*640,next,(y-16)*640+40,600);
+        FaceMotion movement=new FaceMotion();
+        FrameAnalyzer.Result a=smallFace(.2f,.4f,FaceMotion.Shift.NONE);
+        assertSame(FaceMotion.Shift.NONE,movement.update(first,640,360,a.boxes));
+        FaceMotion.Shift shift=movement.update(next,640,360,a.boxes);
+        assertEquals(40f/640,shift.x,1e-5);
+        assertEquals(-16f/360,shift.y,1e-5);
+        FrameAnalyzer.Result b=smallFace(.2f+shift.x,.4f+shift.y,shift);
+        assertTrue(a.boxes.get(0).iou(b.boxes.get(0))<.35f);
+        FrameAnalyzer.Result transported=AnalysisService.decode(AnalysisService.encode(b),Detector.FACES);
+        try(FaceSearch session=new FaceSearch(volunteer())) {
+            session.observe(a,1000);
+            assertEquals(FaceSearch.State.REVIEW,session.observe(transported,1350).face);
+            assertEquals(FaceSearch.State.CANDIDATE,session.observe(transported,1350).face);
+            session.reset();
+            session.observe(a,2100);
+            assertEquals(FaceSearch.State.CANDIDATE,session.observe(b.withFace(FaceSearch.State.CANDIDATE,0),2450).face);
+            session.reset();
+            session.observe(a,3000);
+            assertEquals(FaceSearch.State.CANDIDATE,session.observe(transported,5100).face);
+        }
+        movement.reset();
+        assertSame(FaceMotion.Shift.NONE,movement.update(first,640,360,a.boxes));
+        assertSame(FaceMotion.Shift.NONE,movement.update(next,640,320,a.boxes));
+    }
+    @Test public void panBetweenCoarseGridPointsKeepsTheCorrectOffset() {
+        int[] first=noise(64),next=noise(65);
+        // Blocks of different luminance, translated half a sampling cell in both axes.
+        for(int y=359;y>=0;y--) for(int x=639;x>=0;x--)
+            first[y*640+x]=first[(y/5)*5*640+(x/5)*5];
+        java.util.List<Detector.Box> boxes=candidate(.54f).boxes;
+        FaceMotion motion=new FaceMotion();
+        for(int direction:new int[]{-1,1}) {
+            int dx=direction*38,dy=direction*14;
+            motion.reset();
+            for(int y=Math.max(0,-dy);y<Math.min(360,360-dy);y++) {
+                int x=Math.max(0,-dx);
+                System.arraycopy(first,y*640+x,next,(y+dy)*640+x+dx,640-Math.abs(dx));
+            }
+            motion.update(first,640,360,boxes);
+            FaceMotion.Shift shift=motion.update(next,640,360,boxes);
+            assertEquals(dx/640f,shift.x,1e-5);
+            assertEquals(dy/360f,shift.y,1e-5);
+        }
+    }
+    @Test public void motionRejectsFlatBackgroundCutsAndInvalidReplies() {
+        FaceMotion movement=new FaceMotion();
+        FrameAnalyzer.Result a=candidate(.12f);
+        for(int[] scene:new int[][]{new int[Detector.PLANE],noise(1),noise(2),noise(2),new int[Detector.PLANE]})
+            assertSame(FaceMotion.Shift.NONE,movement.update(scene,640,360,a.boxes));
+        android.os.Bundle data=AnalysisService.encode(a);
+        data.putFloat("panY",.04f);
+        assertThrows(IllegalArgumentException.class,()->AnalysisService.decode(data,Detector.FACES));
+        data.putFloat("panX",.3f);
+        assertThrows(IllegalArgumentException.class,()->AnalysisService.decode(data,Detector.FACES));
+        data.putFloat("panX",Float.NaN);
+        assertThrows(IllegalArgumentException.class,()->AnalysisService.decode(data,Detector.FACES));
+        data.putFloat("panX",.04f);
+        data.putString("comparison","DIFFERENT");
+        data.remove("faceIndex");
+        assertThrows(IllegalArgumentException.class,()->AnalysisService.decode(data,Detector.FACES));
+    }
+    @Test public void onlyOneUnambiguousFaceCanBeSelected() {
+        float[] reference=volunteer();
+        FaceVerifier.Ranking scores=new FaceVerifier.Ranking();
+        scores.consider(0,reference,similarity(.43f),90);
+        assertEquals(FaceSearch.State.DIFFERENT,scores.state());
+        scores.consider(1,reference,similarity(.50f),90);
+        assertEquals(FaceSearch.State.AMBIGUOUS,scores.state());
+        assertEquals(-1,scores.candidate());
+        scores.consider(2,reference,similarity(.95f),90);
+        assertEquals(FaceSearch.State.AMBIGUOUS,scores.state());
+        assertEquals(-1,scores.candidate());
+        scores=new FaceVerifier.Ranking();
+        scores.consider(0,reference,similarity(.27f),80);
+        scores.consider(1,reference,similarity(.68f),90);
+        scores.consider(2,reference,similarity(.19f),80);
+        scores.consider(3,reference,similarity(.15f),25);
+        assertEquals(FaceSearch.State.CANDIDATE,scores.state());
+        assertEquals(1,scores.candidate());
+        scores.consider(3,reference,similarity(.68f),80);
+        assertEquals(FaceSearch.State.AMBIGUOUS,scores.state());
+        assertEquals(-1,scores.candidate());
+    }
+    @Test public void missingScoreAtSimilarScaleCannotBreakATie() {
+        FaceVerifier.Ranking ranking=new FaceVerifier.Ranking();
+        float[] reference=volunteer();
+        ranking.consider(0,reference,null,51);
+        assertEquals(FaceSearch.State.UNCLEAR,ranking.state());
+        ranking.consider(1,reference,similarity(.95f),53);
+        assertEquals(FaceSearch.State.UNCLEAR,ranking.state());
+        assertEquals(-1,ranking.candidate());
+    }
+    @Test public void lowDetailRivalsCanVetoButCannotCreateAnAlert() {
+        float[] reference=volunteer();
+        FaceVerifier.Ranking ranking=new FaceVerifier.Ranking();
+        ranking.consider(1,reference,reference,26);
+        assertEquals(-1,ranking.candidate());
+        ranking.consider(0,reference,similarity(.90f),48);
+        assertEquals(FaceSearch.State.AMBIGUOUS,ranking.state());
+        ranking=new FaceVerifier.Ranking();
+        ranking.consider(0,reference,reference,75);
+        ranking.exclude(reference,null);
+        assertEquals(FaceSearch.State.UNCLEAR,ranking.state());
+        assertEquals(-1,ranking.candidate());
+        ranking=new FaceVerifier.Ranking();
+        ranking.consider(0,reference,similarity(.57f),40);
+        assertEquals(FaceSearch.State.UNCLEAR,ranking.state());
+        ranking.consider(1,reference,similarity(.81f),35);
+        assertEquals(FaceSearch.State.AMBIGUOUS,ranking.state());
+    }
+    @Test public void distantFaceNeedsThreeDistinctConsistentSamplesEvenAtTheSizeBoundary() {
+        FaceVerifier.Ranking scores=new FaceVerifier.Ranking();
+        scores.consider(1,volunteer(),similarity(.71f),37);
+        assertEquals(FaceSearch.State.DISTANT,scores.state());
+        FrameAnalyzer.Result r=group(1,.03f,.6f).withFace(scores.state(),scores.candidate());
+        FrameAnalyzer.Result far=AnalysisService.decode(AnalysisService.encode(r),Detector.FACES);
+        FrameAnalyzer.Result near=group(0,.61f,.04f);
+        try(FaceSearch session=new FaceSearch(volunteer());LarvaAlert sound=new LarvaAlert()) {
+            assertFalse(sound.trigger(session.observe(far,100),100));
+            assertFalse(sound.trigger(session.observe(far,600),600));
+            assertFalse(sound.trigger(session.observe(far,600),650));
+            assertFalse(sound.trigger(session.observe(near,1150),1150));
+            FrameAnalyzer.Result hit=session.observe(far,1650);
+            assertEquals(FaceSearch.State.REVIEW,hit.face);
+            assertEquals(1,hit.faceIndex);
+            assertTrue(sound.trigger(hit,1650));
+            session.observe(far.withFace(FaceSearch.State.UNCLEAR),2150);
+            assertEquals(FaceSearch.State.DISTANT,session.observe(far,2650).face);
+            assertEquals(FaceSearch.State.DISTANT,session.observe(far,3150).face);
+            assertEquals(FaceSearch.State.DISTANT,session.observe(far,5250).face);
+            assertEquals(FaceSearch.State.DISTANT,session.observe(far,5750).face);
+            assertEquals(FaceSearch.State.REVIEW,session.observe(far,6250).face);
+        }
+    }
+    @Test public void photoChecksUseTheAlignedFaceInsteadOfTheBackground() throws Exception {
+        int[] pixels=java.util.Arrays.copyOf(noise(33),112*112);
+        PhotoQuality.checkPixels(pixels);
+        for(int level:new int[]{5,255,130,-1}) {
+            for(int y=25;y<106;y++) for(int x=17;x<94;x++) {
+                int v=level<0?x*2:level;
+                pixels[y*112+x]=0xff000000|v*0x010101;
+            }
+            FrameAnalyzer.PhotoError error=assertThrows(FrameAnalyzer.PhotoError.class,()->PhotoQuality.checkPixels(pixels));
+            String reason=level==5?"escuro":level==255?"claro":level==130?"contraste":"nitidez";
+            assertTrue(error.getMessage(),error.getMessage().contains(reason));
+        }
+        float[] p={.35f,.36f,.65f,.36f,.50f,.51f,.39f,.65f,.61f,.65f};
+        Detector.Box face=new Detector.Box(4,.96f,.2f,.15f,.8f,.85f,p);
+        PhotoQuality.checkPose(face,300,300);
+        assertThrows(FrameAnalyzer.PhotoError.class,()->PhotoQuality.checkPose(face,110,110));
+        p[4]=.64f;
+        assertThrows(FrameAnalyzer.PhotoError.class,()->PhotoQuality.checkPose(face,300,300));
+    }
+    @Test public void groupCueFollowsTheSelectedBoxAcrossChangesInOrderAndBeepsOnce() {
+        try(FaceSearch session=new FaceSearch(volunteer());LarvaAlert sound=new LarvaAlert()) {
+            FrameAnalyzer.Result a=group(3,.01f,.26f,.51f,.76f);
+            FrameAnalyzer.Result b=group(1,.51f,.75f,.01f,.26f);
+            FrameAnalyzer.Result first=AnalysisService.decode(AnalysisService.encode(a),Detector.FACES);
+            FrameAnalyzer.Result next=AnalysisService.decode(AnalysisService.encode(b),Detector.FACES);
+            assertEquals(3,first.faceIndex);
+            assertEquals(850,FaceSearch.gapMs(first));
+            assertEquals(250,FaceSearch.gapMs(candidate(.1f)));
+            assertFalse(sound.trigger(session.observe(first,100),100));
+            FrameAnalyzer.Result cue=session.observe(next,950);
+            assertTrue(sound.trigger(cue,950));
+            assertEquals(FaceSearch.State.REVIEW,cue.face);
+            assertEquals(1,cue.faceIndex);
+            assertFalse(sound.trigger(session.observe(first,1800),1800));
+            FrameAnalyzer.Result moved=group(3,.76f,.51f,.26f,.01f);
+            assertEquals(FaceSearch.State.CANDIDATE,session.observe(moved,2650).face);
+            FrameAnalyzer.Result unclear=moved.withFace(FaceSearch.State.AMBIGUOUS);
+            assertEquals(-1,unclear.faceIndex);
+            assertFalse(sound.trigger(session.observe(unclear,3500),3500));
+            assertEquals(FaceSearch.State.CANDIDATE,session.observe(moved,4350).face);
+        }
+    }
+    @Test public void invalidOrPrematureMatchIsRejectedAtTheProcessBoundary() {
+        android.os.Bundle data=AnalysisService.encode(group(1,.02f,.52f));
+        data.remove("faceIndex");
+        assertThrows(IllegalArgumentException.class,()->AnalysisService.decode(data,Detector.FACES));
+        data.putInt("faceIndex",2);
+        assertThrows(IllegalArgumentException.class,()->AnalysisService.decode(data,Detector.FACES));
+        data.putInt("faceIndex",1);
+        assertThrows(IllegalArgumentException.class,()->AnalysisService.decode(data,Detector.WATER));
+        data.putBoolean("dark",true);
+        assertThrows(IllegalArgumentException.class,()->AnalysisService.decode(data,Detector.FACES));
+        data.putBoolean("dark",false);
+        data.putString("comparison","REVIEW");
+        assertThrows(IllegalArgumentException.class,()->AnalysisService.decode(data,Detector.FACES));
+        data.putString("comparison","AMBIGUOUS");
+        assertThrows(IllegalArgumentException.class,()->AnalysisService.decode(data,Detector.FACES));
+        data.putString("comparison","CANDIDATE");
+        data.putFloatArray("boxes",new float[30]);
+        for(int i=0;i<30;i+=6) data.getFloatArray("boxes")[i]=4;
+        assertThrows(IllegalArgumentException.class,()->AnalysisService.decode(data,Detector.FACES));
+    }
+    @Test public void liveConfirmationOnlyAcceleratesTwoSamplesAndRespectsMeasuredCost() {
+        FaceCadence cadence=new FaceCadence();
+        FrameAnalyzer.Result four=group(2,.01f,.26f,.51f,.76f);
+        FrameAnalyzer.Result waiting=four.withFace(FaceSearch.State.DISTANT,2);
+        assertEquals(850,cadence.interval(four.withFace(FaceSearch.State.AMBIGUOUS),100));
+        assertEquals(320,cadence.interval(waiting,1000));
+        assertEquals(320,cadence.interval(waiting,1320));
+        assertEquals(850,cadence.interval(waiting,1640));
+        assertEquals(850,cadence.interval(four.withFace(FaceSearch.State.REVIEW,2),2500));
+        assertEquals(850,cadence.interval(waiting,4499));
+        FrameAnalyzer.Result heavy=new FrameAnalyzer.Result(four.boxes,250,false,Detector.FACES)
+                .withFace(FaceSearch.State.DISTANT,2);
+        assertEquals(850,cadence.interval(heavy,4500));
+        assertEquals(320,cadence.interval(waiting,5400));
+        FrameAnalyzer.Result fast=new FrameAnalyzer.Result(candidate(.1f).boxes,24,false,Detector.FACES)
+                .withFace(FaceSearch.State.CANDIDATE,0);
+        assertEquals(180,cadence.interval(fast,5900));
+        assertEquals(250,cadence.interval(fast,6100));
+    }
+    @Test public void liveHistoryClearsFromNoticeWithoutStoppingOrRestoringAnOldResult() {
+        org.robolectric.android.controller.ServiceController<LiveService> c=Robolectric.buildService(LiveService.class).create();
+        LiveService service=c.get();
+        ScanView view=new ScanView(service,true);
+        FaceSearch search=new FaceSearch(volunteer());
+        Bitmap frame=Bitmap.createBitmap(640,360,Bitmap.Config.ARGB_8888);
+        NotificationManager notifications=(NotificationManager)service.getSystemService(Context.NOTIFICATION_SERVICE);
+        try {
+            LiveService.running=true;
+            ReflectionHelpers.setField(service,"mode",Detector.FACES);
+            ReflectionHelpers.setField(service,"faceSearch",search);
+            ReflectionHelpers.setField(service,"overlay",view);
+            ReflectionHelpers.setField(service,"frame",frame);
+            for(int i=0;i<2;i++) {
+                advance(300);
+                ReflectionHelpers.setField(service,"capturedAt",android.os.SystemClock.elapsedRealtime());
+                ReflectionHelpers.callInstanceMethod(service,"report",
+                        ReflectionHelpers.ClassParameter.from(FrameAnalyzer.Result.class,candidate(.5f)));
+            }
+            assertEquals(1,view.historySize());
+            Notification notice=Shadows.shadowOf(notifications).getNotification(41);
+            assertEquals("Limpar rostos",notice.actions[0].title);
+            Intent clear=Shadows.shadowOf(notice.actions[0].actionIntent).getSavedIntent();
+            assertEquals(LiveService.CLEAR,clear.getAction());
+            service.onStartCommand(clear,0,2);
+            assertEquals(0,view.historySize());
+            assertTrue(LiveService.running);
+            assertTrue(FaceVerifier.valid(search.reference()));
+            for(int i=0;i<3;i++) {
+                if(i>0) {
+                    advance(300);
+                    ReflectionHelpers.setField(service,"capturedAt",android.os.SystemClock.elapsedRealtime());
+                }
+                ReflectionHelpers.callInstanceMethod(service,"report",
+                        ReflectionHelpers.ClassParameter.from(FrameAnalyzer.Result.class,candidate(.5f)));
+                assertEquals(i==2?1:0,view.historySize());
+            }
+            service.onStartCommand(new Intent(LiveService.STOP),0,3);
+            assertEquals(0,view.historySize());
+            assertFalse(FaceVerifier.valid(search.reference()));
+        } finally {c.destroy();LiveService.lastReport=null;}
+    }
+    @Test public void liveGroupUpdatesOverlayAndNoticeAndRequestsOneAudibleCue() {
+        org.robolectric.android.controller.ServiceController<LiveService> c=Robolectric.buildService(LiveService.class).create();
+        LiveService service=c.get();
+        FaceSearch session=new FaceSearch(volunteer());
+        ScanView overlay=new ScanView(service,true);
+        NotificationManager notifications=(NotificationManager)service.getSystemService(Context.NOTIFICATION_SERVICE);
+        ShadowToneGenerator.reset();
+        try {
+            ReflectionHelpers.setField(service,"mode",Detector.FACES);
+            ReflectionHelpers.setField(service,"faceSearch",session);
+            ReflectionHelpers.setField(service,"overlay",overlay);
+            ReflectionHelpers.setField(service,"sound",true);
+            ReflectionHelpers.setField(service,"fast",true);
+            FrameAnalyzer.Result a=group(0,.52f,.04f),b=group(1,.07f,.55f)
+                    .withFace(FaceSearch.State.CANDIDATE,1,new FaceMotion.Shift(.03f,0));
+            FrameAnalyzer.Result[] inputs={a,b,a,a.withFace(FaceSearch.State.AMBIGUOUS)};
+            for(int i=0;i<inputs.length;i++) {
+                ReflectionHelpers.setField(service,"capturedAt",android.os.SystemClock.elapsedRealtime());
+                ReflectionHelpers.callInstanceMethod(service,"report",
+                        ReflectionHelpers.ClassParameter.from(FrameAnalyzer.Result.class,inputs[i]));
+                FrameAnalyzer.Result shown=ReflectionHelpers.getField(overlay,"result");
+                boolean match=i==1 || i==2;
+                assertEquals(match,shown.face==FaceSearch.State.REVIEW);
+                assertEquals(inputs[i].faceIndex,shown.faceIndex);
+                Notification notice=Shadows.shadowOf(notifications).getNotification(41);
+                assertNotNull(notice);
+                assertEquals(match,notice.extras.getCharSequence(Notification.EXTRA_TEXT).toString().contains("Possível correspondência"));
+                assertEquals(i==0?0:1,ShadowToneGenerator.getPlayedTones().size());
+                advance(450);
+                if(i==1) assertNull(ReflectionHelpers.getField(overlay,"result"));
+            }
+            assertEquals(android.media.ToneGenerator.TONE_PROP_BEEP2,ShadowToneGenerator.getPlayedTones().get(0).type());
+            assertEquals(300,ShadowToneGenerator.getPlayedTones().get(0).duration().toMillis());
+            String report=ReflectionHelpers.callInstanceMethod(service,"summary",
+                    ReflectionHelpers.ClassParameter.from(String.class,"Teste"));
+            assertTrue(report,report.contains("4 quadros") && report.contains("80 ms em média"));
+            assertTrue(report,report.contains("4 com rosto") && report.contains("2 com possível correspondência"));
+        } finally {
+            ReflectionHelpers.setField(service,"overlay",null);
+            c.destroy();
+            ShadowToneGenerator.reset();
+            LiveService.lastReport=null;
+        }
+        assertFalse(FaceVerifier.valid(session.reference()));
+    }
+    @Test public void photoCueNeedsSuccessiveOverlappingFramesAndClearsBetweenSearches() {
+        float[] reference=volunteer();
+        FaceSearch search=new FaceSearch(reference);
+        LarvaAlert alert=new LarvaAlert();
+        FrameAnalyzer.Result hit=AnalysisService.decode(AnalysisService.encode(candidate(.1f)),Detector.FACES);
+        assertFalse(alert.trigger(search.observe(hit,100),100));
+        assertFalse(alert.trigger(search.observe(hit,100),200));
+        assertFalse(alert.trigger(search.observe(candidate(.65f),300),300));
+        assertFalse(alert.trigger(search.observe(hit,500),500));
+        assertFalse(alert.trigger(search.observe(hit,2601),2601));
+        FrameAnalyzer.Result match=search.observe(candidate(.12f),2900);
+        assertEquals(FaceSearch.State.REVIEW,match.face);
+        assertTrue(alert.trigger(match,2900));
+        assertFalse(alert.trigger(search.observe(hit,3200),3200));
+        search.observe(hit.withFace(FaceSearch.State.DIFFERENT),3600);
+        assertEquals(FaceSearch.State.CANDIDATE,search.observe(hit,3800).face);
+        search.reset();
+        assertEquals(FaceSearch.State.CANDIDATE,search.observe(hit,4100).face);
+        search.close();
+        assertArrayEquals(new float[reference.length],reference,0);
+        assertFalse(FaceVerifier.valid(reference));
+    }
+
+    @Test public void choosingPhotoCanBeCancelledOrSkippedBeforeOpeningVideo() {
+        try(ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity a=controller.get();
+            View top=a.getWindow().getDecorView();
+            lookup(top,"Rostos").performClick();
+            lookup(top,"Abrir vídeo").performClick();
+            assertNull(Shadows.shadowOf(a).getNextStartedActivity());
+            AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            advance(50);
+            Intent picker=Shadows.shadowOf(a).getNextStartedActivity();
+            assertEquals("image/*",picker.getType());
+            assertTrue(picker.getBooleanExtra(Intent.EXTRA_LOCAL_ONLY,false));
+            a.onActivityResult(FaceSetup.PHOTO,Activity.RESULT_CANCELED,null);
+            assertNull(ReflectionHelpers.getField(a,"faceSearch"));
+            assertNull(Shadows.shadowOf(a).getNextStartedActivity());
+            lookup(top,"Abrir vídeo").performClick();
+            ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_NEUTRAL).performClick();
+            advance(50);
+            assertEquals("video/*",Shadows.shadowOf(a).getNextStartedActivity().getType());
+        }
+    }
+
+    @Test public void rejectedReferenceShowsReasonAndOffersAnotherLocalPhoto() {
+        Application app=RuntimeEnvironment.getApplication();
+        Messenger worker=new Messenger(new Handler(Looper.getMainLooper(),m->{
+            Message response=Message.obtain(null,1,m.arg1,m.arg2);
+            response.getData().putString("error","Rosto sem nitidez.");
+            try {m.replyTo.send(response);} catch(android.os.RemoteException e) {fail();}
+            return true;
+        }));
+        Shadows.shadowOf(app).setComponentNameAndServiceForBindService(new ComponentName(app,AnalysisService.class),worker.getBinder());
+        try(ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity a=controller.get();
+            View top=a.getWindow().getDecorView();
+            lookup(top,"Rostos").performClick();
+            lookup(top,"Buscar por foto").performClick();
+            ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            advance(50);
+            Shadows.shadowOf(a).getNextStartedActivity();
+            a.onActivityResult(FaceSetup.PHOTO,Activity.RESULT_OK,new Intent().setData(android.net.Uri.parse("content://volunteer/blur")));
+            advance(150);
+            assertNull(ReflectionHelpers.getField(a,"faceSearch"));
+            AlertDialog retry=ShadowAlertDialog.getLatestAlertDialog();
+            assertEquals("Rosto sem nitidez.",Shadows.shadowOf(retry).getMessage().toString());
+            retry.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            advance(50);
+            assertTrue(Shadows.shadowOf(a).getNextStartedActivity().getBooleanExtra(Intent.EXTRA_LOCAL_ONLY,false));
+            a.onActivityResult(FaceSetup.PHOTO,Activity.RESULT_CANCELED,null);
+            assertNull(ReflectionHelpers.getField(a,"faceSearch"));
+        }
+    }
+
+    @Test public void livePhotoReferenceIsAOneSessionHandle() {
+        Application app=RuntimeEnvironment.getApplication();
+        Messenger worker=new Messenger(new Handler(Looper.getMainLooper(),m->{
+            assertEquals(AnalysisService.PHOTO,m.what);
+            assertEquals(Detector.FACES,m.arg2);
+            assertNotNull(m.getData().getParcelable("photo"));
+            Message reply=Message.obtain(null,1,m.arg1,m.arg2);
+            reply.getData().putFloatArray(AnalysisService.REFERENCE,volunteer());
+            try {m.replyTo.send(reply);} catch(android.os.RemoteException e) {fail();}
+            return true;
+        }));
+        Shadows.shadowOf(app).setComponentNameAndServiceForBindService(new ComponentName(app,AnalysisService.class),worker.getBinder());
+        try(ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity a=controller.get();
+            View top=a.getWindow().getDecorView();
+            lookup(top,"Rostos").performClick();
+            lookup(top,"Buscar por foto").performClick();
+            ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            advance(50);
+            assertEquals("image/*",Shadows.shadowOf(a).getNextStartedActivity().getType());
+            a.onActivityResult(FaceSetup.PHOTO,Activity.RESULT_OK,new Intent().setData(android.net.Uri.parse("content://volunteer/test")));
+            advance(150);
+            assertTrue(lookup(top,"Encerrar busca").isShown());
+            FaceSearch active=ReflectionHelpers.getField(a,"faceSearch");
+            assertTrue(FaceVerifier.valid(active.reference()));
+            Intent loader=Shadows.shadowOf(a).getNextStartedService();
+            assertEquals(AnalysisService.class.getName(),loader.getComponent().getClassName());
+            a.onActivityResult(12,Activity.RESULT_OK,new Intent());
+            advance(80);
+            Intent live=Shadows.shadowOf(a).getNextStartedService();
+            assertEquals(LiveService.class.getName(),live.getComponent().getClassName());
+            assertSame(active,live.getExtras().getBinder(FaceSearch.SESSION));
+            assertFalse(live.hasExtra("photo"));
+            assertFalse(live.hasExtra(AnalysisService.REFERENCE));
+            ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+            advance(100);
+            assertNull(ReflectionHelpers.getField(a,"faceSearch"));
+            assertFalse(FaceVerifier.valid(active.reference()));
+            assertTrue(lookup(top,"Buscar por foto").isShown());
+        }
+    }
+
+    @Test @Config(shadows=CarTexture.class)
+    public void recordedSearchKeepsTheAlertUntilTheOperatorEndsTheSession() throws Exception {
+        Application app=RuntimeEnvironment.getApplication();
+        ShadowMediaPlayer.setCreateListener((real,shadow)->{
+            ReflectionHelpers.setField(shadow,"videoWidth",1920);
+            ReflectionHelpers.setField(shadow,"videoHeight",1080);
+        });
+        ShadowMediaPlayer.setMediaInfoProvider(data->new ShadowMediaPlayer.MediaInfo(10000,10));
+        java.util.List<Message> jobs=new java.util.ArrayList<>();
+        Messenger worker=new Messenger(new Handler(Looper.getMainLooper(),m->{jobs.add(Message.obtain(m));return true;}));
+        Shadows.shadowOf(app).setComponentNameAndServiceForBindService(new ComponentName(app,AnalysisService.class),worker.getBinder());
+        File file=File.createTempFile("face-review",".mp4",app.getCacheDir());
+        SurfaceTexture texture=new SurfaceTexture(0);
+        try(ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity a=controller.get();
+            View top=a.getWindow().getDecorView();
+            FaceSearch search=new FaceSearch(volunteer());
+            ReflectionHelpers.callInstanceMethod(a,"startSearch",ReflectionHelpers.ClassParameter.from(FaceSearch.class,search));
+            a.onActivityResult(11,Activity.RESULT_OK,new Intent().setData(android.net.Uri.fromFile(file)));
+            VideoReader reader=ReflectionHelpers.getField(a,"video");
+            reader.onSurfaceTextureAvailable(texture,640,360);
+            advance(500);
+            reader.onSurfaceTextureUpdated(texture);
+            advance(50);
+            for(int i=0;i<3;i++) {
+                Message request=jobs.get(i);
+                assertEquals(Detector.FACES,request.arg2);
+                assertArrayEquals(volunteer(),request.getData().getFloatArray(AnalysisService.REFERENCE),0);
+                Bitmap sent=request.getData().getParcelable("bitmap");
+                assertEquals(640,sent.getWidth());
+                assertEquals(360,sent.getHeight());
+                assertEquals(Bitmap.Config.RGB_565,sent.getConfig());
+                Message reply=Message.obtain(null,1,request.arg1,request.arg2);
+                FrameAnalyzer.Result r=i==0?group(3,.01f,.26f,.51f,.76f):group(1,.51f,.75f,.01f,.26f);
+                if(i==2) r=r.withFace(FaceSearch.State.DIFFERENT);
+                reply.setData(AnalysisService.encode(r));
+                request.replyTo.send(reply);
+                advance(380);
+                if(i==0) assertNull(lookup(top,"Ver alerta"));
+                else assertTrue(lookup(top,"Ver alerta").isShown());
+                if(i==2) {
+                    // The end timestamp alone must never count as a new face sample.
+                    VideoReader.Listener listener=ReflectionHelpers.getField(reader,"listener");
+                    listener.progress(10000);
+                    listener.finished();
+                    advance(100);
+                    assertEquals(3,jobs.size());
+                } else {
+                    reader.onSurfaceTextureUpdated(texture);
+                    advance(50);
+                    assertEquals(i+1,jobs.size());
+                    advance(450);
+                    reader.onSurfaceTextureUpdated(texture);
+                    advance(50);
+                    assertEquals(i+2,jobs.size());
+                }
+            }
+            FrameAnalyzer.Result kept=ReflectionHelpers.getField(a,"markedResult");
+            assertEquals(FaceSearch.State.REVIEW,kept.face);
+            assertEquals(1,kept.faceIndex);
+            ScanView marks=ReflectionHelpers.getField(reader,"marks");
+            assertEquals(1,marks.historySize());
+            lookup(top,"Encerrar busca").performClick();
+            assertEquals(0,marks.historySize());
+            assertNull(ReflectionHelpers.getField(a,"markedResult"));
+            assertFalse(FaceVerifier.valid(search.reference()));
+            assertTrue(lookup(top,"Buscar por foto").isShown());
+            assertFalse(lookup(top,"Ver alerta").isShown());
+        } finally {
+            texture.release();
+            ShadowMediaPlayer.resetStaticState();
+            file.delete();
+        }
+    }
+
     @Test public void binderResultPreservesDetectionCoordinatesAndScore() {
         Detector.Box b=new Detector.Box(4,.95f,.12f,.15f,.77f,.91f);
         FrameAnalyzer.Result r=new FrameAnalyzer.Result(java.util.Collections.singletonList(b),94,false,Detector.FACES);

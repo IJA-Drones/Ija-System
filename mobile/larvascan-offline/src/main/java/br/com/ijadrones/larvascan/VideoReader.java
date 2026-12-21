@@ -42,7 +42,7 @@ final class VideoReader extends FrameLayout implements Closeable, TextureView.Su
     static String clipPath(int index) {return "os/os-"+ORDERS[index]+".mp4";}
     private int width,height,position,length;
     private boolean prepared,running,closed,seeking,textureReady,done;
-    private long lastProgress;
+    private long lastProgress,frameSerial;
     private final Runnable tick=this::advance;
     private final Runnable openingTimeout=()->fail("V04 · O Android demorou para abrir o vídeo. Tente um MP4 H.264 em 720p.");
 
@@ -147,9 +147,11 @@ final class VideoReader extends FrameLayout implements Closeable, TextureView.Su
     }
     @Override public void onSurfaceTextureUpdated(SurfaceTexture st) {
         if(closed) return;
+        frameSerial++;
         textureReady=true;
         if(prepared && !seeking) listener.frameAvailable();
     }
+    long frameSerial() {return frameSerial;}
     void preview() {
         if(!prepared || closed || running) return;
         if(textureReady && !seeking) listener.frameAvailable();
@@ -268,12 +270,18 @@ final class VideoReader extends FrameLayout implements Closeable, TextureView.Su
         return texture.getBitmap(Math.max(1,(int)Math.round(width*k)),Math.max(1,(int)Math.round(height*k)));
     }
     Bitmap sample() {
+        return sample(false);
+    }
+    Bitmap sample(boolean faceSearch) {
         if(closed || !prepared || seeking || !textureReady || !texture.isAvailable()) return null;
-        // Keep one uncompressed image well below the per-process Binder transaction budget.
-        double factor=Math.min(1.0,Math.sqrt(125000.0/((double)width*height)));
-        factor=Math.min(factor,640.0/Math.max(width,height));
+        double factor=faceSearch?FaceSearch.captureScale(width,height):
+                Math.min(1.,Math.min(Math.sqrt(125000./((double)width*height)),640./Math.max(width,height)));
         return texture.getBitmap(Math.max(1,(int)(width*factor)),Math.max(1,(int)(height*factor)));
     }
+    void remember(Bitmap frame,FrameAnalyzer.Result result,int at,String stamp) {
+        marks.remember(frame,result,at,stamp);
+    }
+    void clearHistory() {marks.clearHistory();}
     void overlay(FrameAnalyzer.Result result) {
         previous.setVisibility(GONE);previous.show(null,null,null);
         marks.show(null,result,null);
@@ -291,6 +299,7 @@ final class VideoReader extends FrameLayout implements Closeable, TextureView.Su
     private void fail(String detail) {if(!closed) listener.failed(detail);}
     @Override public void close() {
         if(closed) return;
+        clearHistory();
         closed=true;running=false;
         ui.removeCallbacksAndMessages(null);
         setKeepScreenOn(false);

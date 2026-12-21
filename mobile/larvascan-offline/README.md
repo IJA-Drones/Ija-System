@@ -1,4 +1,100 @@
-# IJA Drones para controles DJI · 0.9.15
+# IJA Drones para controles DJI · 0.9.20
+
+## Rostos · teste com foto de referência
+
+Use o **IJA-Drones-0.9.20.apk** em área controlada, com participantes que autorizaram o teste. A referência vale para uma busca e fica apenas em memória. A comparação funciona offline.
+
+1. Selecione **Rostos** (ou **Mais → Rostos**) e toque em **Buscar por foto → Escolher foto**. Use uma foto frontal nítida e bem iluminada de um único participante. O seletor aceita imagens locais de até 16 MiB. Em Android 5 e 6, use um arquivo já salvo na orientação correta.
+2. Escolha **Abrir vídeo** ou **Ao vivo**. Se abrir a fonte antes de escolher a foto, o app também oferece **Só detectar**. Na captura ao vivo, autorize as marcações, compartilhe a tela e depois escolha **Abrir DJI Pilot 2**. A análise ao vivo continua sem limite de tempo. Para parar, volte ao IJA Drones, toque na notificação ou encerre o compartilhamento.
+3. Enquadre **até quatro rostos** de frente. Mantenha a câmera estável por alguns segundos. Se aparecerem mais de quatro rostos, a busca pausa e pede para reduzir o grupo. A comparação requer detalhes do rosto. Uma tomada vertical que mostre só o alto da cabeça é insuficiente.
+4. O amarelo indica detecção. A busca exige três leituras positivas consecutivas para rostos pequenos e duas para os maiores. Só a caixa escolhida fica verde com **Possível correspondência**. Se houver dúvida entre dois rostos, o app mantém as caixas amarelas e não apita. Com **Som ligado**, o controle emite um bip no início do alerta. Há um intervalo mínimo de oito segundos entre avisos sonoros.
+5. Confira visualmente a indicação. No vídeo gravado, **Ver alerta** abre o quadro para revisão. Toque em **Encerrar busca** para descartar a referência. Trocar o modo de análise, sair do vídeo ou encerrar a sessão ao vivo também limpa a busca. O arquivo original continua no dispositivo.
+
+### Painel de conferência
+
+O painel **Conferir** mostra à esquerda os três últimos alertas verdes, com o mais recente em cima. Cada miniatura vem da caixa escolhida no quadro analisado. A hora é local na captura ao vivo e indica a posição no vídeo em gravações. As miniaturas continuam visíveis quando a caixa verde some. Um novo alerta na mesma região em até quatro segundos mantém a miniatura, que pode ser atualizada se o rosto aparecer pelo menos 20% maior. Uma ocorrência nova substitui a mais antiga quando o painel está cheio. É possível ver a mesma pessoa em momentos diferentes.
+
+Ao vivo, o painel deixa os toques passarem para a câmera. A análise exclui a parte da tela coberta pelo painel, para que uma miniatura não gere um novo alerta. Mantenha os rostos no centro do enquadramento. Se o controle exibir as ações da notificação, use **Limpar rostos** para liberar a área sem parar a busca. Ao encerrar, o app apaga as miniaturas e descarta a referência. Os recortes ocupam até 121,5 KiB de pixels em memória, sem gravar imagens no armazenamento.
+
+### Verificação da foto
+
+Antes de começar, o app exige um único rosto inteiro, com pelo menos 80 pixels no lado menor da caixa e 28 pixels entre os olhos. Verifica a posição dos olhos e do nariz, alinha o rosto por cinco pontos e avalia luz, contraste e nitidez na região central. Se a foto falhar, o app explica o motivo e oferece **Escolher outra foto**.
+
+O app compara os traços do recorte alinhado de 112 × 112 com os de uma cópia reduzida para 48 × 48 e ampliada novamente. Se a similaridade por cosseno ficar abaixo de 0,60, a busca pede uma foto mais nítida. Essa segunda análise acontece uma vez ao escolher a foto. A busca mantém apenas o vetor original em memória até o fim da sessão.
+
+### Imagem e movimento no drone
+
+Ao vivo, o app analisa a tela compartilhada do piloto. A busca por foto preserva até 960 × 540 pixels no Android 8.1 ou superior, com memória compartilhada reutilizável em RGB565. Em versões anteriores e se o transporte compartilhado falhar, usa até 640 × 360. A reprodução de arquivos segue os mesmos limites. **Só detectar** continua com a prévia leve.
+
+O YuNet faz uma única detecção por amostra em 640 × 640. O [SFace INT8 do OpenCV](https://github.com/opencv/opencv_zoo/tree/088c3571ec70df15100a5e4c26894d95951e92e9/models/face_recognition_sface) só é carregado na busca por foto. Ele processa um recorte por vez, aproveitando os detalhes da prévia maior. O app reutiliza os buffers dos dois modelos. Os limites abaixo usam o lado menor da caixa na prévia.
+
+| Tamanho do rosto | Distância mínima entre os olhos | Similaridade mínima | Margem sobre o segundo rosto | Leituras consecutivas |
+|---|---:|---:|---:|---:|
+| 32 a menos de 52 pixels | 14 px | 0,60 | 0,12 | 3 |
+| 52 pixels ou mais | 18 px | 0,50 | 0,08 | 2 |
+
+Quando há apenas um rosto e a caixa oscila entre 31 e 32 pixels, a busca exige área de pelo menos 1.024 px², confiança do detector de pelo menos 0,88 e raiz do erro quadrático médio de alinhamento de até 3 pixels no recorte. Os requisitos de comparação e de três leituras de um rosto pequeno continuam valendo.
+
+Se a leitura atual ou a anterior for de um rosto pequeno, valem as três leituras. Outro rosto com pontuação de 0,50 ou mais impede o alerta. Quando existe um candidato, o app tenta descartar possíveis confusões com rostos de menor qualidade. Esses rostos só podem bloquear a indicação, inclusive quando faltam detalhes para compará-los. Os valores de similaridade não são probabilidades.
+
+As leituras precisam vir de instantes crescentes separados por até dois segundos. As caixas precisam ter interseção sobre união de pelo menos 0,35. Quando o enquadramento muda, o app também testa a sobreposição corrigida pelo deslocamento do fundo, até 10% em cada eixo. Quando há incerteza entre as posições da grade de quatro pixels, o app verifica até oito deslocamentos adicionais de dois pixels ao redor do melhor ponto. A correção exige concordância de pelo menos três quadrantes. O app descarta estimativas ambíguas ou com pouca textura. Durante uma panorâmica, a caixa sobre a imagem em movimento expira em até 350 ms desde a captura para evitar que fique sobre outra pessoa.
+
+O intervalo normal entre amostras é de pelo menos 250, 450, 650 ou 850 ms com um, dois, três ou quatro rostos, respectivamente. Ao vivo, enquanto verifica um candidato, o app pode antecipar até duas leituras em 3,5 segundos. O intervalo reduzido respeita o maior valor entre 180 ms e quatro vezes o custo da análise. A captura e o transporte podem aumentar esse tempo. O ritmo normal volta depois do alerta. O app não reaproveita um quadro parado para confirmar uma indicação.
+
+O resumo ao vivo informa quantos quadros válidos foram analisados, quantos tinham rosto e quantos geraram uma possível correspondência. Cada quadro pode mostrar a mesma pessoa. O tempo médio de análise exclui captura, transporte e desenho.
+
+### Continuidade do alerta na 0.9.20
+
+Em séries de dez quadros com câmera fixa ou em movimento, as duas versões alertaram em 20 das 24 sequências positivas. A versão 0.9.20 manteve a caixa verde em 133 quadros, contra 126 na 0.9.19. As interrupções caíram de oito para cinco, contando cada vez que uma caixa verde deixou de ser exibida no quadro seguinte com a referência ainda em cena. Nenhuma das 36 sequências de controle gerou alerta. Os mesmos dois retratos sintéticos foram usados nas duas versões.
+
+Em outro ensaio, simulamos aparições de 900 e 1.450 ms com um a quatro rostos, cinco tamanhos e movimento de câmera. Usamos os modelos do app com um relógio simulado. O custo hipotético da análise foi de 25 ms mais 20 ms por rosto, além de 25 ms para as demais operações antes de exibir o resultado. A latência do controle físico pode ser diferente.
+
+| Aparições breves | 0.9.19 | 0.9.20 |
+|---|---:|---:|
+| Alerta correto com imagem capturada durante a aparição | 78/120 | 100/120 |
+| Alerta entregue antes de o rosto sair da cena | 73/120 | 99/120 |
+| Alertas indevidos em cenas sem o alvo ou com cópias | 0/80 | 0/80 |
+| Mediana até o primeiro alerta nas 78 sequências acertadas por ambas | 769 ms | 559 ms |
+| Total de quadros analisados nas 200 sequências | 588 | 658 |
+
+A nova versão examinou 11,9% mais quadros nesse ensaio. Essa variação não mede o consumo de energia ou o uso de CPU no controle.
+
+### Validação da busca por foto
+
+O teste local usou dois retratos sintéticos em cenas de 1920 × 1080. Variamos o tamanho, a posição e o deslocamento do fundo junto com os rostos. Cada sequência tem três amostras com intervalo de 500 ms. Um acerto requer que o alerta verde apareça sobre o retrato correto. As 144 sequências de controle incluem 96 sem o alvo e 48 com duas cópias da mesma referência.
+
+| Versão e prévia | Acertos com alvo único | Acertos nas duas panorâmicas maiores | Alertas indevidos nos controles | Mediana da análise no Mac |
+|---|---:|---:|---:|---:|
+| 0.9.17 em 470 × 264 | 18/144 | 6/72 | 0/144 | 23,5 ms |
+| 0.9.18 em 640 × 360 | 52/144 | 26/72 | 0/144 | 24,4 ms |
+| 0.9.18 em 960 × 540 | 96/144 | 48/72 | 0/144 | 34,0 ms |
+| 0.9.19 em 640 × 360 | 109/144 | 55/72 | 0/144 | 38,7 ms |
+| 0.9.19 em 960 × 540 | 143/144 | 72/72 | 0/144 | 41,0 ms |
+| 0.9.20 em 640 × 360 | 112/144 | 56/72 | 0/144 | 38,3 ms |
+| 0.9.20 em 960 × 540 | 143/144 | 72/72 | 0/144 | 41,5 ms |
+
+Cada ensaio usou 864 análises com ONNX Runtime 1.20.0 no Mac ARM64. A coluna de panorâmicas considera o subconjunto com deslocamentos horizontais de 86 e −124 pixels por amostra em Full HD. Os tempos excluem captura, transporte e desenho. A prévia maior torna mais rostos elegíveis para a etapa de comparação e pode aumentar o custo por quadro.
+
+Em um ensaio com borrão horizontal de nove pixels e compressão JPEG de qualidade 62 nas duas panorâmicas maiores, as versões 0.9.19 e 0.9.20 acertaram 33/36 sequências e a 0.9.18 acertou 26/36 em 960 × 540. As três ficaram sem alerta nas 36 sequências de controle.
+
+### Variação de cenas e referências
+
+Neste ensaio, os mesmos dois retratos apareceram em cenas com até quatro rostos, dez tamanhos, mudanças de luz, rotação, deslocamento e três fundos. Cada sequência teve quatro amostras em 960 × 540. As três versões receberam imagens idênticas. O ensaio também orientou os ajustes do aplicativo.
+
+| Resultado por sequência | 0.9.18 | 0.9.19 | 0.9.20 |
+|---|---:|---:|---:|
+| Acertos com o rosto presente continuamente | 67/160 | 147/160 | 151/160 |
+| Acertos nas quatro menores escalas desse grupo | 0/64 | 51/64 | 55/64 |
+| Acertos quando o rosto saiu ou reapareceu | 10/40 | 14/40 | 14/40 |
+| Alertas indevidos com o rosto ausente, trocas de posição ou duplicatas | 7/120 | 0/120 | 0/120 |
+
+Na 0.9.20, oito dos nove casos contínuos sem alerta não tiveram três leituras válidas seguidas e um não teve candidato. As indicações corretas passaram de 339 para 346 quadros. Neste ensaio de quatro quadros, as interrupções passaram de quatro para cinco. A melhora na continuidade depende da cena.
+
+Para variar as referências, testamos sete retratos sintéticos, incluindo os dois anteriores. Seis passaram pela análise inicial. O detector apontou mais de um rosto no sétimo. Em três tamanhos, a 0.9.19 e a 0.9.20 acertaram 12/18 sequências e ficaram sem alerta nas 108 sequências com outro retrato. As duas versões recusaram três cópias pixeladas e duas com iluminação extrema.
+
+Todos os ensaios usaram as próprias fotos de referência redimensionadas. Uma panorâmica simulada não representa todas as condições de voo, como mudanças de ângulo, reflexos e diferentes imagens da mesma pessoa. As contagens medem alertas por sequência e não estimam a precisão em campo nem permitem calcular alcance em metros.
+
+Para validar no controle, compare os alertas com a gravação de um ensaio autorizado, incluindo trechos sem o participante e com pessoas diferentes da referência. Registre também quantos quadros foram analisados durante o mesmo intervalo, o tempo médio indicado no resumo e se houve perda de fluidez no DJI Pilot 2. A confirmação visual pelo operador continua necessária.
 
 ## Tela inicial e reprodução
 
@@ -25,7 +121,7 @@ APK de bancada para Android 5.0 ou posterior, ARM de 32 ou 64 bits. A versão co
 5. Ao aproximar a câmera, selecione **Larvas**. A troca preserva a posição do vídeo e a pausa. Nos três trechos internos, a ampliação digital começa aos 5 s. **Ir a 8 s** pausa perto do momento anotado pela equipe. Use **Continuar** ou **Repetir** para conferir o movimento.
 6. Para passar para outra OS ou arquivo local, toque em **Outro vídeo**. O novo arquivo também aguarda a IA.
 
-**Pessoas** e **Rostos** contam detecções por quadro, sem reconhecer identidades. **Água**, **Aproximação**, **Água rasa** e **Larvas** usam como base os modelos apontados por `app/resources/larvascan/models/current.json` na compilação. A versão 0.9.4 aplica os ajustes locais de larvas e pessoas apenas no APK. Na versão 0.9, o motor IJA executa a lógica local de análise de quadros de `detector-worker.js` com um adaptador de imagem OpenCV e QuickJS. A imagem, o ritmo de amostragem e os quadros de referência diferem do navegador. O motor de reserva é o ONNX Runtime com um modelo por vez. As revisões assistidas online ficam fora do APK. As marcações exigem revisão visual e não confirmam foco ou espécie.
+**Pessoas** e **Rostos → Só detectar** contam detecções por quadro. **Água**, **Aproximação**, **Água rasa** e **Larvas** usam como base os modelos apontados por `app/resources/larvascan/models/current.json` na compilação. A versão 0.9.4 aplica os ajustes locais de larvas e pessoas apenas no APK. Na versão 0.9, o motor IJA executa a lógica local de análise de quadros de `detector-worker.js` com um adaptador de imagem OpenCV e QuickJS. A imagem, o ritmo de amostragem e os quadros de referência diferem do navegador. O motor de reserva é o ONNX Runtime com um modelo por vez. As revisões assistidas online ficam fora do APK. As marcações exigem revisão visual e não confirmam foco ou espécie.
 
 ## Pessoas com a câmera para baixo · 0.9.14
 
@@ -271,7 +367,7 @@ O teste `tests/FleetBench.java` usa os pesos do APK e nove fotos externas numera
 
 ## Carros e tela compacta · 0.9.5
 
-Use **Carros → Abrir vídeo** ou **Carros → Ao vivo → Compartilhar tela**. Se o DJI Pilot 2 não abrir pelo seletor, use **Trocar manualmente** e abra a câmera no aplicativo do controle. O teste ao vivo termina em 60 s. No vídeo gravado, toque na imagem para ocultar ou restaurar as barras superiores. No modo compacto há quatro atalhos e o botão **Mais** para Aproximação, Água rasa e Rostos.
+Use **Carros → Abrir vídeo** ou **Carros → Ao vivo → Compartilhar tela**. Se o DJI Pilot 2 não abrir pelo seletor, use **Trocar manualmente** e abra a câmera no aplicativo do controle. A análise continua até você voltar ao IJA Drones ou interromper o compartilhamento. No vídeo gravado, toque na imagem para ocultar ou restaurar as barras superiores. No modo compacto há quatro atalhos e o botão **Mais** para Aproximação, Água rasa e Rostos.
 
 - As caixas verdes marcam automóveis e caminhões. O [NanoDet do OpenCV](https://github.com/opencv/opencv_zoo/tree/main/models/object_detection_nanodet) usa as classes 2 e 7. A categoria caminhão inclui algumas picapes com baú. Em vídeo vertical, quando o quadro inteiro fica sem detecções, o app tenta também a metade central da imagem. Nesse recorte, aceita propostas grandes de caminhão a partir de 0,25. Há falsos positivos, inclusive em telhados.
 - O detector Leve recebe até 125 mil pixels. A etapa de leitura usa um quadro local de até 1.280 pixels no lado maior. Um processo privado recebe apenas um recorte de até 175 mil pixels por vez, com intervalo mínimo de 1,4 s entre envios na mesma sessão. Com vários veículos, os recortes se alternam.
@@ -419,7 +515,7 @@ O player usa MediaPlayer e TextureView. O processo privado de análise só é in
 
 Em solo, toque em **Ao vivo → Compartilhar tela** e autorize o Android. O IJA Drones permanece aberto até receber a primeira imagem. Ao aparecer **Captura pronta**, escolha **Abrir DJI Pilot 2**, **Abrir DJI GO 4** ou **Trocar manualmente**. A autorização por si só não minimiza o app. Há 30 s para abrir a câmera. A imagem inicial do IJA Drones é descartada.
 
-A análise começa quando o IJA Drones passa para segundo plano após a escolha. Ela dura até 60 s. Caso a notificação ofereça a ação **Usar Larvas** ou **Usar Água**, é possível trocar a etapa nela. Volte ao IJA Drones ou toque no corpo da notificação para parar. A captura pode incluir toda a tela e notificações. Evite abrir dados particulares. As imagens não são gravadas pelo IJA Drones. A captura, a sobreposição e as notificações dependem do firmware e ainda exigem teste no CrystalSky. Não use o protótipo para pilotagem.
+A análise começa quando o IJA Drones passa para segundo plano após a escolha. O app não impõe limite de duração. A captura também para quando a tela apaga, o Android revoga a projeção ou o app é fechado. Em caso de pouca memória, mudança de orientação ou falha de captura, a análise pode ser interrompida. Caso a notificação ofereça a ação **Usar Larvas** ou **Usar Água**, é possível trocar a etapa nela. Volte ao IJA Drones ou toque no corpo da notificação para parar. A captura pode incluir toda a tela e notificações. O IJA Drones não detecta se você trocou o Pilot 2 por outro aplicativo. Encerre o compartilhamento antes de abrir dados particulares. As imagens não são gravadas pelo IJA Drones. A captura, a sobreposição e as notificações dependem do firmware e ainda exigem teste no CrystalSky. Não use o protótipo para pilotagem.
 
 ## Compilação e testes
 

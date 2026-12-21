@@ -38,13 +38,18 @@ final class PeopleFrameBuffer implements Closeable {
 
     // The worker owns the destination. A changed size needs a new bitmap even
     // when the old frame happens to occupy the same number of bytes.
-    @SuppressWarnings("deprecation")
     static Bitmap read(Bundle data,Bitmap reusable) throws ErrnoException {
+        return read(data,reusable,false);
+    }
+
+    @SuppressWarnings("deprecation")
+    static Bitmap read(Bundle data,Bitmap reusable,boolean comparison) throws ErrnoException {
         SharedMemory source=data.getParcelable(KEY);
         if(source==null) throw new IllegalArgumentException("Prévia indisponível");
         try {
             int w=data.getInt("frameWidth"),h=data.getInt("frameHeight");
-            if(w<1 || h<1 || w>AerialPeople.WIDTH || h>AerialPeople.HEIGHT)
+            if(w<1 || h<1 || w>AerialPeople.WIDTH || h>AerialPeople.HEIGHT ||
+                    (comparison && FaceSearch.captureScale(w,h)<1.))
                 throw new IllegalArgumentException("Dimensões inválidas");
             boolean reuse=reusable!=null && !reusable.isRecycled() && reusable.isMutable()
                     && reusable.getConfig()==Bitmap.Config.RGB_565

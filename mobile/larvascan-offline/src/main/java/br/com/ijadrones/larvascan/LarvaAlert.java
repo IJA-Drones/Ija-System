@@ -17,7 +17,9 @@ final class LarvaAlert implements Closeable {
         return false;
     }
     boolean trigger(FrameAnalyzer.Result result,long now) {
-        if(!present(result)) {
+        boolean face=result!=null && result.stage==Detector.FACES && !result.dark
+                && result.face==FaceSearch.State.REVIEW;
+        if(!present(result) && !face) {
             if(++empty>=2) active=false;
             return false;
         }

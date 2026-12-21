@@ -14,7 +14,10 @@ import java.util.Locale;
 import static br.com.ijadrones.larvascan.ScanStyle.*;
 
 public final class MainActivity extends Activity {
-    private static final int VIDEO=11, LIVE=12;
+    private static final int VIDEO=11, LIVE=12, OVERLAY_SETTINGS=14;
+    private final FaceSetup faceSetup=new FaceSetup(this);
+    private FaceSearch faceSearch;
+    private boolean pickingSource;
     private static final long FAST_GAP=100, DETAIL_GAP=700;
     private boolean fast=true,framePending,aerial=true;
     private enum PeopleMode {
@@ -65,7 +68,7 @@ public final class MainActivity extends Activity {
         message(item.title()+"\nRecorte · "+item.source+"    /    "+carCount);
     }
     private void resetReviewPosition() {
-        if(!Detector.nano(mode)) return;
+        if(!Detector.nano(mode) && faceSearch==null) return;
         if(mode==Detector.CARS) releaseVehicles();
         clearDetection();
         message(Detector.TITLES[mode]);
@@ -73,7 +76,7 @@ public final class MainActivity extends Activity {
     private void chooseExtra() {
         int[] options={Detector.NEAR,Detector.SHALLOW,Detector.FACES};
         String[] titles={Detector.TITLES[options[0]],Detector.TITLES[options[1]],Detector.TITLES[options[2]]};
-        new AlertDialog.Builder(this).setTitle("Outros modos").setItems(titles,(d,i)->select(options[i]))
+        new AlertDialog.Builder(this).setTitle("Outros modos").setItems(titles,(d,i)->chooseMode(options[i]))
             .setNegativeButton("Voltar",null).show();
     }
     private final Handler ui=new Handler(Looper.getMainLooper());
@@ -88,6 +91,7 @@ public final class MainActivity extends Activity {
     private int rateIndex=2;
     private float currentRate=1f;
     private long requestedAt,averageLatency;
+    private long searchedFrame=-1;
     private boolean hasClips,waitingForFrame;
     private ModelCheck modelCheck;
     private Button review;
@@ -211,12 +215,21 @@ public final class MainActivity extends Activity {
         });
         header.addView(soundButton,gap());
         filter=button("Filtro",false,v->{
-            if(mode==Detector.CARS) {pause();VehicleBook.show(this);}
+            if(mode==Detector.FACES) {
+                if(faceSearch!=null) {
+                    endSearch();
+                    select(Detector.FACES);
+                    message("Busca encerrada. Referência removida.");
+                } else {
+                    pause();
+                    faceSetup.offer(this::startSearch,null);
+                }
+            } else if(mode==Detector.CARS) {pause();VehicleBook.show(this);}
             else chooseFilter();
         });
 
         header.addView(filter,gap());
-        choose=button("Outro vídeo",false,v->{if(hasClips) pickClip();else pickVideo();});
+        choose=button("Outro vídeo",false,v->chooseSource(()->{if(hasClips) pickClip();else pickVideo();}));
         header.addView(choose,gap());
         if(!tight) icon(choose,R.drawable.ic_folder,18,false);
         for(Button b:new Button[]{strategy,soundButton,filter,choose}) {
@@ -277,8 +290,8 @@ public final class MainActivity extends Activity {
         detail.setPadding(0,dp(tight?3:7),0,dp(tight?10:22));
         intro.addView(detail);
         files=row();
-        live=button("Ao vivo",true,v->liveDialog());
-        Button open=button("Abrir vídeo",false,v->pickVideo());
+        live=button("Ao vivo",true,v->chooseSource(this::liveDialog));
+        Button open=button("Abrir vídeo",false,v->chooseSource(this::pickVideo));
         for(Button b:new Button[]{live,open}) {
             LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(-2,dp(tight?42:52));
             if(b==open) size.leftMargin=dp(tight?7:12);
@@ -289,7 +302,7 @@ public final class MainActivity extends Activity {
         if(hasClips) {
             LinearLayout internal=row();
             internal.setPadding(0,dp(7),0,0);
-            internal.addView(button("Vídeos de OS",false,v->pickClip()),new LinearLayout.LayoutParams(-2,dp(42)));
+            internal.addView(button("Vídeos de OS",false,v->chooseSource(this::pickClip)),new LinearLayout.LayoutParams(-2,dp(42)));
             internal.addView(button("Testar IA",false,v->{
                 if(modelCheck!=null) modelCheck.close();
                 modelCheck=new ModelCheck(this,fast);
@@ -304,7 +317,7 @@ public final class MainActivity extends Activity {
         modeRow=row();
         for(int i:Detector.DISPLAY_ORDER) {
             if(sw<730 && (i==Detector.NEAR || i==Detector.SHALLOW || i==Detector.FACES)) continue;
-            stages[i]=button(Detector.TITLES[i],false,v->select(i));
+            stages[i]=button(Detector.TITLES[i],false,v->chooseMode(i));
             stages[i].setTag(i);
             modeRow.addView(stages[i]);
         }
@@ -408,6 +421,7 @@ public final class MainActivity extends Activity {
                 message("Iniciando IA…");sample();
             } else {
                 if(rateIndex>=AUTO) {averageLatency=0;applyRate(1f);}
+                endSearch();
                 message("Só vídeo   ·   Toque em Ligar IA para analisar.");releaseAnalyzer();
             }
         });
@@ -475,7 +489,7 @@ public final class MainActivity extends Activity {
                 new AlertDialog.Builder(this).setMessage(status.getText()).setPositiveButton("Fechar",null).show();
         });
         foot.addView(status,weight(tight?35:42));
-        version=text("v0.9.15",tight?11:12,MUTED,false);
+        version=text("v0.9.20",tight?11:12,MUTED,false);
         version.setPadding(dp(8),0,0,0);
         foot.addView(version);
         review=button("Ver detecção",true,v->reviewFrame());
@@ -492,7 +506,11 @@ public final class MainActivity extends Activity {
     }
     private void handleOpen(Intent i) {
         if(i!=null && Intent.ACTION_VIEW.equals(i.getAction()) && i.getData()!=null
-                && "content".equals(i.getData().getScheme())) load(i.getData());
+                && "content".equals(i.getData().getScheme())) {
+            faceSetup.close();
+            endSearch();
+            chooseSource(()->load(i.getData()));
+        }
     }
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);setIntent(intent);handleOpen(intent);
@@ -573,11 +591,61 @@ public final class MainActivity extends Activity {
                 break;
             case Detector.NEAR: guide="Observe a água enquanto aproxima a câmera.";break;
             case Detector.SHALLOW: guide="Analise superfícies rasas com a câmera próxima da água.";break;
-            default: guide="Localize rostos no quadro sem identificar as pessoas.";
+            default:
+                if(faceSearch==null) guide="Escolha uma foto para comparar ou use só a detecção de rostos.";
+                else {
+                    title.setText("Busca por foto");
+                    guide="Foto pronta. Enquadre até "+FaceSearch.MAX_FACES+" rostos de frente. Confira o alerta verde.";
+                }
         }
         detail.setText(guide);
     }
+    private void chooseSource(Runnable open) {
+        if(mode!=Detector.FACES || faceSearch!=null) {
+            open.run();
+            return;
+        }
+        pause();
+        faceSetup.offer(search->{
+            faceSearch=search;
+            updateFaceControls();
+            open.run();
+        },open);
+    }
+    private void chooseMode(int chosen) {
+        if(chosen==Detector.FACES && mode!=chosen && inPlayer) {
+            pause();
+            faceSetup.offer(this::startSearch,()->select(Detector.FACES));
+        } else select(chosen);
+    }
+    private void startSearch(FaceSearch search) {
+        invalidateAnalysis();
+        releaseAnalyzer();
+        faceSearch=search;
+        select(Detector.FACES);
+        if(ready && !enabled) beginAnalysis();
+        if(!inPlayer) message("Rosto verificado em duas resoluções. Escolha Ao vivo ou Abrir vídeo.");
+    }
+    private void endSearch() {
+        if(faceSearch==null) return;
+        if(video!=null) video.clearHistory();
+        faceSearch.close();
+        faceSearch=null;
+        alert.close();
+        clearDetection();
+        updateFaceControls();
+    }
+    private void updateFaceControls() {
+        if(mode!=Detector.FACES) return;
+        filter.setVisibility(View.VISIBLE);
+        filter.setText(faceSearch==null?"Buscar por foto":"Encerrar busca");
+        if(!tight) icon(filter,R.drawable.ic_faces,18,false);
+        soundButton.setVisibility(faceSearch!=null?View.VISIBLE:View.GONE);
+        updateGuide();
+    }
     private void select(int chosen) {
+        if(chosen!=Detector.FACES) endSearch();
+        if(mode!=chosen) alert.close();
         clearDetection();
         releaseVehicles();
         if(client!=null && client.backup() && (Detector.nano(mode) || Detector.nano(chosen))) releaseAnalyzer();
@@ -592,6 +660,7 @@ public final class MainActivity extends Activity {
         filter.setVisibility(mode==Detector.WATER || mode==Detector.CARS?View.VISIBLE:View.GONE);
         filter.setText(mode==Detector.CARS?"Registros":FILTERS[waterFilter]+" ▾");
         if(!tight) icon(filter,mode==Detector.CARS?R.drawable.ic_records:R.drawable.ic_filter,18,false);
+        updateFaceControls();
         // Browsing modes alone cannot open a file, load a network or start a service.
         if(!ready) {
             if(!loading) message("Confira as marcações da IA e também as áreas sem destaque.");
@@ -632,25 +701,34 @@ public final class MainActivity extends Activity {
         Intent open=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("video/*")
             .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_LOCAL_ONLY,true)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        pickingSource=true;
         try {startActivityForResult(open,VIDEO);}
         catch(ActivityNotFoundException e) {
             open.setAction(Intent.ACTION_GET_CONTENT);
             try {startActivityForResult(open,VIDEO);}
-            catch(ActivityNotFoundException ignored) {message("Use o gerenciador de arquivos e escolha Abrir com IJA Drones.");}
+            catch(ActivityNotFoundException ignored) {
+                pickingSource=false;
+                message("Use o gerenciador de arquivos e escolha Abrir com IJA Drones.");
+            }
         }
     }
 
     private void liveDialog() {
         pause();
-        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("Teste ao vivo  ·  60 s")
-            .setMessage("Após autorizar, aguarde o teste da tela aqui. Escolha o aplicativo da câmera quando a captura estiver pronta.\n\n"
+        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("Análise ao vivo")
+            .setMessage("Após autorizar, aguarde a captura e escolha o aplicativo da câmera.\n\n"
                 +"O Android pode compartilhar a tela inteira, inclusive notificações. As imagens não são gravadas nem enviadas.\n\n"
+                +(faceSearch!=null?"Com as marcações ativas, confira os três últimos alertas à esquerda. As miniaturas ficam na memória até você limpar ou encerrar.\n\n":"")
                 +(mode==Detector.CARS?"Em Carros, até 60 anotações de texto ficam no controle. Confira ou apague em Registros.\n\n":"")
-                +"Teste em solo. Toque na notificação ou volte ao IJA Drones para parar.")
+                +"Sem limite de tempo. Para parar, volte ao IJA Drones ou toque na notificação.")
             .setNegativeButton("Cancelar",null).setPositiveButton("Compartilhar tela",(d,b)->askConsent());
         if(Build.VERSION.SDK_INT>=23 && !Settings.canDrawOverlays(this)) {
             dialog.setNeutralButton("Permitir marcações",(d,b)->{
-                try {startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName())));}
+                try {
+                    Intent settings=new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName()));
+                    startActivityForResult(settings,OVERLAY_SETTINGS);
+                    pickingSource=true;
+                }
                 catch(ActivityNotFoundException e) {message("Sobreposição indisponível. Consulte a notificação.");}
             });
         }
@@ -662,6 +740,7 @@ public final class MainActivity extends Activity {
             MediaProjectionManager mgr=(MediaProjectionManager)getSystemService(MEDIA_PROJECTION_SERVICE);
             if(mgr==null) {message("Este Android não oferece compartilhamento de tela.");return;}
             startActivityForResult(mgr.createScreenCaptureIntent(),LIVE);
+            pickingSource=true;
         } catch(RuntimeException e) {
             message("O firmware não permite compartilhar a tela. Teste um vídeo gravado.");
         }
@@ -669,6 +748,15 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request,int code,Intent data) {
         super.onActivityResult(request,code,data);
+        pickingSource=false;
+        if(request==OVERLAY_SETTINGS) {
+            liveDialog();
+            return;
+        }
+        if(request==FaceSetup.PHOTO) {
+            faceSetup.selected(code==RESULT_OK && data!=null?data.getData():null);
+            return;
+        }
         if(code!=RESULT_OK || data==null) {
             message("Ação cancelada. Nenhuma captura iniciada.");return;
         }
@@ -678,13 +766,13 @@ public final class MainActivity extends Activity {
 
     private void beginLive(Intent consent) {
         if(livePanel!=null || isFinishing() || isDestroyed()) return;
-        reset();
+        resetPlayback();
         LiveService.cameraRequested=false;
         LiveService.lastReport=null;
         final int session=++liveSession;
-        mark("teste de compartilhamento de tela");
+        mark("compartilhamento de tela");
         message("Compartilhamento autorizado. Verificando a captura…");
-        showWaiting("Teste de tela","Aguardando a primeira imagem do controle…");
+        showWaiting("Preparando captura","Aguardando a primeira imagem do controle…");
         ResultReceiver reply=new ResultReceiver(ui) {
             @Override protected void onReceiveResult(int state,Bundle details) {
                 if(session!=liveSession || isDestroyed() || isFinishing()) return;
@@ -701,6 +789,11 @@ public final class MainActivity extends Activity {
             .putExtra("mode",mode).putExtra("aerial",useAerial()).putExtra("fast",Detector.nano(mode) || fast)
             .putExtra("vertical",useVertical())
             .putExtra("waterFilter",waterFilter).putExtra("reply",reply).putExtra("sound",sound);
+        if(faceSearch!=null) {
+            Bundle sessionData=new Bundle();
+            sessionData.putBinder(FaceSearch.SESSION,faceSearch);
+            live.putExtras(sessionData);
+        }
         ui.postDelayed(liveTimeout,12000);
         try {
             ComponentName started=Build.VERSION.SDK_INT>=26?startForegroundService(live):startService(live);
@@ -735,7 +828,7 @@ public final class MainActivity extends Activity {
             }
             switching=true;
             showWaiting("Aguardando a câmera","Abra o DJI Pilot 2 ou o DJI GO 4 pela lista de aplicativos. "
-                +"A análise dura até 60 segundos. Volte ao IJA Drones para parar.");
+                +"Para parar, toque na notificação ou volte ao IJA Drones.");
             // Only the user's explicit selection can open another app.
             if(target!=null) {
                 try {startActivity(target);}
@@ -744,6 +837,7 @@ public final class MainActivity extends Activity {
         }).show();
     }
     private void closeLivePanel() {
+        endSearch();
         liveSession++;
         ui.removeCallbacks(liveTimeout);
         LiveService.cameraRequested=false;
@@ -767,7 +861,7 @@ public final class MainActivity extends Activity {
 
     private void load(Uri uri) {load(uri,-1);}
     private void load(Uri uri,int clip) {
-        reset();
+        resetPlayback();
         reference.setVisibility(clip>=0?View.VISIBLE:View.GONE);
         final int id=sourceId;
         loading=true;autoPlay=true;enabled=false;mark("abertura do vídeo");
@@ -800,7 +894,11 @@ public final class MainActivity extends Activity {
                 // Let the last in-flight prediction reach the review panel, even at end of stream.
                 ui.removeCallbacks(expire);
                 framePending=false;
-                if(!busy) {forceSample=true;sample();}
+                if(faceSearch!=null) {
+                    // Completion advances the clock even when the texture hasn't changed.
+                    forceSample=video.frameSerial()!=searchedFrame;
+                    if(forceSample && !busy) sample();
+                } else if(!busy) {forceSample=true;sample();}
             }
             public void failed(String text) {
                 if(id==sourceId) {reset();message(text);}
@@ -856,6 +954,8 @@ public final class MainActivity extends Activity {
         paint(ai,enabled);
     }
     private void invalidateAnalysis() {
+        if(faceSearch!=null) faceSearch.reset();
+        searchedFrame=-1;
         generation++;
         nextAnalysis=0;forceSample=true;framePending=false;
         ui.removeCallbacks(slow);ui.removeCallbacks(expire);ui.removeCallbacks(resample);
@@ -868,14 +968,16 @@ public final class MainActivity extends Activity {
         if(!ready || !enabled || scrubbing || !resumed || busy) return;
         long now=SystemClock.uptimeMillis();
         if(now<switchingUntil || (!forceSample && (!playing || now<nextAnalysis))) return;
+        if(faceSearch!=null && video.frameSerial()==searchedFrame) return;
         requestedAt=now;
-        busy=true;forceSample=false;framePending=false;nextAnalysis=now+(Detector.nano(mode) || fast?FAST_GAP:DETAIL_GAP);
+        busy=true;forceSample=false;framePending=false;
+        nextAnalysis=now+(faceSearch!=null?FaceSearch.BASE_GAP_MS:Detector.nano(mode) || fast?FAST_GAP:DETAIL_GAP);
         final Bitmap image;
         // The crop must come from a full-size sample even if the worker becomes
         // idle while the detector is still processing a smaller preview.
         sentVehicleFrame=mode==Detector.CARS && (!playing || vehicles==null || vehicles.ready());
         boolean overhead=useAerial();
-        try {image=sentVehicleFrame?video.vehicleSample():overhead?video.aerialSample(mode==Detector.PEOPLE):video.sample();}
+        try {image=sentVehicleFrame?video.vehicleSample():overhead?video.aerialSample(mode==Detector.PEOPLE):video.sample(faceSearch!=null);}
         catch(RuntimeException | OutOfMemoryError problem) {
             disableAnalysis("I01 · A imagem não ficou disponível para a IA.");return;
         }
@@ -895,7 +997,11 @@ public final class MainActivity extends Activity {
         });
         ui.postDelayed(slow,2400);
         try {
-            client.submit(generation,position,mode,image,!playing,true,fast,overhead,useVertical());
+            if(faceSearch!=null) {
+                searchedFrame=video.frameSerial();
+                client.compare(generation,position,image,true,faceSearch);
+            }
+            else client.submit(generation,position,mode,image,!playing,true,fast,overhead,useVertical());
         } catch(RuntimeException | OutOfMemoryError problem) {disableAnalysis("I03 · Memória insuficiente para o quadro.");}
     }
     private void deliver(int job,int at,FrameAnalyzer.Result result) {
@@ -905,6 +1011,14 @@ public final class MainActivity extends Activity {
         if(job!=generation) {if(forceSample) sample();return;}
         if(!ready || !enabled) return;
         result=result.filtered(waterFilter);
+        if(faceSearch!=null) {
+            nextAnalysis=requestedAt+FaceSearch.gapMs(result);
+            result=faceSearch.observe(result,at);
+            if(video!=null && result.face==FaceSearch.State.REVIEW) {
+                try {video.remember(frame,result,at,clock(at));}
+                catch(OutOfMemoryError e) {disableAnalysis("I03 · Memória insuficiente para a miniatura.");return;}
+            }
+        }
         if(useAerial() && client!=null && client.backup()) {
             if(mode==Detector.PEOPLE) peopleMode=PeopleMode.LIGHT;
             else aerial=false;
@@ -919,12 +1033,15 @@ public final class MainActivity extends Activity {
         processed++;
         boolean inspectArea=Detector.nano(result.stage) && !result.dark && !playing && !autoPlay;
         if(frame!=null && (inspectArea || !result.boxes.isEmpty()) &&
-                (!LarvaAlert.present(markedResult) || LarvaAlert.present(result))) {
+                (!LarvaAlert.present(markedResult) || LarvaAlert.present(result)) &&
+                (faceSearch==null || result.face==FaceSearch.State.REVIEW)) {
             markedFrame=frame;markedResult=result;markedAt=at;
-            review.setText(result.boxes.isEmpty()?"Ver quadro":"Ver detecção");
+            review.setText(faceSearch!=null?"Ver alerta":result.boxes.isEmpty()?"Ver quadro":"Ver detecção");
             review.setVisibility(View.VISIBLE);
         }
-        boolean fresh=Math.abs(position-at)<(Detector.nano(mode) || fast?400:900);
+        int age=Math.abs(position-at);
+        boolean moving=result.shift.moving();
+        boolean fresh=age<(moving?FaceSearch.MOVING_TTL_MS:faceSearch!=null || Detector.nano(mode) || fast?400:900);
         ui.removeCallbacks(expire);
         boolean starting=!initialized;
         if(starting) {
@@ -946,7 +1063,7 @@ public final class MainActivity extends Activity {
             if(playing) ui.postDelayed(expire,Math.min(4500,Math.max(1500,averageLatency*2+350)));
         } else if(fresh) {
             video.overlay(result);
-            if(playing) ui.postDelayed(expire,900);
+            if(playing) ui.postDelayed(expire,moving?Math.round((FaceSearch.MOVING_TTL_MS-age)/currentRate):900);
         } else if(frame!=null && !result.boxes.isEmpty()) {
             video.delayed(frame,result,clock(at));
             ui.postDelayed(expire,2200);
@@ -955,13 +1072,15 @@ public final class MainActivity extends Activity {
         String label=result.label();
         String motor=client!=null && client.backup()?"Reserva":Detector.directOnnx(mode)?"ONNX":fast?"Rápido":"Detalhado";
         if(rateIndex>=AUTO) motor+=" · "+Float.toString(currentRate).replace('.',',')+"×";
-        if(mode==Detector.CARS && vehicles!=null && vehicles.latest()!=null)
+        if(faceSearch!=null) message(fresh?label:label+" · "+clock(at));
+        else if(mode==Detector.CARS && vehicles!=null && vehicles.latest()!=null)
             showReading(vehicles.latest());
         else if(tight) message(Detector.TITLES[mode]+" · "+label+(fresh?"":" · "+clock(at)));
         else message(motor+" · "+Detector.TITLES[mode]+" · "+label+" · "+processed+
             (processed==1?" análise":" análises")+(fresh?"":" · "+clock(at)));
         // Take a new snapshot of the current texture, never one that waited in a queue.
-        if(framePending && playing && (Detector.nano(mode) || fast) && position<duration) sample();
+        if(faceSearch!=null && forceSample) sample();
+        else if(framePending && playing && (faceSearch!=null || Detector.nano(mode) || fast) && position<duration) sample();
     }
     private void clearDetection() {
         if(reviewPanel!=null) {reviewPanel.dismiss();reviewPanel=null;}
@@ -1047,6 +1166,7 @@ public final class MainActivity extends Activity {
     }
     private void disableAnalysis(String reason) {
         if(!ready) return;
+        if(video!=null) video.clearHistory();
         enabled=false;
         if(playing) pause();
         if(!ready) return;
@@ -1064,6 +1184,11 @@ public final class MainActivity extends Activity {
     }
     private void message(String value) {status.setText(value);}
     private void reset() {
+        faceSetup.close();
+        endSearch();
+        resetPlayback();
+    }
+    private void resetPlayback() {
         sourceId++;invalidateAnalysis();mark(null);
         autoPlay=false;enabled=false;
         ready=false;playing=false;loading=false;scrubbing=false;
@@ -1082,8 +1207,9 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onStart() {
         super.onStart();
+        boolean sharing=LiveService.running && LiveService.cameraRequested;
         LiveService.cameraRequested=false;
-        if(away) stopLive("Você voltou ao IJA Drones. Encerrando análise.");
+        if(away || sharing) stopLive("Você voltou ao IJA Drones. Encerrando análise.");
         if(livePanel==null) showReport();
     }
     @Override protected void onResume() {
@@ -1097,6 +1223,8 @@ public final class MainActivity extends Activity {
                 || level>=TRIM_MEMORY_BACKGROUND)) disableAnalysis("I03 · O Android sinalizou pouca memória.");
     }
     @Override protected void onStop() {
+        faceSetup.stopLoading();
+        if(!pickingSource && livePanel==null) endSearch();
         if(livePanel!=null) {
             if(switching) {away=true;LiveService.cameraRequested=true;}
             else stopLive("Captura cancelada antes de escolher a câmera.");

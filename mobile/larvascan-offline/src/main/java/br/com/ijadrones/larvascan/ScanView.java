@@ -15,6 +15,9 @@ final class ScanView extends View {
     private String badge;
     private VehicleOverlay numbered;
     private VehicleClient.Reading reading;
+    private FaceHistory history;
+    private final Rect lastPanel=new Rect();
+    private final int[] origin=new int[2];
     private Rect zoom;
     private Detector.Box focusedPerson;
     private final RectF picture=new RectF();
@@ -37,6 +40,38 @@ final class ScanView extends View {
 
     void reading(VehicleClient.Reading value) {
         reading=value;invalidate();
+    }
+
+    void remember(Bitmap source,FrameAnalyzer.Result r,long at,String stamp) {
+        if(r==null || r.face!=FaceSearch.State.REVIEW || source==null) return;
+        if(history==null) history=new FaceHistory(unit);
+        if(history.remember(source,r,at,stamp)) invalidate();
+    }
+    int historySize() {return history==null?0:history.size();}
+    void clearHistory() {
+        if(history!=null) {history.clear();history=null;invalidate();}
+    }
+
+    // A shared display may include our own window. Never compare the thumbnails
+    // with the reference. Mask the last position for one extra frame on removal.
+    void excludeHistory(Bitmap capture,int displayWidth,int displayHeight) {
+        if(historySize()==0 && lastPanel.isEmpty()) return;
+        int w=capture.getWidth(),h=capture.getHeight();
+        Rect current=new Rect();
+        if(historySize()>0 && getWidth()>0 && getHeight()>0) {
+            getLocationOnScreen(origin);
+            RectF p=history.bounds(getWidth(),getHeight());
+            float sx=w/(float)displayWidth,sy=h/(float)displayHeight;
+            current.set((int)((origin[0]+p.left)*sx)-3,(int)((origin[1]+p.top)*sy)-3,
+                    (int)((origin[0]+p.right)*sx)+4,(int)((origin[1]+p.bottom)*sy)+4);
+        }
+        lastPanel.union(current);
+        if(!lastPanel.isEmpty()) {
+            Canvas c=new Canvas(capture);
+            c.clipRect(lastPanel);
+            c.drawColor(0xff555555);
+        }
+        lastPanel.set(current);
     }
 
     // Only the frozen review dialog enables clicks. The live overlay stays touch-through.
@@ -120,19 +155,33 @@ final class ScanView extends View {
             return;
         }
         int tags=0,seen=0;
-        if(result!=null) for(Detector.Box b:result.boxes) {
-            int color=COLORS[b.kind];
-            float l=x+w*b.left,t=y+h*b.top;
-            ink.setStyle(Paint.Style.STROKE);ink.setStrokeWidth(2*unit);ink.setColor(color);
-            c.drawRect(l,t,x+w*b.right,y+h*b.bottom,ink);
+        int selected=result!=null && result.face==FaceSearch.State.REVIEW?result.faceIndex:-1;
+        if(result!=null) for(int i=0;i<result.boxes.size();i++) {
+            if(i==selected) continue;
+            Detector.Box b=result.boxes.get(i);
             // Keep at least one label for each class even when water has many boxes.
-            if(tags<(overlay?3:5) || (seen & (1<<b.kind))==0) {
-                tag(c,Detector.LABELS[b.kind]+" "+Math.round(b.score*100)+"%",
-                    l,t>25*unit?t-25*unit:t+2*unit,color);
+            boolean label=selected<0 && (tags<(overlay?3:5) || (seen & (1<<b.kind))==0);
+            drawBox(c,b,x,y,w,h,false,label);
+            if(label) {
                 seen|=1<<b.kind;tags++;
             }
         }
         if(badge!=null) tag(c,badge,12*unit,getHeight()-44*unit,0xff8ff9d3);
         if(LarvaAlert.present(result)) tag(c,"Possível larva",8*unit,6*unit,0xffffb08e);
+        // The selected box and its caption take priority even if detected last.
+        if(selected>=0) drawBox(c,result.boxes.get(selected),x,y,w,h,true,true);
+        if(history!=null) history.draw(c,getWidth(),getHeight());
+    }
+
+    private void drawBox(Canvas c,Detector.Box box,float x,float y,float w,float h,boolean match,boolean label) {
+        int color=match?0xff74ff88:COLORS[box.kind];
+        float l=x+w*box.left,t=y+h*box.top;
+        ink.setStyle(Paint.Style.STROKE);ink.setStrokeWidth((match?3:2)*unit);ink.setColor(color);
+        c.drawRect(l,t,x+w*box.right,y+h*box.bottom,ink);
+        if(!label) return;
+        String text=result.face==FaceSearch.State.OFF?Detector.LABELS[box.kind]+" "+Math.round(box.score*100)+"%":
+                match?"Possível correspondência":
+                result.face.candidate() && box==result.boxes.get(result.faceIndex)?"Verificando…":"Rosto";
+        tag(c,text,l,t>25*unit?t-25*unit:t+2*unit,color);
     }
 }

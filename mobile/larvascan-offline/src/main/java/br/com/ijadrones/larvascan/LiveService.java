@@ -16,11 +16,11 @@ import android.widget.Toast;
 import java.nio.ByteBuffer;
 import java.util.Locale;
 
-/** An explicit, short screen-sharing session. Never writes frames or requests a network connection. */
+/** User-initiated sharing. No frames on disk, no network connection. */
 public final class LiveService extends Service {
-    static final int SECONDS=60;
     static final String STOP="br.com.ijadrones.larvascan.STOP";
     static final String SWITCH="br.com.ijadrones.larvascan.SWITCH";
+    static final String CLEAR="br.com.ijadrones.larvascan.CLEAR";
     static volatile String lastReport;
     static volatile boolean running;
     // Set only by the host's onStop after an explicit camera selection.
@@ -28,6 +28,7 @@ public final class LiveService extends Service {
     static final int READY=1;
     private static final String CHANNEL="captura";
     private static final int NOTICE=41;
+    private static final int CLEAR_MS=70;
 
     private final Handler main=new Handler(Looper.getMainLooper());
     private final HandlerThread thread=new HandlerThread("LarvaScan-screen");
@@ -41,18 +42,23 @@ public final class LiveService extends Service {
     private VehicleClient vehicles;
     private String carCount="";
     private final LarvaAlert alert=new LarvaAlert();
+    private FaceSearch faceSearch;
+    private final FaceCadence cadence=new FaceCadence();
+    private boolean reviewActive;
+    private int reviewFrames;
+    private long capturedAt,clearedThrough=-1;
     private boolean sound,fast,aerial,vertical;
     private ResultReceiver reply;
     private boolean firstImage=true;
     private volatile boolean wantsImage;
-    private final Runnable noFrame=()->end("T03 · O monitor não entregou uma nova imagem da tela.");
+    private final Runnable noFrame=this::missingFrame;
     private final Runnable noCamera=()->end("Tempo para abrir a câmera esgotado.");
     private Bitmap frame;
     private int[] pixels;
     private int mode,waterFilter,frames,valid,marks;
     private long millis;
     private volatile boolean stopped;
-    private int width,height;
+    private int width,height,displayWidth,displayHeight;
     private final MediaProjection.Callback endProjection=new MediaProjection.Callback() {
         @Override public void onStop() { end("Compartilhamento encerrado"); }
     };
@@ -67,7 +73,7 @@ public final class LiveService extends Service {
         worker=new Handler(thread.getLooper());
         windows=(WindowManager)getSystemService(WINDOW_SERVICE);
         if(Build.VERSION.SDK_INT>=26) {
-            NotificationChannel ch=new NotificationChannel(CHANNEL,"Teste ao vivo",NotificationManager.IMPORTANCE_LOW);
+            NotificationChannel ch=new NotificationChannel(CHANNEL,"Análise ao vivo",NotificationManager.IMPORTANCE_LOW);
             ((NotificationManager)getSystemService(NOTIFICATION_SERVICE)).createNotificationChannel(ch);
         }
         IntentFilter filter=new IntentFilter(Intent.ACTION_SCREEN_OFF);
@@ -84,13 +90,29 @@ public final class LiveService extends Service {
             PendingIntent change=PendingIntent.getService(this,1,new Intent(this,LiveService.class).setAction(SWITCH),flags);
             b.addAction(R.drawable.ic_status,mode==Detector.LARVAE?"Usar Água":"Usar Larvas",change);
         }
+        if(faceSearch!=null && overlay!=null && overlay.historySize()>0) {
+            PendingIntent clear=PendingIntent.getService(this,2,new Intent(this,LiveService.class).setAction(CLEAR),flags);
+            b.addAction(new Notification.Action.Builder(R.drawable.ic_status,"Limpar rostos",clear).build());
+        }
         return b.setSmallIcon(R.drawable.ic_status).setOngoing(true).setOnlyAlertOnce(true)
             .setContentTitle("IJA Drones  ·  Toque para parar").setContentText(body)
             .setContentIntent(stop).setCategory(Notification.CATEGORY_SERVICE).build();
     }
     @Override public int onStartCommand(Intent intent,int flags,int id) {
         if(intent==null || STOP.equals(intent.getAction())) {
-            end("Teste interrompido"); return START_NOT_STICKY;
+            end("Análise interrompida"); return START_NOT_STICKY;
+        }
+        if(CLEAR.equals(intent.getAction())) {
+            if(!running) stopSelf();
+            else if(faceSearch!=null && overlay!=null) {
+                clearedThrough=SystemClock.elapsedRealtime()+CLEAR_MS;
+                overlay.clearHistory();
+                overlay.show(null,null,null);
+                faceSearch.reset();
+                reviewActive=false;
+                updateNotice("Miniaturas apagadas · Busca em andamento");
+            }
+            return START_NOT_STICKY;
         }
         if(SWITCH.equals(intent.getAction())) {
             if(!running) stopSelf();
@@ -112,14 +134,25 @@ public final class LiveService extends Service {
             if(projection==null) throw new SecurityException();
             projection.registerCallback(endProjection,main);
             mode=intent.getIntExtra("mode",Detector.WATER);
+            if(mode==Detector.FACES && intent.hasExtra(FaceSearch.SESSION)) {
+                IBinder handle=intent.getExtras().getBinder(FaceSearch.SESSION);
+                if(!(handle instanceof FaceSearch) || !FaceVerifier.valid(((FaceSearch)handle).reference())) {
+                    end("Referência indisponível. Selecione a foto novamente.");
+                    return START_NOT_STICKY;
+                }
+                faceSearch=(FaceSearch)handle;
+                faceSearch.reset();
+            }
             aerial=Detector.nano(mode) && intent.getBooleanExtra("aerial",true);
             vertical=mode==Detector.PEOPLE && aerial && intent.getBooleanExtra("vertical",false);
             sound=intent.getBooleanExtra("sound",true);
-            fast=intent.getBooleanExtra("fast",true);
+            fast=faceSearch!=null || intent.getBooleanExtra("fast",true);
             waterFilter=intent.getIntExtra("waterFilter",Detector.BOTH);
             DisplayMetrics dm=new DisplayMetrics();
             windows.getDefaultDisplay().getRealMetrics(dm);
             if(dm.widthPixels<=0 || dm.heightPixels<=0) throw new IllegalStateException();
+            displayWidth=dm.widthPixels;
+            displayHeight=dm.heightPixels;
             double edge=mode==Detector.CARS?1280.:640.;
             double area=mode==Detector.CARS?1250000.:125000.;
             double shrink=Math.min(1.,Math.min(edge/Math.max(dm.widthPixels,dm.heightPixels),
@@ -127,6 +160,7 @@ public final class LiveService extends Service {
             // People need the detector resolution only. No second full-size crop or OCR.
             if(mode==Detector.PEOPLE && aerial)
                 shrink=VehicleClient.AerialPreview.captureScale(dm.widthPixels,dm.heightPixels);
+            if(faceSearch!=null) shrink=FaceSearch.captureScale(dm.widthPixels,dm.heightPixels);
             width=2*Math.max(1,(int)(dm.widthPixels*shrink/2));
             height=2*Math.max(1,(int)(dm.heightPixels*shrink/2));
             reader=ImageReader.newInstance(width,height,PixelFormat.RGBA_8888,3);
@@ -173,8 +207,22 @@ public final class LiveService extends Service {
         updateNotice(Detector.TITLES[mode]+" · Aguardando imagem da câmera");
         try {addOverlay();} catch(RuntimeException | OutOfMemoryError e) {overlay=null;}
         if(overlay==null) toast("Sem marcações na tela. Volte ao app IJA Drones para ver o resultado.");
-        main.postDelayed(()->end("Teste concluído"),SECONDS*1000L);
         main.postDelayed(this::sample,1500);
+    }
+
+    private void missingFrame() {
+        if(stopped) return;
+        if(client==null) {
+            end("T03 · O monitor não entregou a primeira imagem da tela.");
+            return;
+        }
+        // A static display may not produce another image. Stay armed for the
+        // next real frame, without processing an old picture a second time.
+        if(!cameraRequested) {end("Compartilhamento encerrado");return;}
+        if(wantsImage) {
+            if(faceSearch!=null) faceSearch.reset();
+            updateNotice("Aguardando nova imagem da câmera");
+        }
     }
 
     private void addOverlay() {
@@ -193,7 +241,7 @@ public final class LiveService extends Service {
         } catch(RuntimeException denied) { overlay=null; }
     }
 
-    // Clear annotations and let the compositor draw the next frame before sampling it.
+    // Clear live boxes only. The persistent review strip is masked before inference.
     private void sample() {
         if(stopped || !cameraRequested) return;
         if(overlay!=null) overlay.show(null,null,null);
@@ -201,7 +249,7 @@ public final class LiveService extends Service {
             if(stopped || !cameraRequested) return;
             main.postDelayed(noFrame,5000);
             wantsImage=true;
-        },fast?70:135);
+        },fast?CLEAR_MS:135);
     }
 
     // Drain the display continuously. Never feed the initial host screen to the model.
@@ -216,10 +264,11 @@ public final class LiveService extends Service {
             }
             if(!wantsImage || !cameraRequested) return;
             wantsImage=false;
+            long captured=SystemClock.elapsedRealtime();
             if(frame==null) frame=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);
             Image.Plane plane=image.getPlanes()[0];
             ByteBuffer buffer=plane.getBuffer();
-            if(mode!=Detector.PEOPLE || !aerial ||
+            if((mode!=Detector.FACES && !(mode==Detector.PEOPLE && aerial)) ||
                     !copyPackedRgba(buffer,plane.getRowStride(),plane.getPixelStride(),frame)) {
                 if(pixels==null) pixels=new int[width*height];
                 readRgba(buffer,plane.getRowStride(),plane.getPixelStride(),width,height,pixels);
@@ -229,7 +278,12 @@ public final class LiveService extends Service {
                 if(stopped || !cameraRequested) return;
                 main.removeCallbacks(noFrame);
                 try {
-                    client.submit(frames+1,0,mode,frame,false,false,fast,aerial,vertical);
+                    if(faceSearch!=null) {
+                        capturedAt=captured;
+                        if(overlay!=null) overlay.excludeHistory(frame,displayWidth,displayHeight);
+                        client.compare(frames+1,(int)captured,frame,false,faceSearch);
+                    }
+                    else client.submit(frames+1,0,mode,frame,false,false,fast,aerial,vertical);
                 } catch(RuntimeException | OutOfMemoryError e) {fail(e);}
             });
         } catch(RuntimeException | LinkageError | OutOfMemoryError e) {fail(e);}
@@ -260,13 +314,36 @@ public final class LiveService extends Service {
     }
     private void report(FrameAnalyzer.Result result) {
         if(stopped) return;
+        if(faceSearch!=null && capturedAt<=clearedThrough) {
+            sample();
+            return;
+        }
         frames++;
         if(!result.dark) {
             valid++; millis+=result.ms;
             if(!result.boxes.isEmpty()) marks++;
         }
+        if(faceSearch!=null) result=faceSearch.observe(result,capturedAt);
+        boolean review=result.face==FaceSearch.State.REVIEW;
+        if(review) {
+            if(reviewFrames==0 && overlay==null) toast(result.label());
+            reviewFrames++;
+        }
         alert.update(result,sound);
         String label=result.label();
+        long wait=fast?150:700;
+        long visibility=wait;
+        if(faceSearch!=null) {
+            long elapsed=SystemClock.elapsedRealtime()-capturedAt;
+            wait=cadence.waitMs(result,capturedAt,elapsed,CLEAR_MS);
+            if(review && overlay!=null && frame!=null) {
+                String stamp=android.text.format.DateFormat.format("HH:mm:ss",System.currentTimeMillis()-elapsed).toString();
+                try {overlay.remember(frame,result,capturedAt,stamp);}
+                catch(OutOfMemoryError e) {end("I03 · Memória insuficiente para a miniatura.");return;}
+            }
+            // On a pan, don't leave an old box on a different person until the next sample.
+            visibility=result.shift.moving()?FaceSearch.MOVING_TTL_MS-elapsed:wait;
+        }
         if(mode==Detector.CARS && frame!=null) {
             label=(aerial?"Aéreo · ":"Leve · ")+label;
             carCount=label;
@@ -280,11 +357,21 @@ public final class LiveService extends Service {
             if(vehicles.latest()!=null) label="Recorte · "+vehicles.latest().title()+" · "+label;
         } else {
             if(mode==Detector.PEOPLE) label=(vertical?"Vertical · ":aerial?"Aéreo · ":"Leve · ")+label;
-            if(overlay!=null) overlay.show(null,result,"IJA Drones  ·  "+label);
+            if(overlay!=null) {
+                String badge="IJA Drones  ·  "+label;
+                overlay.show(null,visibility>0?result:null,badge);
+                if(visibility>0 && visibility<wait) {
+                    long at=capturedAt;
+                    main.postDelayed(()->{
+                        if(overlay!=null && at>clearedThrough) overlay.show(null,null,badge);
+                    },visibility);
+                }
+            }
             label=Detector.TITLES[mode]+" · "+label;
         }
-        if(frames==1 || frames%3==0) updateNotice(label);
-        main.postDelayed(this::sample,fast?150:700);
+        if(review!=reviewActive || frames==1 || frames%3==0) updateNotice(label);
+        reviewActive=review;
+        main.postDelayed(this::sample,wait);
     }
     private void updateNotice(String label) {
         try {((NotificationManager)getSystemService(NOTIFICATION_SERVICE)).notify(NOTICE,notification(label));}
@@ -296,6 +383,8 @@ public final class LiveService extends Service {
     private String summary(String reason) {
         if(frames==0) return reason+"  ·  Sem quadros analisados";
         if(valid==0) return "Tela escura. O sistema pode ter ocultado o vídeo da câmera.";
+        if(faceSearch!=null) return reason+" · "+valid+" quadros · "+marks+" com rosto · "
+                +reviewFrames+" com possível correspondência · IA em "+millis/valid+" ms em média";
         return String.format(Locale.ROOT,"%s  ·  %d quadros  ·  %d com marcações  ·  %d ms em média",
             reason,valid,marks,millis/valid);
     }
@@ -318,12 +407,14 @@ public final class LiveService extends Service {
     private void stopCapture() {
         if(stopped) return;
         stopped=true;running=false;cameraRequested=false;wantsImage=false;
+        if(faceSearch!=null) {faceSearch.close();faceSearch=null;}
         alert.close();
         if(reply!=null) {reply.send(0,Bundle.EMPTY);reply=null;}
         if(vehicles!=null) {vehicles.close();vehicles=null;}
         if(client!=null) {client.close();client=null;}
         main.removeCallbacksAndMessages(null);
         if(overlay!=null) {
+            overlay.clearHistory();
             try {windows.removeViewImmediate(overlay);} catch(RuntimeException ignored) {}
             overlay=null;
         }
@@ -345,7 +436,7 @@ public final class LiveService extends Service {
         stopForeground(true);
     }
     @Override public void onDestroy() {
-        if(!stopped) lastReport=summary("Teste encerrado");
+        if(!stopped) lastReport=summary("Análise encerrada");
         stopCapture();unregisterReceiver(sleep);super.onDestroy();
     }
 }

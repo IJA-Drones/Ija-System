@@ -23,7 +23,7 @@ ANDROID = SDK / "platforms/android-35/android.jar"
 OUT = Path(os.getenv("LS_OUTPUT", ROOT / "build"))
 OUT.mkdir(exist_ok=True,parents=True)
 WITH_OS = os.getenv("LS_OS_CLIPS") == "1"
-DEST = OUT / ("IJA-Drones-DJI-0.9.15-OS.apk" if WITH_OS else "IJA-Drones-DJI-0.9.15.apk")
+DEST = OUT / ("IJA-Drones-DJI-0.9.20-OS.apk" if WITH_OS else "IJA-Drones-DJI-0.9.20.apk")
 # Allow only the three reviewed, short, silent excerpts in the explicit bench variant.
 CLIPS = {
     "os-5237.mp4": "3dfef8b8e4c6d8adfbbe164e6fc016d1bf2a6312a3035e81aab52511ea772c78",
@@ -111,6 +111,9 @@ def build(tmp):
     faces = dep("rostos.onnx",
         "https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx",
         "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4")
+    sface = dep("sface.onnx",
+        "https://media.githubusercontent.com/media/opencv/opencv_zoo/088c3571ec70df15100a5e4c26894d95951e92e9/models/face_recognition_sface/face_recognition_sface_2021dec_int8.onnx",
+        "2b0e941e6f16cc048c20aee0c8e31f569118f65d702914540f7bfdc14048d78a")
     people = dep("pessoas.onnx",
         "https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/object_detection_nanodet/object_detection_nanodet_2022nov.onnx",
         "4b82da9944b88577175ee23a459dce2e26e6e4be573def65b1055dc2d9720186")
@@ -188,6 +191,7 @@ def build(tmp):
         apk.write(aerial_people, "assets/pessoas-aereo.onnx")
         apk.write(vertical_people, "assets/pessoas-vertical.onnx")
         apk.write(faces,"assets/rostos.onnx")
+        apk.write(sface,"assets/sface.onnx")
         for abi in ["arm64-v8a","armeabi-v7a"]:
             for so in ["libonnxruntime.so","libonnxruntime4j_jni.so"]:
                 apk.writestr(f"lib/{abi}/{so}",runtime.read(f"jni/{abi}/{so}"))
@@ -216,6 +220,7 @@ def build(tmp):
         assert apk.read("assets/pessoas-vertical.onnx")==vertical_people.read_bytes()
         assert apk.read("assets/larvas-cv.onnx")==adapted
         assert apk.read("assets/rostos.onnx")==faces.read_bytes()
+        assert apk.read("assets/sface.onnx")==sface.read_bytes()
         for name,key,model in files:
             expected=larvae if name=="larvas" else (MODELS/"versoes"/active[key]/(model+".onnx")).read_bytes()
             assert apk.read("assets/"+name+".onnx")==expected

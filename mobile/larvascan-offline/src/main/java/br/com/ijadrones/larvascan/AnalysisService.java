@@ -9,14 +9,18 @@ import java.util.List;
 
 /** Bound only while local detection is enabled. The player never loads ONNX native code. */
 public class AnalysisService extends Service {
+    static final int PHOTO=3;
+    static final String REFERENCE="faceReference";
+    static final String RETRY_FACE_BITMAP="retryFaceBitmap";
     private final HandlerThread thread=new HandlerThread("LarvaScan-inference",android.os.Process.THREAD_PRIORITY_BACKGROUND);
     private Handler worker;
     private FrameAnalyzer analyzer;
     private int lastGeneration;
+    private int lastSample;
     private boolean lastRecorded;
     private Messenger receiver;
     // Only the inference thread reads or recycles this destination.
-    private Bitmap peoplePreview;
+    private Bitmap sharedPreview;
 
     @Override public void onCreate() {
         super.onCreate();
@@ -27,18 +31,25 @@ public class AnalysisService extends Service {
     @Override public IBinder onBind(Intent intent) {return receiver.getBinder();}
 
     private void releasePreview() {
-        if(peoplePreview!=null) {peoplePreview.recycle();peoplePreview=null;}
+        if(sharedPreview!=null) {sharedPreview.recycle();sharedPreview=null;}
     }
 
     @SuppressWarnings("deprecation")
     Bitmap readInput(Message request) throws Exception {
         Bundle data=request.getData();
-        if(request.what!=2 && request.arg2==Detector.PEOPLE && VehicleClient.AerialPreview.highResolution()
+        if(request.what==PHOTO) {
+            releasePreview();
+            if(request.arg2!=Detector.FACES) throw new IllegalArgumentException();
+            try {return LocalPhoto.read(this,data.getParcelable("photo"));}
+            catch(java.io.IOException e) {throw new FrameAnalyzer.PhotoError("Falha ao ler a foto. Escolha um arquivo local de até 16 MiB.");}
+        }
+        boolean comparison=request.arg2==Detector.FACES && data.containsKey(REFERENCE);
+        if(request.what==1 && (request.arg2==Detector.PEOPLE || comparison) && VehicleClient.AerialPreview.highResolution()
                 && data.containsKey(PeopleFrameBuffer.KEY)) {
-            Bitmap frame=PeopleFrameBuffer.read(data,peoplePreview);
-            if(frame!=peoplePreview) {
+            Bitmap frame=PeopleFrameBuffer.read(data,sharedPreview,comparison);
+            if(frame!=sharedPreview) {
                 releasePreview();
-                peoplePreview=frame;
+                sharedPreview=frame;
             }
             return frame;
         }
@@ -50,30 +61,45 @@ public class AnalysisService extends Service {
         if(request.replyTo==null) return true;
         Message result=Message.obtain(null,1,request.arg1,request.arg2);
         Bitmap input=null;
+        float[] reference=null;
         try {
             int stage=request.arg2;
             Bundle source=request.getData();
+            if(stage==Detector.FACES) reference=source.getFloatArray(REFERENCE);
             input=readInput(request);
             if(input==null) throw new IllegalArgumentException("Imagem indisponível");
             if(analyzer==null) analyzer=new FrameAnalyzer(getAssets());
             boolean recorded=source.getBoolean("recorded");
-            int generation=source.getInt("generation");
-            // Live tickets advance on every sample. In a recording they change
-            // on seeks and playback transitions, including short forward seeks.
-            if(recorded!=lastRecorded || (recorded && generation!=lastGeneration))
-                analyzer.resetMotion();
+            int generation=source.getInt("generation"),at=source.getInt("at");
+            // Live tickets change every frame. Recorded ones change on seeks or source changes.
+            if(recorded!=lastRecorded || (recorded && generation!=lastGeneration)
+                    || (stage==Detector.FACES && (at-lastSample<=0 || at-lastSample>2000
+                    || (!recorded && generation!=lastGeneration+1)))) analyzer.resetMotion();
             lastRecorded=recorded;
             lastGeneration=generation;
-            boolean primary=!(this instanceof BackupService) && !Detector.directOnnx(stage);
-            result.setData(encode(primary ?
-                analyzer.system(input,stage,source.getInt("at"),generation,
-                    request.what==2 || source.getBoolean("detail"),recorded,source.getBoolean("fast",true)) :
-                analyzer.analyze(input,stage,source.getBoolean("aerial",true),source.getBoolean("vertical"),
-                    recorded?source.getInt("at"):SystemClock.elapsedRealtime())));
+            lastSample=at;
+            if(request.what==PHOTO) {
+                result.getData().putFloatArray(REFERENCE,analyzer.preparePhoto(input));
+            } else if(stage==Detector.FACES && source.containsKey(REFERENCE)) {
+                result.setData(encode(analyzer.compare(input,reference)));
+            } else {
+                boolean primary=!(this instanceof BackupService) && !Detector.directOnnx(stage);
+                result.setData(encode(primary ?
+                    analyzer.system(input,stage,source.getInt("at"),generation,
+                        request.what==2 || source.getBoolean("detail"),recorded,source.getBoolean("fast",true)) :
+                    analyzer.analyze(input,stage,source.getBoolean("aerial",true),source.getBoolean("vertical"),
+                        recorded?source.getInt("at"):SystemClock.elapsedRealtime())));
+            }
+        } catch(FrameAnalyzer.PhotoError invalid) {
+            result.getData().putString("error",invalid.getMessage());
         } catch(Exception | LinkageError | OutOfMemoryError error) {
+            if(input==null && reference!=null && request.getData().containsKey(PeopleFrameBuffer.KEY))
+                result.getData().putBoolean(RETRY_FACE_BITMAP,true);
             result.getData().putString("error",FrameAnalyzer.explain(error));
         } finally {
-            if(input!=null && input!=peoplePreview) input.recycle();
+            if(reference!=null) java.util.Arrays.fill(reference,0f);
+            if(input!=null && input!=sharedPreview) input.recycle();
+            else if(input!=null && reference!=null) input.eraseColor(0xff000000);
         }
         try {request.replyTo.send(result);} catch(RemoteException ignored) {}
         return true;
@@ -82,6 +108,12 @@ public class AnalysisService extends Service {
     static Bundle encode(FrameAnalyzer.Result result) {
         Bundle reply=new Bundle();
         reply.putLong("ms",result.ms);reply.putBoolean("dark",result.dark);
+        if(result.face!=FaceSearch.State.OFF) reply.putString("comparison",result.face.name());
+        if(result.faceIndex>=0) reply.putInt("faceIndex",result.faceIndex);
+        if(result.shift!=FaceMotion.Shift.NONE) {
+            reply.putFloat("panX",result.shift.x);
+            reply.putFloat("panY",result.shift.y);
+        }
         float[] boxes=new float[result.boxes.size()*6];
         int i=0;
         for(Detector.Box b:result.boxes) {
@@ -102,7 +134,18 @@ public class AnalysisService extends Service {
                 throw new IllegalArgumentException();
             boxes.add(new Detector.Box(k,raw[i+1],raw[i+2],raw[i+3],raw[i+4],raw[i+5]));
         }
-        return new FrameAnalyzer.Result(boxes,data.getLong("ms"),data.getBoolean("dark"),stage);
+        FrameAnalyzer.Result result=new FrameAnalyzer.Result(boxes,data.getLong("ms"),data.getBoolean("dark"),stage);
+        boolean pan=data.containsKey("panX") || data.containsKey("panY");
+        if(!data.containsKey("comparison")) {
+            if(data.containsKey("faceIndex") || pan) throw new IllegalArgumentException();
+            return result;
+        }
+        FaceSearch.State state=FaceSearch.State.valueOf(data.getString("comparison"));
+        if(state==FaceSearch.State.REVIEW || state==FaceSearch.State.OFF) throw new IllegalArgumentException();
+        if(pan && !state.candidate()) throw new IllegalArgumentException();
+        FaceMotion.Shift shift=pan?new FaceMotion.Shift(data.getFloat("panX",Float.NaN),data.getFloat("panY",Float.NaN))
+                :FaceMotion.Shift.NONE;
+        return result.withFace(state,data.getInt("faceIndex",-1),shift);
     }
     @Override public void onDestroy() {
         worker.removeCallbacksAndMessages(null);
