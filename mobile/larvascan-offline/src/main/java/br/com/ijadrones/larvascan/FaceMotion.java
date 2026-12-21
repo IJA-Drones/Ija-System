@@ -84,9 +84,14 @@ final class FaceMotion {
     private int error(int i,int offset) {
         return Math.min(36,Math.abs((luma[i]&255)+exposure-(grid[point[i]+offset]&255)));
     }
-    private int cost(int offset) {
-        int sum=0;
-        for(int i=0;i<count;i++) sum+=error(i,offset);
+    private int cost(int offset,int cutoff) {
+        // Once a shift exceeds the ambiguity margin, adding nonnegative
+        // errors cannot make it win or invalidate a later (lower) minimum.
+        int sum=0,i=0;
+        while(i<count && sum<=cutoff) {
+            int end=Math.min(i+16,count);
+            for(;i<end;i++) sum+=error(i,offset);
+        }
         return sum;
     }
     private static int sample(int[] pixels,int p) {
@@ -98,12 +103,12 @@ final class FaceMotion {
         return Math.min(36,Math.abs((luma[i]&255)+exposure-sample(pixels,p)));
     }
     private Shift estimate(int cols,int rows,int[] pixels) {
-        int baseline=cost(0);
+        int baseline=cost(0,Integer.MAX_VALUE);
         if(baseline<6*count) return Shift.NONE;
         int best=baseline,dx=0,dy=0,k=0;
         int rx=cols/10,ry=rows/10;
         for(int y=-ry;y<=ry;y++) for(int x=-rx;x<=rx;x++) {
-            int error=cost(y*SIDE+x);
+            int error=(x==0 && y==0)?baseline:cost(y*SIDE+x,best+count);
             errors[k++]=error;
             if(error<best) {best=error;dx=x;dy=y;}
         }

@@ -1,13 +1,13 @@
-# IJA Drones para controles DJI · 0.9.20
+# IJA Drones para controles DJI · 0.9.24
 
 ## Rostos · teste com foto de referência
 
-Use o **IJA-Drones-0.9.20.apk** em área controlada, com participantes que autorizaram o teste. A referência vale para uma busca e fica apenas em memória. A comparação funciona offline.
+Use o **IJA-Drones-0.9.24.apk** em área controlada, com participantes que autorizaram o teste. A referência vale para uma busca e fica apenas em memória. A comparação funciona offline.
 
 1. Selecione **Rostos** (ou **Mais → Rostos**) e toque em **Buscar por foto → Escolher foto**. Use uma foto frontal nítida e bem iluminada de um único participante. O seletor aceita imagens locais de até 16 MiB. Em Android 5 e 6, use um arquivo já salvo na orientação correta.
 2. Escolha **Abrir vídeo** ou **Ao vivo**. Se abrir a fonte antes de escolher a foto, o app também oferece **Só detectar**. Na captura ao vivo, autorize as marcações, compartilhe a tela e depois escolha **Abrir DJI Pilot 2**. A análise ao vivo continua sem limite de tempo. Para parar, volte ao IJA Drones, toque na notificação ou encerre o compartilhamento.
 3. Enquadre **até quatro rostos** de frente. Mantenha a câmera estável por alguns segundos. Se aparecerem mais de quatro rostos, a busca pausa e pede para reduzir o grupo. A comparação requer detalhes do rosto. Uma tomada vertical que mostre só o alto da cabeça é insuficiente.
-4. O amarelo indica detecção. A busca exige três leituras positivas consecutivas para rostos pequenos e duas para os maiores. Só a caixa escolhida fica verde com **Possível correspondência**. Se houver dúvida entre dois rostos, o app mantém as caixas amarelas e não apita. Com **Som ligado**, o controle emite um bip no início do alerta. Há um intervalo mínimo de oito segundos entre avisos sonoros.
+4. O amarelo indica detecção. A busca exige três leituras positivas consecutivas para rostos pequenos ou em caso de dúvida recente e duas para os maiores em condições normais. Só a caixa escolhida fica verde com **Possível correspondência**. Se houver dúvida entre dois rostos, o app mantém as caixas amarelas e não apita. Com **Som ligado**, o controle emite um bip no início do alerta. Há um intervalo mínimo de oito segundos entre avisos sonoros.
 5. Confira visualmente a indicação. No vídeo gravado, **Ver alerta** abre o quadro para revisão. Toque em **Encerrar busca** para descartar a referência. Trocar o modo de análise, sair do vídeo ou encerrar a sessão ao vivo também limpa a busca. O arquivo original continua no dispositivo.
 
 ### Painel de conferência
@@ -20,44 +20,136 @@ Ao vivo, o painel deixa os toques passarem para a câmera. A análise exclui a p
 
 Antes de começar, o app exige um único rosto inteiro, com pelo menos 80 pixels no lado menor da caixa e 28 pixels entre os olhos. Verifica a posição dos olhos e do nariz, alinha o rosto por cinco pontos e avalia luz, contraste e nitidez na região central. Se a foto falhar, o app explica o motivo e oferece **Escolher outra foto**.
 
-O app compara os traços do recorte alinhado de 112 × 112 com os de uma cópia reduzida para 48 × 48 e ampliada novamente. Se a similaridade por cosseno ficar abaixo de 0,60, a busca pede uma foto mais nítida. Essa segunda análise acontece uma vez ao escolher a foto. A busca mantém apenas o vetor original em memória até o fim da sessão.
+O app compara os traços do recorte alinhado de 112 × 112 com os de uma cópia reduzida para 48 × 48 e ampliada novamente. Se a similaridade por cosseno ficar abaixo de 0,60, a busca pede uma foto mais nítida.
+
+Ao selecionar a foto, o app simula o rosto em dois tamanhos, com 64 e 80 pixels no lado menor, dentro de uma prévia temporária de 960 × 540. Para aceitar a simulação, exige um único rosto perto do centro, alinhamento adequado e similaridade de pelo menos 0,60 com a foto. Se apenas uma das duas simulações passar, o app tenta uma terceira com 56 pixels. A referência combina o vetor da foto com peso 0,65 e até duas simulações aprovadas com peso 1. Após normalizar o resultado, a busca mantém um único vetor de 128 valores em memória. Se as duas primeiras tentativas falharem, preserva apenas os traços originais.
 
 ### Imagem e movimento no drone
 
 Ao vivo, o app analisa a tela compartilhada do piloto. A busca por foto preserva até 960 × 540 pixels no Android 8.1 ou superior, com memória compartilhada reutilizável em RGB565. Em versões anteriores e se o transporte compartilhado falhar, usa até 640 × 360. A reprodução de arquivos segue os mesmos limites. **Só detectar** continua com a prévia leve.
 
-O YuNet faz uma única detecção por amostra em 640 × 640. O [SFace INT8 do OpenCV](https://github.com/opencv/opencv_zoo/tree/088c3571ec70df15100a5e4c26894d95951e92e9/models/face_recognition_sface) só é carregado na busca por foto. Ele processa um recorte por vez, aproveitando os detalhes da prévia maior. O app reutiliza os buffers dos dois modelos. Os limites abaixo usam o lado menor da caixa na prévia.
+O YuNet faz uma única detecção por amostra na busca por foto. Quando a área útil ocupa 640 pixels de largura e até 360 de altura, a entrada passa de 640 × 640 para 640 × 480. São retiradas 160 linhas de preenchimento preto abaixo da imagem. A resolução da cena e os pesos do detector permanecem iguais. As outras proporções e a detecção simples continuam em 640 × 640. O [SFace INT8 do OpenCV](https://github.com/opencv/opencv_zoo/tree/088c3571ec70df15100a5e4c26894d95951e92e9/models/face_recognition_sface) só é carregado na busca por foto. Ele processa um recorte por vez, aproveitando os detalhes da prévia maior. O app reutiliza os buffers dos dois modelos. Os limites abaixo usam o lado menor da caixa na prévia.
 
 | Tamanho do rosto | Distância mínima entre os olhos | Similaridade mínima | Margem sobre o segundo rosto | Leituras consecutivas |
 |---|---:|---:|---:|---:|
 | 32 a menos de 52 pixels | 14 px | 0,60 | 0,12 | 3 |
 | 52 pixels ou mais | 18 px | 0,50 | 0,08 | 2 |
 
-Quando há apenas um rosto e a caixa oscila entre 31 e 32 pixels, a busca exige área de pelo menos 1.024 px², confiança do detector de pelo menos 0,88 e raiz do erro quadrático médio de alinhamento de até 3 pixels no recorte. Os requisitos de comparação e de três leituras de um rosto pequeno continuam valendo.
+A busca verifica separadamente a qualidade do rosto procurado e a dos demais rostos na cena.
 
-Se a leitura atual ou a anterior for de um rosto pequeno, valem as três leituras. Outro rosto com pontuação de 0,50 ou mais impede o alerta. Quando existe um candidato, o app tenta descartar possíveis confusões com rostos de menor qualidade. Esses rostos só podem bloquear a indicação, inclusive quando faltam detalhes para compará-los. Os valores de similaridade não são probabilidades.
+- Um rosto isolado entre 30 e menos de 31 pixels pode ser verificado se tiver área de pelo menos 1.024 px², confiança do detector de pelo menos 0,88, distância entre os olhos de pelo menos 15 pixels e erro de alinhamento de até 3,5 pixels. Esse caso exige similaridade de pelo menos 0,70 e três observações consecutivas.
+- Entre 31 e menos de 32 pixels, a busca exige a mesma área e confiança, pelo menos 14 pixels entre os olhos e erro de até 3 pixels. Entre 32 e menos de 52 pixels, aceita 13 pixels entre os olhos se a confiança for de pelo menos 0,90 e o erro de até 2 pixels. Em grupo, um único rosto pode usar essas tolerâncias ou combinar as duas com o limite de erro mais estrito. Isso exige que os rostos já comparados tenham pontuação inferior a 0,25. Os demais precisam passar pela verificação de ambiguidade com pontuação abaixo de 0,25 e margem mínima de 0,40.
+- Em geral, a partir de 20 pixels, um rosto que não se qualifica para comparação pode ajudar a descartar uma confusão. A regra conservadora exige similaridade abaixo de 0,25 e margem de pelo menos 0,40. Para descartar outro rosto de pelo menos 24 pixels com alinhamento suficiente, o app também admite similaridade abaixo de 0,30 quando a margem chega a 0,50.
+- Se outro rosto estiver mal definido, a busca pode exigir similaridade de pelo menos 0,70 para o candidato e uma terceira leitura antes do alerta. Uma caixa sem detalhes suficientes para descartar uma confusão bloqueia o aviso.
 
-As leituras precisam vir de instantes crescentes separados por até dois segundos. As caixas precisam ter interseção sobre união de pelo menos 0,35. Quando o enquadramento muda, o app também testa a sobreposição corrigida pelo deslocamento do fundo, até 10% em cada eixo. Quando há incerteza entre as posições da grade de quatro pixels, o app verifica até oito deslocamentos adicionais de dois pixels ao redor do melhor ponto. A correção exige concordância de pelo menos três quadrantes. O app descarta estimativas ambíguas ou com pouca textura. Durante uma panorâmica, a caixa sobre a imagem em movimento expira em até 350 ms desde a captura para evitar que fique sobre outra pessoa.
+O erro de alinhamento é a raiz do erro quadrático médio dos cinco pontos faciais. A comparação usa no máximo um descritor por rosto e quatro por quadro.
 
-O intervalo normal entre amostras é de pelo menos 250, 450, 650 ou 850 ms com um, dois, três ou quatro rostos, respectivamente. Ao vivo, enquanto verifica um candidato, o app pode antecipar até duas leituras em 3,5 segundos. O intervalo reduzido respeita o maior valor entre 180 ms e quatro vezes o custo da análise. A captura e o transporte podem aumentar esse tempo. O ritmo normal volta depois do alerta. O app não reaproveita um quadro parado para confirmar uma indicação.
+### Verificação de grupos na 0.9.24
+
+Quando há dois a quatro rostos e nenhum dos já comparados chega a 0,40 de similaridade, a busca pode reavaliar o alinhamento dos rostos que ficaram fora da regra normal. Para um rosto de pelo menos 32 pixels, exige confiança do detector a partir de 0,70, distância mínima de 13 pixels entre os olhos e erro de até 3,5 pixels. Entre 28 e menos de 32 pixels, exige confiança de pelo menos 0,89 e erro de até 3 pixels para olhos separados por 12 pixels ou mais. Se a distância ficar entre 10,5 e menos de 12 pixels, o erro máximo cai para 2,5 pixels. Para essa via adicional, a similaridade precisa chegar a 0,70 e superar o segundo candidato em pelo menos 0,40. A confirmação exige três leituras consecutivas.
+
+Para avaliar se outro rosto pode causar confusão, o app tolera uma oscilação de um pixel no tamanho da caixa e de meio pixel na distância entre os olhos. Os mínimos nessa verificação passam de 20 para 19 pixels e de 9 para 8,5 pixels, respectivamente. A tolerância exige erro de alinhamento de até 4 pixels e não permite escolher esse rosto como candidato.
+
+Uma caixa de confiança entre 0,30 e menos de 0,70 pode bloquear o alerta quando parece haver outro rosto parcialmente visível. O app verifica no máximo uma dessas caixas, se sobrar uma das quatro comparações. Exige pelo menos 40 pixels em grupos ou 48 pixels quando só há um rosto detectado. Essa caixa nunca gera uma indicação própria, nem aparece na tela ou no painel de conferência. Quando a seleção salta para outra posição do grupo ou logo após uma leitura ambígua, a confirmação volta a exigir três leituras.
+
+Uma caixa com confiança abaixo de 0,50 passa a bloquear a indicação a partir de 0,15 de similaridade. Para um único rosto detectado acompanhado de uma caixa incerta menor que 52 pixels, o limite continua em 0,20. Em grupos com pelo menos dois rostos detectados, o app verifica se a caixa incerta pode ser um trecho do fundo. Para isso, o candidato precisa atingir similaridade de 0,70 e margem de 0,40 sobre os outros, inclusive sobre a caixa incerta, que deve ter similaridade inferior a 0,40. Essa exceção só vale a pelo menos 5% das bordas da imagem. Em uma grade de 100 amostras da região central, menos de 35 devem ter variação de luminância de pelo menos 5 nos dois eixos. Mesmo nesse caso, o app exige três leituras para emitir o alerta.
+
+Se a leitura atual ou a anterior exigir três amostras, duas não bastam para alertar. Outro rosto com similaridade de 0,40 ou mais impede a indicação, inclusive quando é grande. A comparação pode parar assim que duas pontuações tornarem a decisão ambígua. Se faltar informação para descartar um rosto, o app mantém o alerta bloqueado. Os valores de similaridade não são probabilidades.
+
+As leituras precisam vir de instantes crescentes separados por até dois segundos. As caixas precisam ter interseção sobre união de pelo menos 0,35. Quando o enquadramento muda, o app também testa a sobreposição corrigida pelo deslocamento do fundo, até 10% em cada eixo. Quando há incerteza entre as posições da grade de quatro pixels, o app verifica até oito deslocamentos adicionais de dois pixels ao redor do melhor ponto. O cálculo interrompe a soma de erros quando o deslocamento já não pode vencer nem gerar ambiguidade. A correção exige concordância de pelo menos três quadrantes. O app descarta estimativas ambíguas ou com pouca textura. Durante uma panorâmica, a caixa sobre a imagem em movimento expira em até 350 ms desde a captura para evitar que fique sobre outra pessoa.
+
+O intervalo normal entre amostras é de pelo menos 250, 450, 650 ou 850 ms com um, dois, três ou quatro rostos, respectivamente. Ao vivo, enquanto verifica um candidato, o app pode antecipar até duas leituras em 3,5 segundos. Em grupos de três ou quatro rostos e nas confirmações que exigem três leituras, a espera pode ser encurtada em até 360 ms no total quando a análise leva até 120 ms e a resposta chega em até 165 ms. Com quatro rostos detectados e uma confirmação de três leituras, o limite de resposta para essa antecipação cai para 140 ms. O intervalo respeita o maior valor entre 180 ms e 2,5 vezes o tempo da análise. O app devolve o tempo antecipado na pausa seguinte, sem prolongar a caixa verde. Após cinco segundos sem um quadro novo, recomeça a contagem. O tempo de atualização da interface entra na espera e a limpeza da sobreposição mantém seus 70 ms.
 
 O resumo ao vivo informa quantos quadros válidos foram analisados, quantos tinham rosto e quantos geraram uma possível correspondência. Cada quadro pode mostrar a mesma pessoa. O tempo médio de análise exclui captura, transporte e desenho.
 
-### Continuidade do alerta na 0.9.20
+### Resultados de grupos na 0.9.24
 
-Em séries de dez quadros com câmera fixa ou em movimento, as duas versões alertaram em 20 das 24 sequências positivas. A versão 0.9.20 manteve a caixa verde em 133 quadros, contra 126 na 0.9.19. As interrupções caíram de oito para cinco, contando cada vez que uma caixa verde deixou de ser exibida no quadro seguinte com a referência ainda em cena. Nenhuma das 36 sequências de controle gerou alerta. Os mesmos dois retratos sintéticos foram usados nas duas versões.
+Contamos um acerto quando o aviso sobre o rosto correto chega antes que ele saia da cena. Usamos as próprias fotos de referência de seis rostos sintéticos, renderizadas em movimento a 960 × 540, com os modelos do APK no Mac e latência simulada. Cada bateria tem 96 cenas positivas com três ou quatro rostos.
+
+| Avisos corretos a tempo | 0.9.23 | 0.9.24 |
+|---|---:|---:|
+| Bateria original, aparições de 950 ou 1.500 ms | 59/96 (61,5%) | 76/96 (79,2%) |
+| Segunda bateria | 75/96 (78,1%) | 77/96 (80,2%) |
+| Segunda bateria com compressão JPEG | 69/96 (71,9%) | 75/96 (78,1%) |
+| Cenas novas a 24 Hz com variação de escala, inclinação e espelhamento | 48/96 (50,0%) | 50/96 (52,1%) |
+
+Na bateria original foram 18 ganhos e uma perda. Os grupos de três passaram de 27 para 37 acertos em 48 cenas e os de quatro, de 32 para 39 em 48. Uma cena só teve aviso após a saída. Dos 20 casos sem aviso a tempo, 11 usaram o mesmo retrato. As duas versões mantiveram os 114/120 acertos do ensaio anterior de aparições rápidas e os 79/96 com variação de movimento e latência.
+
+A bateria original orientou os ajustes. A última usou uma composição de cenas reservada até a escolha inicial da 0.9.24. Após revisar o intervalo de análise para preservar o desempenho nos testes de movimento, repetimos a bateria e os resultados permaneceram iguais. Os dois ganhos nessa bateria ocorreram em cenas com inclinação. Os grupos de três passaram de 32 para 33/48 e os de quatro de 16 para 17/48. A melhora varia com o enquadramento. A meta de 95% continua em aberto.
+
+Nos dois testes anteriores de grupos com oclusão e no novo conjunto de 24 Hz, houve 0/144 alertas com a referência ausente nas duas versões. Com duas cópias da referência, houve 7/144 avisos nas duas versões, todos quando o detector só localizou uma delas. Não houve seleção da pessoa errada na captura. Nas 48 cenas em que a pessoa mudou rapidamente de posição, 12 tiveram pelo menos um aviso desatualizado na entrega em cada versão. O piloto deve conferir a miniatura.
+
+Houve uma perda de desempenho em parte das cenas com rostos pequenos. Nos 96 casos adicionais com a pessoa procurada ou um dos demais rostos em tamanho reduzido, os acertos a tempo passaram de 53 para 55. Porém, o número de cenas com aviso apenas depois da saída subiu de 4 para 7. Os avisos tardios ficam fora da contagem de acertos.
+
+O app mantém uma detecção e até quatro comparações por amostra. A verificação adicional da foto só ocorre na preparação da busca. Na bateria original, com as versões executadas separadamente no Mac, o tempo total de CPU da thread de comparação passou de 12,81 para 13,29 segundos (+3,8%). Foram 288 e 296 análises, com médias de 44,49 e 44,91 ms por análise. A medição exclui a preparação da foto, a captura e a exibição do alerta. Nenhuma medição de CPU no Mac permite prever bateria, aquecimento ou fluidez do DJI Pilot 2. Para avaliar esses pontos, compare as versões no mesmo RC Pro Enterprise com vídeos autorizados e uma foto de referência diferente dos quadros do vídeo.
+
+### Resultados de grupos na 0.9.23
+
+Um acerto exige que o aviso chegue na posição do rosto correto **antes da saída da cena**. Os ensaios usaram seis referências sintéticas, as mesmas fotos redimensionadas dentro das cenas, uma prévia de 960 × 540 e um relógio simulado no Mac. As cenas da segunda bateria foram separadas antes de escolher os ajustes da busca em grupo. Os retratos já eram conhecidos. A terceira bateria repete as cenas da segunda com uma compressão JPEG de qualidade 75 por quadro. Ela não reproduz o vídeo original do drone.
+
+| Cenário com três ou quatro rostos | 0.9.22 | 0.9.23 |
+|---|---:|---:|
+| Bateria original, 950 ou 1.500 ms | 46/96 (47,9%) | 59/96 (61,5%) |
+| Outras cenas, 1.040 ou 1.620 ms | 55/96 (57,3%) | 75/96 (78,1%) |
+| Outras cenas com compressão | 53/96 (55,2%) | 69/96 (71,9%) |
+
+Na primeira bateria, a versão recuperou 19 cenas e deixou de acertar seis. Os grupos de três mantiveram 27/48 e os de quatro passaram de 19 para 32/48. Em duas cenas a indicação só chegou após a saída do rosto. Na segunda bateria, os grupos de três passaram de 30 para 39/48 e os de quatro de 25 para 36/48. Dois dos seis retratos concentraram 17 das 21 falhas. Nas três baterias, nenhum alerta apontou outro retrato no instante da captura.
+
+Em dois ensaios adicionais de grupos, cada um com 168 cenas, a versão anterior acertou 20/48 e 25/48 dos casos positivos. A nova acertou 24/48 e 29/48. As demais cenas testaram a ausência do alvo, a duplicação da referência e mudanças rápidas de posição.
+
+| Condição nos dois ensaios | 0.9.22 | 0.9.23 |
+|---|---:|---:|
+| Alerta com a pessoa ausente | 0/96 | 0/96 |
+| Alerta com duas cópias simultâneas | 6/96 | 5/96 |
+| Pelo menos um alerta já desatualizado em trocas rápidas | 19/48 | 12/48 |
+
+Os cinco avisos em duplicatas ocorreram quando o detector localizou apenas uma cópia. Uma cena passou a alertar e outras duas deixaram de alertar. Quando as duas cópias foram detectadas juntas, o app bloqueou todos os avisos. Nas trocas rápidas, a referência pode sair da posição entre a captura e a exibição. Confira a miniatura antes de concluir que o rosto corresponde à foto.
+
+No teste de pares e aparições breves, a verificação da possível segunda caixa eliminou dois avisos adicionais da versão intermediária. As duas versões entregues ficaram com 2/48 cenas com alerta em duplicatas. Os testes anteriores de aparições rápidas e de movimento com latência variável mantiveram 114/120 e 79/96 acertos. No ensaio de quatro quadros com presença contínua, os acertos passaram de 157 para 155/160, com 61/64 nas quatro menores escalas em ambas as versões. Os 120 controles desse ensaio ficaram sem alerta.
+
+A preparação da foto faz duas detecções adicionais apenas ao iniciar a busca. Durante a comparação horizontal, a sessão e o espaço de entrada do YuNet são compartilhados. Os novos buffers de saída somam cerca de 394 KiB. Em 32 amostras junto à borda inferior, ambas as alturas de entrada localizaram os rostos. As caixas mudaram em até 2,94 pixels na imagem de 640 × 360.
+
+Na bateria original, a busca passou de 269 para 288 análises porque mais rostos chegaram à etapa de confirmação. Com as versões executadas separadamente no Mac, a média de CPU da comparação passou de 44,98 para 44,89 ms por análise. O total passou de 12,10 para 12,93 segundos (+6,8%). Outras duas medições com cargas diferentes variaram de −0,9% a +10,1% no tempo total. Essas medições excluem a preparação inicial da foto, a captura e a exibição do alerta.
+
+A meta de 95% em grupos continua em aberto. Para medir o desempenho no RC Pro Enterprise, use vídeos de participantes autorizados, uma foto de referência diferente da imagem do vídeo e trechos sem a pessoa. Registre separadamente acertos a tempo, avisos tardios e indicações indevidas. A fluidez do DJI Pilot 2, a bateria e o aquecimento precisam ser medidos no próprio controle.
+
+### Aparições rápidas na 0.9.22
+
+Contamos um acerto quando o aviso sobre o rosto correto chega **antes de o rosto sair da cena**. Usamos os modelos do app no Mac, retratos sintéticos redimensionados e um relógio simulado com a busca já iniciada. O primeiro ensaio orientou os ajustes. Ele usa dois retratos e mede a repetição de uma foto conhecida em condições controladas. Os outros dois ensaios mostram como o resultado varia com a cena.
+
+| Sequências com o rosto procurado | 0.9.21 | 0.9.22 |
+|---|---:|---:|
+| 1 a 4 rostos, 900 ou 1.450 ms | 105/120 (87,5%) | 114/120 (95,0%) |
+| Movimento e latência variáveis, 820 ou 1.290 ms | 76/96 (79,2%) | 79/96 (82,3%) |
+| 3 ou 4 rostos, seis referências, 950 ou 1.500 ms, câmera simulada a 30 Hz | 36/96 (37,5%) | 46/96 (47,9%) |
+
+No primeiro ensaio, a nova versão recuperou nove casos e manteve todos os acertos anteriores. A mediana até o alerta nos 105 acertos em comum caiu de 588 para 561 ms. Os seis casos que continuaram sem aviso eram de grupos de três ou quatro rostos. Nas 200 sequências, incluindo 80 controles, o total de análises passou de 667 para 669. O segundo ensaio teve quatro ganhos e uma perda. O terceiro teve 13 ganhos e três perdas. Nenhuma versão indicou uma pessoa diferente da referência no instante da captura nesses testes.
+
+Os 80 controles do primeiro ensaio e os 64 do segundo ficaram sem alertas. Em outro teste de 144 cenas breves, o número de cenas com aviso diante de duas cópias simultâneas caiu de 4/48 para 2/48. Nos dois casos restantes, o detector só viu uma cópia. Com trocas de posição ou de retrato a cada 105 a 132 ms, as duas versões emitiram alerta em 13 de 48 cenas. A cena pode mudar entre a captura e o aviso. A miniatura representa o que foi capturado e ainda exige conferência.
+
+O app continua usando uma detecção por amostra e até uma comparação por rosto. Se um dos rostos do grupo não tiver tamanho, confiança ou distância entre os olhos suficientes para descartar uma confusão, o app interrompe a verificação antes de calcular os descritores. Na prévia horizontal RGB565, copia somente as linhas úteis e preenche as restantes com preto.
+
+No Mac, o tempo de CPU da thread de comparação no primeiro ensaio passou de 27,82 para 27,19 segundos no total (−2,3%) e de 41,7 para 40,6 ms por análise em média. No terceiro, o número de análises subiu de 257 para 269. O tempo total passou de 12,01 para 12,53 segundos (+4,3%) e a média por análise de 46,7 para 46,6 ms. A medição cobre apenas a comparação e varia com a carga do computador. No terceiro ensaio, o desempenho também variou por retrato, de um a 12 acertos em 16 aparições por referência na nova versão.
+
+Esses ensaios não medem alcance em metros, precisão em voo, temperatura ou bateria. Para comparar as versões no RC Pro Enterprise, use o mesmo vídeo com participantes autorizados, marque os instantes de entrada e saída de cada rosto e inclua trechos sem a pessoa. Conte os avisos corretos entregues a tempo, os tardios e os indevidos separadamente. Verifique o tempo médio de IA no resumo da sessão e a fluidez do DJI Pilot 2.
+
+### Continuidade do alerta na 0.9.21
+
+Em séries de dez quadros com câmera fixa ou em movimento, a 0.9.20 alertou em 20/24 sequências positivas e a 0.9.21 em 21/24. Os quadros verdes passaram de 133 para 136. As interrupções passaram de cinco para seis, contando cada vez que um alerta desapareceu no quadro seguinte com a referência em cena. Houve uma indicação nova e breve. Nenhuma das 36 sequências de controle gerou alerta.
 
 Em outro ensaio, simulamos aparições de 900 e 1.450 ms com um a quatro rostos, cinco tamanhos e movimento de câmera. Usamos os modelos do app com um relógio simulado. O custo hipotético da análise foi de 25 ms mais 20 ms por rosto, além de 25 ms para as demais operações antes de exibir o resultado. A latência do controle físico pode ser diferente.
 
-| Aparições breves | 0.9.19 | 0.9.20 |
+| Aparições breves | 0.9.20 | 0.9.21 |
 |---|---:|---:|
-| Alerta correto com imagem capturada durante a aparição | 78/120 | 100/120 |
-| Alerta entregue antes de o rosto sair da cena | 73/120 | 99/120 |
+| Alerta correto com imagem capturada durante a aparição | 100/120 | 105/120 |
+| Alerta entregue antes de o rosto sair da cena | 99/120 | 105/120 |
 | Alertas indevidos em cenas sem o alvo ou com cópias | 0/80 | 0/80 |
-| Mediana até o primeiro alerta nas 78 sequências acertadas por ambas | 769 ms | 559 ms |
-| Total de quadros analisados nas 200 sequências | 588 | 658 |
+| Mediana até o primeiro alerta nas 99 sequências acertadas a tempo por ambas | 590 ms | 571 ms |
+| Total de quadros analisados nas 200 sequências | 658 | 667 |
 
-A nova versão examinou 11,9% mais quadros nesse ensaio. Essa variação não mede o consumo de energia ou o uso de CPU no controle.
+O ritmo adaptativo resultou em 1,4% mais análises nesse ensaio. Ao repetir as 200 sequências no Mac, o tempo de CPU da thread que compara os rostos passou de 25,38 s para 26,21 s no total (+3,3%) e de 38,6 ms para 39,3 ms por análise em média. Essa medição cobre apenas a comparação. A preparação da imagem no YuNet passou a usar blocos de 4.096 pixels e o vetor temporário diminuiu de 1.638.400 para 49.152 bytes, uma economia de 1,52 MiB. Essas medidas não estimam o consumo de bateria nem a fluidez do DJI Pilot 2.
+
+Em outra simulação com aparições de 820 e 1.290 ms, custos variáveis e outros movimentos, os avisos entregues a tempo passaram de 67/96 para 76/96. A nova versão recuperou dez situações e perdeu uma que a anterior acertava. As duas ficaram sem alerta nos 64 controles.
 
 ### Validação da busca por foto
 
@@ -72,25 +164,29 @@ O teste local usou dois retratos sintéticos em cenas de 1920 × 1080. Variamos 
 | 0.9.19 em 960 × 540 | 143/144 | 72/72 | 0/144 | 41,0 ms |
 | 0.9.20 em 640 × 360 | 112/144 | 56/72 | 0/144 | 38,3 ms |
 | 0.9.20 em 960 × 540 | 143/144 | 72/72 | 0/144 | 41,5 ms |
+| 0.9.21 em 640 × 360 | 117/144 | 58/72 | 0/144 | 38,2 ms |
+| 0.9.21 em 960 × 540 | 143/144 | 72/72 | 0/144 | 40,7 ms |
 
 Cada ensaio usou 864 análises com ONNX Runtime 1.20.0 no Mac ARM64. A coluna de panorâmicas considera o subconjunto com deslocamentos horizontais de 86 e −124 pixels por amostra em Full HD. Os tempos excluem captura, transporte e desenho. A prévia maior torna mais rostos elegíveis para a etapa de comparação e pode aumentar o custo por quadro.
 
-Em um ensaio com borrão horizontal de nove pixels e compressão JPEG de qualidade 62 nas duas panorâmicas maiores, as versões 0.9.19 e 0.9.20 acertaram 33/36 sequências e a 0.9.18 acertou 26/36 em 960 × 540. As três ficaram sem alerta nas 36 sequências de controle.
+Em um ensaio com borrão horizontal de nove pixels e compressão JPEG de qualidade 62 nas duas panorâmicas maiores, as versões 0.9.19 a 0.9.21 acertaram 33/36 sequências em 960 × 540. Todas ficaram sem alerta nas 36 sequências de controle.
 
 ### Variação de cenas e referências
 
-Neste ensaio, os mesmos dois retratos apareceram em cenas com até quatro rostos, dez tamanhos, mudanças de luz, rotação, deslocamento e três fundos. Cada sequência teve quatro amostras em 960 × 540. As três versões receberam imagens idênticas. O ensaio também orientou os ajustes do aplicativo.
+Neste ensaio, os mesmos dois retratos apareceram em cenas com até quatro rostos, dez tamanhos, mudanças de luz, rotação, deslocamento e três fundos. Cada sequência teve quatro amostras em 960 × 540. As quatro versões receberam imagens idênticas. O ensaio também orientou os ajustes do aplicativo.
 
-| Resultado por sequência | 0.9.18 | 0.9.19 | 0.9.20 |
-|---|---:|---:|---:|
-| Acertos com o rosto presente continuamente | 67/160 | 147/160 | 151/160 |
-| Acertos nas quatro menores escalas desse grupo | 0/64 | 51/64 | 55/64 |
-| Acertos quando o rosto saiu ou reapareceu | 10/40 | 14/40 | 14/40 |
-| Alertas indevidos com o rosto ausente, trocas de posição ou duplicatas | 7/120 | 0/120 | 0/120 |
+| Resultado por sequência | 0.9.18 | 0.9.19 | 0.9.20 | 0.9.21 |
+|---|---:|---:|---:|---:|
+| Acertos com o rosto presente continuamente | 67/160 | 147/160 | 151/160 | 157/160 |
+| Acertos nas quatro menores escalas desse grupo | 0/64 | 51/64 | 55/64 | 61/64 |
+| Acertos quando o rosto saiu ou reapareceu | 10/40 | 14/40 | 14/40 | 14/40 |
+| Alertas indevidos com o rosto ausente, trocas de posição ou duplicatas | 7/120 | 0/120 | 0/120 | 0/120 |
 
-Na 0.9.20, oito dos nove casos contínuos sem alerta não tiveram três leituras válidas seguidas e um não teve candidato. As indicações corretas passaram de 339 para 346 quadros. Neste ensaio de quatro quadros, as interrupções passaram de quatro para cinco. A melhora na continuidade depende da cena.
+Nas quatro menores escalas, a taxa passou de 85,9% para 95,3%. Os três casos sem confirmação ficaram sem três leituras válidas consecutivas. Em outro conjunto com grupos pequenos, a melhora foi de 50/60 para 55/60. Nenhum dos 60 grupos com uma segunda cópia da referência gerou alerta.
 
-Para variar as referências, testamos sete retratos sintéticos, incluindo os dois anteriores. Seis passaram pela análise inicial. O detector apontou mais de um rosto no sétimo. Em três tamanhos, a 0.9.19 e a 0.9.20 acertaram 12/18 sequências e ficaram sem alerta nas 108 sequências com outro retrato. As duas versões recusaram três cópias pixeladas e duas com iluminação extrema.
+Em 144 sequências adicionais com seis referências e intervalos fixos entre quadros, as versões 0.9.20, 0.9.21 e 0.9.22 deram os mesmos alertas nos mesmos quadros. Houve zero alerta nos 72 casos com a referência ausente e nos 36 com alternância de identidade ou troca de posição. Em dois dos 36 casos com a referência duplicada, houve alerta quando o detector localizou apenas uma das duas cópias. Quando as duas foram detectadas, a indicação foi bloqueada.
+
+Para variar as referências, testamos sete retratos sintéticos, incluindo os dois anteriores. Seis passaram pela análise inicial. O detector apontou mais de um rosto no sétimo. Em três tamanhos, as versões 0.9.19 a 0.9.21 acertaram 12/18 sequências e ficaram sem alerta nas 108 sequências com outro retrato. As três versões recusaram três cópias pixeladas e duas com iluminação extrema.
 
 Todos os ensaios usaram as próprias fotos de referência redimensionadas. Uma panorâmica simulada não representa todas as condições de voo, como mudanças de ângulo, reflexos e diferentes imagens da mesma pessoa. As contagens medem alertas por sequência e não estimam a precisão em campo nem permitem calcular alcance em metros.
 

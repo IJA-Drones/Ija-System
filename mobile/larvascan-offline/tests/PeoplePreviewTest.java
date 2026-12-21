@@ -23,6 +23,35 @@ import static org.junit.Assert.*;
 @Config(sdk=34)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class PeoplePreviewTest {
+    @Test public void tighterLandmarkChecksKeepSmallRivalsSeparateFromSingleCandidates() {
+        float[] points={38.2946f,51.6963f,73.5318f,51.5014f,56.0252f,71.7366f,
+                41.5493f,92.3655f,70.7299f,92.2041f};
+        float[] large=new float[10],tiny=new float[10];
+        for(int i=0;i<10;i++) {
+            large[i]=(60+.38f*points[i])/200;
+            tiny[i]=(62+.275f*points[i])/200;
+        }
+        Detector.Box single=new Detector.Box(4,.94f,.31f,.32f,.50f,.54f,large);
+        assertNull(FaceVerifier.searchAlignment(single,200,200,38));
+        assertNotNull(FaceVerifier.singleAlignment(single,200,200));
+        assertNull(FaceVerifier.singleAlignment(new Detector.Box(4,.89f,.31f,.32f,.50f,.54f,large),200,200));
+        assertNull(FaceVerifier.singleAlignment(new Detector.Box(4,.94f,.31f,.32f,.46f,.54f,large),200,200));
+        Detector.Box tinyRival=new Detector.Box(4,.78f,.32f,.32f,.45f,.49f,tiny);
+        assertTrue(FaceVerifier.canCheckPeer(tinyRival,200,200));
+        assertTrue(FaceVerifier.canCheckPeer(single,200,200));
+        assertFalse(FaceVerifier.canCheckPeer(new Detector.Box(4,.74f,.32f,.32f,.45f,.49f,tiny),200,200));
+        assertFalse(FaceVerifier.canCheckPeer(new Detector.Box(4,.78f,.32f,.32f,.40f,.49f,tiny),200,200));
+        assertFalse(FaceVerifier.canCheckPeer(new Detector.Box(4,.78f,.32f,.32f,.45f,.49f),200,200));
+        assertNull(FaceVerifier.exclusionAlignment(tinyRival,200,200));
+        assertNotNull(FaceVerifier.borderlineAlignment(tinyRival,200,200));
+        assertNull(FaceVerifier.singleAlignment(tinyRival,200,200));
+        assertNull(FaceVerifier.borderlineAlignment(new Detector.Box(4,.74f,.32f,.32f,.45f,.49f,tiny),200,200));
+        assertNull(FaceVerifier.borderlineAlignment(new Detector.Box(4,.78f,.32f,.32f,.40f,.49f,tiny),200,200));
+        large[4]+=.04f;
+        tiny[4]+=.04f;
+        assertNull(FaceVerifier.singleAlignment(single,200,200));
+        assertNull(FaceVerifier.borderlineAlignment(tinyRival,200,200));
+    }
     @Test public void subpixelToleranceRequiresASingleWellAlignedFaceAndNeverRelaxesSimilarity() {
         float[] p={38.2946f,51.6963f,73.5318f,51.5014f,56.0252f,71.7366f,
                 41.5493f,92.3655f,70.7299f,92.2041f};
@@ -51,6 +80,62 @@ public class PeoplePreviewTest {
         FaceVerifier.Ranking ranking=new FaceVerifier.Ranking();
         ranking.consider(0,original,candidate,size);
         assertEquals(FaceSearch.State.UNCLEAR,ranking.state());
+    }
+    @Test public void narrowEyeSpacingRequiresAnAccurateFivePointFitInGroups() {
+        float[] p={38.2946f,51.6963f,73.5318f,51.5014f,56.0252f,71.7366f,
+                41.5493f,92.3655f,70.7299f,92.2041f};
+        for(int i=0;i<p.length;i++) p[i]=(70+.31f*p[i])/200f;
+        Detector.Box narrow=new Detector.Box(4,.91f,.35f,.33f,.50f,.54f,p);
+        assertNull(FaceVerifier.groupAlignment(narrow,200,200));
+        assertNotNull(FaceVerifier.groupProbe(narrow,200,200));
+        assertNotNull(FaceVerifier.groupExclusion(new Detector.Box(4,.81f,.35f,.33f,.447f,.54f,p),200,200));
+        assertNull(FaceVerifier.groupExclusion(new Detector.Box(4,.81f,.35f,.33f,.441f,.54f,p),200,200));
+        p[5]+=.055f;
+        assertNull(FaceVerifier.groupProbe(narrow,200,200));
+    }
+    @Test public void groupFallbackNeedsEnoughDetailAndAConfidentDetectionForSmallFaces() {
+        float[] p={38.2946f,51.6963f,73.5318f,51.5014f,56.0252f,71.7366f,
+                41.5493f,92.3655f,70.7299f,92.2041f};
+        for(int i=0;i<p.length;i++) p[i]=(61+.45f*p[i])/200f;
+        Detector.Box small=new Detector.Box(4,.91f,.35f,.33f,.50f,.54f,p);
+        assertNotNull(FaceVerifier.groupProbe(small,200,200));
+        assertNull(FaceVerifier.groupProbe(new Detector.Box(4,.88f,.35f,.33f,.50f,.54f,p),200,200));
+        assertNull(FaceVerifier.groupProbe(new Detector.Box(4,.93f,.35f,.33f,.489f,.54f,p),200,200));
+        Detector.Box peer=new Detector.Box(4,.72f,.32f,.33f,.53f,.54f,p);
+        assertNotNull(FaceVerifier.groupProbe(peer,200,200));
+        assertNotNull(FaceVerifier.groupExclusion(peer,200,200));
+        Detector.Box weak=new Detector.Box(4,.42f,.32f,.33f,.53f,.54f,p);
+        assertNull(FaceVerifier.weakAlignment(weak,200,200,1));
+        assertNotNull(FaceVerifier.weakAlignment(weak,200,200,2));
+        Detector.Box covered=new Detector.Box(4,.42f,.29f,.30f,.57f,.57f,p);
+        assertNotNull(FaceVerifier.weakAlignment(covered,200,200,1));
+        assertNotNull(FaceVerifier.weakAlignment(covered,200,200,3));
+        assertNull(FaceVerifier.weakAlignment(covered,200,200,4));
+        p[2]=p[0]+.04f;
+        assertNull(FaceVerifier.groupProbe(small,200,200));
+        assertNull(FaceVerifier.groupExclusion(peer,200,200));
+    }
+    @Test public void onlyAnIsolatedFaceCanUseTwoPixelsOfSizeTolerance() {
+        float[] p={38.2946f,51.6963f,73.5318f,51.5014f,56.0252f,71.7366f,
+                41.5493f,92.3655f,70.7299f,92.2041f};
+        for(int i=0;i<p.length;i++) p[i]=(61+.45f*p[i])/200f;
+        Detector.Box face=new Detector.Box(4,.91f,.35f,.33f,.502f,.54f,p);
+        assertNotNull(FaceVerifier.isolatedAlignment(face,200,200));
+        assertNull(FaceVerifier.groupAlignment(face,200,200));
+        assertNull(FaceVerifier.isolatedAlignment(new Detector.Box(4,.91f,.35f,.33f,.499f,.54f,p),200,200));
+        assertNull(FaceVerifier.isolatedAlignment(new Detector.Box(4,.91f,.35f,.33f,.502f,.49f,p),200,200));
+        assertNull(FaceVerifier.isolatedAlignment(new Detector.Box(4,.87f,.35f,.33f,.502f,.54f,p),200,200));
+        Detector.Box other=new Detector.Box(4,.80f,.32f,.33f,.53f,.54f,p);
+        assertNull(FaceVerifier.groupAlignment(other,200,200));
+        assertNotNull(FaceVerifier.borderlineAlignment(other,200,200));
+        assertNull(FaceVerifier.detailedExclusion(other,200,200));
+        Detector.Box small=new Detector.Box(4,.82f,.35f,.33f,.49f,.54f,p);
+        assertNotNull(FaceVerifier.detailedExclusion(small,200,200));
+        assertNull(FaceVerifier.groupAlignment(small,200,200));
+        p[2]=p[0]+.04f;
+        assertFalse(FaceVerifier.canCheckPeer(small,200,200));
+        assertNull(FaceVerifier.detailedExclusion(small,200,200));
+        assertNull(FaceVerifier.isolatedAlignment(face,200,200));
     }
     @Test public void faceStripOnlyStoresSelectedReviewsAndSurvivesClearingLiveBoxes() {
         Bitmap source=Bitmap.createBitmap(640,360,Bitmap.Config.ARGB_8888);

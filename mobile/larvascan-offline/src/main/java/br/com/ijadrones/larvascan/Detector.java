@@ -43,7 +43,14 @@ final class Detector implements Closeable {
     private final int mode;
     private final Aerial.Outputs aerialOutputs;
     private final Faces faces;
-    private int previousFaceEnd=PLANE;
+    private final boolean dynamicFaces;
+    private Faces wideFaces;
+    private Faces currentFaces;
+
+    Box takePossiblePeer() {
+        return currentFaces==null?null:currentFaces.takePossiblePeer();
+    }
+    private OnnxTensor wideInput;
     private final float larvaScore;
     private final FloatBuffer pixels;
     private final float[] channel;
@@ -58,7 +65,7 @@ final class Detector implements Closeable {
         int width=aerial?Aerial.WIDTH:edge,height=aerial?Aerial.HEIGHT:edge;
         if(aerial && mode==PEOPLE) {width=AerialPeople.WIDTH;height=AerialPeople.HEIGHT;}
         pixels=ByteBuffer.allocateDirect(width*height*3*4).order(ByteOrder.nativeOrder()).asFloatBuffer();
-        channel=new float[width*height];
+        channel=new float[mode==FACES?Faces.SCRATCH_SIZE:width*height];
         larvaScore=threshold;
         OrtEnvironment env=OrtEnvironment.getEnvironment();
         env.setTelemetry(false);
@@ -75,6 +82,7 @@ final class Detector implements Closeable {
             input=tensor;
             aerialOutputs=aerial?new Aerial.Outputs(env,input,mode==PEOPLE):null;
             faces=mode==FACES?new Faces(input):null;
+            dynamicFaces=faces!=null && ((TensorInfo)session.getInputInfo().get("input").getInfo()).getShape()[2]<0;
         } catch (OrtException | RuntimeException | Error e) {
             if(tensor!=null) tensor.close();
             session.close(); throw e;
@@ -92,7 +100,11 @@ final class Detector implements Closeable {
     }
     List<Box> run(int[] argb,int width,int height,boolean centralCrop,VerticalPeople vertical,
                   boolean landmarks) throws OrtException {
-        if (argb.length < channel.length || width<1 || height<1) throw new IllegalArgumentException();
+        return run(argb,width,height,centralCrop,vertical,landmarks,false);
+    }
+    List<Box> run(int[] argb,int width,int height,boolean centralCrop,VerticalPeople vertical,
+                  boolean landmarks,boolean shortPreview) throws OrtException {
+        if (argb.length < pixels.capacity()/3 || width<1 || height<1) throw new IllegalArgumentException();
         if(aerialOutputs!=null) {
             pixels.clear();
             if(mode==PEOPLE) AerialPeople.normalize(argb,channel,pixels);
@@ -108,24 +120,34 @@ final class Detector implements Closeable {
                 return People.decode(result,width,height,mode,centralCrop);
             }
         }
-        // The web detector uses planar, unnormalized BGR with padding on the bottom/right.
-        int count=PLANE;
         if(faces!=null) {
-            // Only skip a black suffix common to both frames. A shorter image
-            // must overwrite any pixels left by a previous square photo.
-            int end=PLANE;
-            while(end>0 && (argb[end-1]&0x00ffffff)==0) end--;
-            count=Math.max(previousFaceEnd,end);
-            previousFaceEnd=end;
+            if(shortPreview && landmarks && dynamicFaces) {
+                // Reuse the direct input without creating a second session or resizing the image.
+                if(wideInput==null) {
+                    FloatBuffer view=pixels.duplicate();
+                    view.clear();
+                    view.limit(3*SIZE*Faces.SEARCH_ROWS);
+                    wideInput=OnnxTensor.createTensor(OrtEnvironment.getEnvironment(),view.slice(),
+                            new long[]{1,3,Faces.SEARCH_ROWS,SIZE});
+                }
+                if(wideFaces==null) wideFaces=new Faces(wideInput,Faces.SEARCH_ROWS);
+                currentFaces=wideFaces;
+                faces.resetPadding();
+                wideFaces.prepare(argb,channel,pixels);
+                return wideFaces.run(session,width,height,true);
+            }
+            if(wideFaces!=null) wideFaces.resetPadding();
+            currentFaces=faces;
+            faces.prepare(argb,channel,pixels);
+            return faces.run(session,width,height,landmarks);
         }
+        // The web detector uses planar, unnormalized BGR with padding on the bottom/right.
         pixels.clear();
         for (int shift=0;shift<=16;shift+=8) {
-            for (int i=0;i<count;i++) channel[i]=(argb[i] >>> shift) & 255;
-            if(count<PLANE) pixels.position((shift/8)*PLANE);
-            pixels.put(channel,0,count);
+            for (int i=0;i<PLANE;i++) channel[i]=(argb[i] >>> shift) & 255;
+            pixels.put(channel);
         }
         pixels.rewind();
-        if(faces!=null) return faces.run(session,width,height,landmarks);
         try (OrtSession.Result result=session.run(Collections.singletonMap("images",input))) {
             OnnxTensor out=(OnnxTensor)result.get(0);
             long[] dims=out.getInfo().getShape();
@@ -177,6 +199,8 @@ final class Detector implements Closeable {
     }
 
     @Override public void close() {
+        if(wideFaces!=null) wideFaces.close();
+        if(wideInput!=null) wideInput.close();
         if(faces!=null) faces.close();
         if(aerialOutputs!=null) aerialOutputs.close();
         input.close();

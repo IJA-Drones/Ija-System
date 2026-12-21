@@ -2,6 +2,28 @@
 from pathlib import Path
 import sys
 
+def dynamic_yunet(source):
+    """Expose variable height and grid sizes without changing the detector graph."""
+    import onnx
+    model = onnx.load_from_string(source)
+    graph = model.graph
+    dims = graph.input[0].type.tensor_type.shape.dim
+    if [d.dim_value for d in dims] != [1, 3, 640, 640] or len(graph.output) != 12:
+        raise ValueError("Entrada do YuNet incompatível")
+    dims[2].dim_param = "height"
+    for output in graph.output:
+        name, stride = output.name.split("_")
+        stride = int(stride)
+        channels = {"cls": 1, "obj": 1, "bbox": 4, "kps": 10}[name]
+        dims = output.type.tensor_type.shape.dim
+        if stride not in (8, 16, 32) or [d.dim_value for d in dims] != [1, (640 // stride)**2, channels]:
+            raise ValueError("Saída do YuNet incompatível")
+        dims[1].dim_param = f"points_{stride}"
+    # The internal shape hints also assume a square. ORT can infer them.
+    del graph.value_info[:]
+    onnx.checker.check_model(model)
+    return model.SerializeToString()
+
 def portable(larvae, areas):
     import onnx
     import numpy as np

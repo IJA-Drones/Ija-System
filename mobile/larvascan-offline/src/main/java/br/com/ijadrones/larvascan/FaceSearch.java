@@ -22,18 +22,21 @@ final class FaceSearch extends android.os.Binder implements java.io.Closeable {
         DIFFERENT("Buscando · Sem correspondência"),
         CANDIDATE("Verificando semelhança…"),
         DISTANT("Rosto pequeno · Verificando em três quadros…"),
+        CAUTIOUS("Conferindo o grupo em três quadros…"),
         REVIEW("Possível correspondência · Confira a imagem");
 
         final String text;
         State(String text) {this.text=text;}
-        boolean candidate() {return this==CANDIDATE || this==DISTANT;}
+        boolean needsThree() {return this==DISTANT || this==CAUTIOUS;}
+        boolean candidate() {return this==CANDIDATE || needsThree();}
     }
 
     private final float[] reference;
     private Detector.Box previous;
     private long lastTime;
     private int consecutive;
-    private boolean previousDistant;
+    private boolean previousNeedsThree;
+    private long ambiguousAt=-1;
     FaceSearch(float[] reference) {
         if(!FaceVerifier.valid(reference)) throw new IllegalArgumentException("Referência inválida");
         this.reference=reference;
@@ -51,22 +54,27 @@ final class FaceSearch extends android.os.Binder implements java.io.Closeable {
     void reset() {
         previous=null;
         consecutive=0;
-        previousDistant=false;
+        previousNeedsThree=false;
+        ambiguousAt=-1;
     }
     FrameAnalyzer.Result observe(FrameAnalyzer.Result result,long time) {
         if(!result.face.candidate()) {
             reset();
+            if(result.face==State.AMBIGUOUS) ambiguousAt=time;
             return result;
         }
         // Detection order can change with the score. Check the chosen location each time.
         Detector.Box box=result.boxes.get(result.faceIndex);
-        boolean continuous=previous!=null && time>lastTime && time-lastTime<=2000 && result.shift.overlaps(previous,box);
+        boolean recent=previous!=null && time>lastTime && time-lastTime<=2000;
+        boolean continuous=recent && result.shift.overlaps(previous,box);
+        // A jump to another person in the group requires a fresh three-frame sequence.
+        boolean changed=recent && !continuous && result.boxes.size()>1;
         consecutive=continuous?Math.min(3,consecutive+1):1;
-        boolean distant=result.face==State.DISTANT;
-        // Crossing the size threshold must not turn a single small hit into a two-frame cue.
-        boolean confirmed=consecutive>=(distant || previousDistant?3:2);
+        // A change of size or quality cannot shorten a pending three-frame check.
+        boolean confirmed=consecutive>=(result.face.needsThree() || previousNeedsThree?3:2);
         previous=box;
-        previousDistant=distant;
+        boolean afterConflict=ambiguousAt>=0 && time>ambiguousAt && time-ambiguousAt<=2000;
+        previousNeedsThree=result.face.needsThree() || changed || afterConflict;
         lastTime=time;
         return confirmed?result.withFace(State.REVIEW,result.faceIndex,result.shift):result;
     }

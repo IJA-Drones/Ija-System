@@ -220,7 +220,10 @@ public final class LiveService extends Service {
         // next real frame, without processing an old picture a second time.
         if(!cameraRequested) {end("Compartilhamento encerrado");return;}
         if(wantsImage) {
-            if(faceSearch!=null) faceSearch.reset();
+            if(faceSearch!=null) {
+                faceSearch.reset();
+                cadence.onFrameTimeout();
+            }
             updateNotice("Aguardando nova imagem da câmera");
         }
     }
@@ -333,16 +336,23 @@ public final class LiveService extends Service {
         String label=result.label();
         long wait=fast?150:700;
         long visibility=wait;
+        long nextSample=0;
         if(faceSearch!=null) {
+            // Include thumbnail and notification work in the wait. The overlay
+            // still gets its full CLEAR_MS before accepting a fresh frame.
+            long now=SystemClock.uptimeMillis();
             long elapsed=SystemClock.elapsedRealtime()-capturedAt;
             wait=cadence.waitMs(result,capturedAt,elapsed,CLEAR_MS);
+            nextSample=now+wait;
             if(review && overlay!=null && frame!=null) {
                 String stamp=android.text.format.DateFormat.format("HH:mm:ss",System.currentTimeMillis()-elapsed).toString();
                 try {overlay.remember(frame,result,capturedAt,stamp);}
                 catch(OutOfMemoryError e) {end("I03 · Memória insuficiente para a miniatura.");return;}
             }
             // On a pan, don't leave an old box on a different person until the next sample.
-            visibility=result.shift.moving()?FaceSearch.MOVING_TTL_MS-elapsed:wait;
+            // A longer pause after confirmation must not prolong the live box.
+            long normalVisibility=Math.max(150,FaceSearch.gapMs(result)-elapsed-CLEAR_MS);
+            visibility=result.shift.moving()?FaceSearch.MOVING_TTL_MS-elapsed:Math.min(wait,normalVisibility);
         }
         if(mode==Detector.CARS && frame!=null) {
             label=(aerial?"Aéreo · ":"Leve · ")+label;
@@ -363,7 +373,7 @@ public final class LiveService extends Service {
                 if(visibility>0 && visibility<wait) {
                     long at=capturedAt;
                     main.postDelayed(()->{
-                        if(overlay!=null && at>clearedThrough) overlay.show(null,null,badge);
+                        if(overlay!=null && capturedAt==at && at>clearedThrough) overlay.show(null,null,badge);
                     },visibility);
                 }
             }
@@ -371,7 +381,8 @@ public final class LiveService extends Service {
         }
         if(review!=reviewActive || frames==1 || frames%3==0) updateNotice(label);
         reviewActive=review;
-        main.postDelayed(this::sample,wait);
+        if(faceSearch!=null) main.postAtTime(this::sample,nextSample);
+        else main.postDelayed(this::sample,wait);
     }
     private void updateNotice(String label) {
         try {((NotificationManager)getSystemService(NOTIFICATION_SERVICE)).notify(NOTICE,notification(label));}

@@ -184,47 +184,199 @@ final class FrameAnalyzer implements Closeable {
             PhotoQuality.checkPose(face,image.getWidth(),image.getHeight());
             Matrix transform=FaceVerifier.alignment(face,image.getWidth(),image.getHeight(),true);
             if(transform==null) throw new PhotoError("Escolha uma foto mais próxima, nítida e de frente.");
-            return verifier().reference(image,transform);
+            float[] original=verifier().reference(image,transform);
+            try {return scaleReference(image,face,original);}
+            finally {Arrays.fill(original,0f);}
         } finally {
             if(scaled!=null) scaled.eraseColor(Color.BLACK);
             Arrays.fill(pixels,0);
+            if(engine!=null) engine.takePossiblePeer();
         }
     }
+
+    // Enrollment only. Keep at most two consistent views in one normalized reference.
+    private float[] scaleReference(Bitmap image,Detector.Box face,float[] original) throws Exception {
+        final int width=960,height=540;
+        int w=image.getWidth(),h=image.getHeight();
+        float[] sum=new float[original.length];
+        Bitmap view=Bitmap.createBitmap(width,height,Bitmap.Config.RGB_565);
+        boolean complete=false;
+        try {
+            Canvas target=new Canvas(view);
+            for(int i=0;i<sum.length;i++) sum[i]=.65f*original[i];
+            int accepted=0;
+            for(int side:new int[]{64,80,56}) {
+                // Try one alternate scale only when the first two disagree.
+                if(side==56 && accepted!=1) break;
+                float factor=side/FaceVerifier.size(face,w,h);
+                float left=width*.5f-(face.left+face.right)*.5f*w*factor;
+                float top=height*.5f-(face.top+face.bottom)*.5f*h*factor;
+                view.eraseColor(Color.GRAY);
+                target.drawBitmap(image,null,new RectF(left,top,left+w*factor,top+h*factor),scale);
+                Result trial=analyzeRegion(view,Detector.FACES,false,false,false,0,true);
+                if(trial.boxes.size()!=1) continue;
+                Detector.Box box=trial.boxes.get(0);
+                // The detected center must still fall within 30% of the expected face size.
+                if(Math.abs((box.left+box.right-1)*width)>side*.6f ||
+                        Math.abs((box.top+box.bottom-1)*height)>side*.6f) continue;
+                Matrix transform=FaceVerifier.alignment(box,width,height,false);
+                if(transform==null) continue;
+                float[] probe=verifier().describe(view,transform);
+                try {
+                    if(FaceVerifier.consistent(original,probe)) {
+                        accepted++;
+                        for(int i=0;i<sum.length;i++) sum[i]+=probe[i];
+                    }
+                } finally {Arrays.fill(probe,0f);}
+            }
+            FaceVerifier.normalize(sum);
+            complete=true;
+            return sum;
+        } finally {
+            if(!complete) Arrays.fill(sum,0f);
+            view.recycle();
+        }
+    }
+
+    private Result noMatch(Result detected,long start,FaceSearch.State state) {
+        resetMotion();
+        return new Result(detected.boxes,SystemClock.elapsedRealtime()-start,false,Detector.FACES,
+                state,-1,FaceMotion.Shift.NONE);
+    }
+
     Result compare(Bitmap frame,float[] target) throws Exception {
         if(!FaceVerifier.valid(target)) throw new IllegalArgumentException("Referência inválida");
         long start=SystemClock.elapsedRealtime();
-        Result result=analyzeRegion(frame,Detector.FACES,false,false,false,0,true);
+        Result result=analyzeRegion(frame,Detector.FACES,false,false,false,0,true,true);
+        Detector.Box weak=engine.takePossiblePeer();
         int count=result.boxes.size();
+        int width=frame.getWidth(),height=frame.getHeight();
         if(count==0 || count>FaceSearch.MAX_FACES) {
             resetMotion();
             return result.withFace(count==0?FaceSearch.State.EMPTY:FaceSearch.State.GROUP);
         }
+        if(count>1) {
+            for(Detector.Box box:result.boxes) {
+                if(!FaceVerifier.canCheckPeer(box,width,height) && FaceVerifier.groupExclusion(box,width,height)==null) {
+                    return noMatch(result,start,FaceSearch.State.UNCLEAR);
+                }
+            }
+        }
         FaceVerifier.Ranking ranking=new FaceVerifier.Ranking();
         int skipped=0;
+        boolean isolated=false;
         for(int i=0;i<count;i++) {
             Detector.Box box=result.boxes.get(i);
-            float size=FaceVerifier.searchSize(box,frame.getWidth(),frame.getHeight(),count==1);
-            Matrix transform=FaceVerifier.searchAlignment(box,frame.getWidth(),frame.getHeight(),size);
+            float size=FaceVerifier.searchSize(box,width,height,count==1);
+            Matrix transform=FaceVerifier.searchAlignment(box,width,height,size);
+            if(transform==null && count==1) transform=FaceVerifier.singleAlignment(box,width,height);
+            if(transform==null && count==1) {
+                transform=FaceVerifier.isolatedAlignment(box,width,height);
+                if(transform!=null) {
+                    size=FaceVerifier.DISTANT_SIZE;
+                    isolated=true;
+                }
+            }
             if(transform==null) {skipped|=1<<i;continue;}
-            float[] observed=verifier().describe(frame,transform);
-            try {ranking.consider(i,target,observed,size);}
-            finally {Arrays.fill(observed,0f);}
+            verifier().consider(frame,transform,target,ranking,i,size);
+            // Neither of the two highest scores can decrease.
+            if(ranking.ambiguousPair()) break;
+        }
+        // In a group, rescue a single borderline crop only when every regular
+        // face is clearly different. All remaining boxes must also be ruled out.
+        boolean recovered=false;
+        if(skipped!=0 && ranking.allDissimilar()) {
+            int viable=-1;
+            Matrix rescue=null;
+            for(int bits=skipped;bits!=0;bits&=bits-1) {
+                int i=Integer.numberOfTrailingZeros(bits);
+                Detector.Box box=result.boxes.get(i);
+                Matrix transform=FaceVerifier.groupAlignment(box,width,height);
+                if(transform==null) continue;
+                if(viable>=0) {viable=-1;break;}
+                viable=i;
+                rescue=transform;
+            }
+            if(viable>=0) {
+                float size=FaceVerifier.searchSize(result.boxes.get(viable),width,height,true);
+                verifier().consider(frame,rescue,target,ranking,viable,size);
+                skipped&=~(1<<viable);
+                recovered=true;
+            }
+        }
+        // Only try a well aligned fallback if none of the normal candidates
+        // could be a rival. Mark it distant regardless of size so it needs
+        // three observations. Each processed bit is removed from the veto pass.
+        boolean strongGroup=false;
+        if(count>=2 && skipped!=0 && ranking.canTryGroup()) {
+            for(int bits=skipped;bits!=0;bits&=bits-1) {
+                int i=Integer.numberOfTrailingZeros(bits);
+                Detector.Box box=result.boxes.get(i);
+                Matrix transform=FaceVerifier.groupProbe(box,width,height);
+                if(transform==null) continue;
+                verifier().consider(frame,transform,target,ranking,i,FaceVerifier.DISTANT_SIZE);
+                skipped&=~(1<<i);
+                if(ranking.ambiguousPair()) break;
+            }
+            if(ranking.state().candidate()) {
+                if(!ranking.decisive()) {
+                    return noMatch(result,start,FaceSearch.State.UNCLEAR);
+                }
+                strongGroup=true;
+            }
         }
         // Only evaluate a marginal crop to rule out ambiguity. At most one
         // descriptor is computed per detected face, with no gallery or tracking.
-        if(skipped!=0 && ranking.state()==FaceSearch.State.DIFFERENT) {
-            resetMotion();
-            return new Result(result.boxes,SystemClock.elapsedRealtime()-start,false,Detector.FACES,
-                    FaceSearch.State.UNCLEAR,-1,FaceMotion.Shift.NONE);
+        if((skipped!=0 && ranking.state()==FaceSearch.State.DIFFERENT) || (isolated && !ranking.strongMatch())) {
+            return noMatch(result,start,FaceSearch.State.UNCLEAR);
         }
+        boolean uncertainPeer=false;
         for(int i=0;skipped!=0 && i<count && ranking.state().candidate();i++) {
             if((skipped & (1<<i))==0) continue;
-            Matrix transform=FaceVerifier.exclusionAlignment(result.boxes.get(i),frame.getWidth(),frame.getHeight());
+            Detector.Box box=result.boxes.get(i);
+            Matrix transform=FaceVerifier.exclusionAlignment(box,width,height);
+            boolean borderline=transform==null;
+            if(borderline) transform=FaceVerifier.detailedExclusion(box,width,height);
+            boolean precise=borderline && transform!=null;
+            if(transform==null) {
+                // If another full-size face is poorly resolved, require both
+                // stronger evidence now and a third consecutive observation.
+                boolean peer=FaceVerifier.size(box,width,height)>=FaceVerifier.DISTANT_SIZE;
+                if(!peer || ranking.strongMatch()) transform=FaceVerifier.borderlineAlignment(box,width,height);
+                uncertainPeer|=peer;
+            }
+            if(borderline && ranking.decisive()) {
+                if(transform==null) {
+                    transform=FaceVerifier.groupExclusion(box,width,height);
+                    uncertainPeer=true;
+                }
+                if(transform!=null && FaceVerifier.size(box,width,height)>=24) precise=true;
+            }
             float[] observed=transform==null?null:verifier().describe(frame,transform);
-            try {ranking.exclude(target,observed);}
+            try {ranking.exclude(target,observed,borderline || recovered || strongGroup,precise && !recovered);}
             finally {if(observed!=null) Arrays.fill(observed,0f);}
         }
+        // A lower-confidence proposal can only veto, and only if one of
+        // the four descriptor slots remains. Never draw or save this crop.
+        if(weak!=null && ranking.state().candidate()) {
+            Matrix transform=FaceVerifier.weakAlignment(weak,width,height,count);
+            if(transform!=null) {
+                float[] peer=verifier().describe(frame,transform);
+                try {
+                    // Keep the original guard for a single detection accompanied
+                    // only by a small sub-threshold proposal.
+                    boolean smallSoloPeer=count==1 && FaceVerifier.size(weak,width,height)<FaceVerifier.REGULAR_SIZE;
+                    if(ranking.conflictsWithPeer(target,peer,weak.score,smallSoloPeer)) {
+                        if(count<2 || !ranking.clearAgainst(target,peer) || !Faces.lowTexture(pixels,weak,width,height))
+                            return noMatch(result,start,FaceSearch.State.AMBIGUOUS);
+                        // A possible background artifact still requires a third reading.
+                        uncertainPeer=true;
+                    }
+                } finally {Arrays.fill(peer,0f);}
+            }
+        }
         FaceSearch.State state=ranking.state();
+        if((strongGroup || uncertainPeer) && state==FaceSearch.State.CANDIDATE) state=FaceSearch.State.CAUTIOUS;
         FaceMotion.Shift shift=FaceMotion.Shift.NONE;
         if(state.candidate()) {
             if(motion==null) motion=new FaceMotion();
@@ -237,6 +389,10 @@ final class FrameAnalyzer implements Closeable {
     }
     private Result analyzeRegion(Bitmap frame,int stage,boolean central,boolean aerial,
                                  boolean straightDown,long frameTimeMs,boolean landmarks) throws Exception {
+        return analyzeRegion(frame,stage,central,aerial,straightDown,frameTimeMs,landmarks,false);
+    }
+    private Result analyzeRegion(Bitmap frame,int stage,boolean central,boolean aerial,
+                                 boolean straightDown,long frameTimeMs,boolean landmarks,boolean comparison) throws Exception {
         if(system!=null) {system.close();system=null;sourcePixels=new int[0];}
         if(mode!=stage || aerial!=usingAerial || straightDown!=(vertical!=null)) {
             if(engine!=null) engine.close();
@@ -280,9 +436,13 @@ final class FrameAnalyzer implements Closeable {
                 scaled=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);
                 canvas=new Canvas(scaled);
             }
-            canvas.drawColor(!aerial && Detector.directOnnx(stage)?0xff000000:0xff727272);
+            // The live RGB565 preview is opaque. Only read back the rows used
+            // by YuNet, then clear any padding left over from a taller image.
+            boolean faceRows=stage==Detector.FACES && sw==width && frame.getConfig()==Bitmap.Config.RGB_565;
+            if(!faceRows) canvas.drawColor(!aerial && Detector.directOnnx(stage)?0xff000000:0xff727272);
             canvas.drawBitmap(frame,null,new Rect(x0,y0,x0+sw,y0+sh),scale);
-            scaled.getPixels(pixels,0,width,0,0,width,height);
+            scaled.getPixels(pixels,0,width,0,0,width,faceRows?sh:height);
+            if(faceRows) Arrays.fill(pixels,sh*width,width*height,Color.BLACK);
         }
         boolean dark=true;
         outer: for(int y=sh/5;y<4*sh/5;y+=6) {
@@ -292,7 +452,9 @@ final class FrameAnalyzer implements Closeable {
             }
         }
         if(vertical!=null) vertical.begin(pixels,sw,sh,frameTimeMs,dark);
-        List<Detector.Box> boxes=dark ? Collections.emptyList():engine.run(pixels,w,h,central,vertical,landmarks);
+        // In a 16:9 live comparison the last 280 rows are padding. Retain 120 below the image.
+        boolean shortPreview=comparison && sw==Detector.SIZE && sh<=360;
+        List<Detector.Box> boxes=dark ? Collections.emptyList():engine.run(pixels,w,h,central,vertical,landmarks,shortPreview);
         if(vertical!=null && !dark) vertical.remember();
         return new Result(boxes,SystemClock.elapsedRealtime()-start,dark,stage);
     }

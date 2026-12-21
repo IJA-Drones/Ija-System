@@ -489,7 +489,7 @@ public final class MainActivity extends Activity {
                 new AlertDialog.Builder(this).setMessage(status.getText()).setPositiveButton("Fechar",null).show();
         });
         foot.addView(status,weight(tight?35:42));
-        version=text("v0.9.20",tight?11:12,MUTED,false);
+        version=text("v0.9.24",tight?11:12,MUTED,false);
         version.setPadding(dp(8),0,0,0);
         foot.addView(version);
         review=button("Ver detecção",true,v->reviewFrame());

@@ -1,7 +1,7 @@
 """Build a signed, internal APK without Android Studio. Python 3.11+, JDK 17, SDK 35."""
 import hashlib
 from worker_logic import worker
-from portable_model import portable
+from portable_model import dynamic_yunet, portable
 from training.weights import tuned
 import json
 import os
@@ -23,7 +23,7 @@ ANDROID = SDK / "platforms/android-35/android.jar"
 OUT = Path(os.getenv("LS_OUTPUT", ROOT / "build"))
 OUT.mkdir(exist_ok=True,parents=True)
 WITH_OS = os.getenv("LS_OS_CLIPS") == "1"
-DEST = OUT / ("IJA-Drones-DJI-0.9.20-OS.apk" if WITH_OS else "IJA-Drones-DJI-0.9.20.apk")
+DEST = OUT / ("IJA-Drones-DJI-0.9.24-OS.apk" if WITH_OS else "IJA-Drones-DJI-0.9.24.apk")
 # Allow only the three reviewed, short, silent excerpts in the explicit bench variant.
 CLIPS = {
     "os-5237.mp4": "3dfef8b8e4c6d8adfbbe164e6fc016d1bf2a6312a3035e81aab52511ea772c78",
@@ -190,7 +190,8 @@ def build(tmp):
         apk.writestr("assets/pessoas.onnx",trained_people)
         apk.write(aerial_people, "assets/pessoas-aereo.onnx")
         apk.write(vertical_people, "assets/pessoas-vertical.onnx")
-        apk.write(faces,"assets/rostos.onnx")
+        face_model=dynamic_yunet(faces.read_bytes())
+        apk.writestr("assets/rostos.onnx",face_model)
         apk.write(sface,"assets/sface.onnx")
         for abi in ["arm64-v8a","armeabi-v7a"]:
             for so in ["libonnxruntime.so","libonnxruntime4j_jni.so"]:
@@ -219,7 +220,7 @@ def build(tmp):
         assert apk.read("assets/pessoas-aereo.onnx")==aerial_people.read_bytes()
         assert apk.read("assets/pessoas-vertical.onnx")==vertical_people.read_bytes()
         assert apk.read("assets/larvas-cv.onnx")==adapted
-        assert apk.read("assets/rostos.onnx")==faces.read_bytes()
+        assert apk.read("assets/rostos.onnx")==face_model
         assert apk.read("assets/sface.onnx")==sface.read_bytes()
         for name,key,model in files:
             expected=larvae if name=="larvas" else (MODELS/"versoes"/active[key]/(model+".onnx")).read_bytes()

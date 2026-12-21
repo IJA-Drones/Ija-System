@@ -1687,6 +1687,184 @@ public class ScreenTest {
         v[1]=(float)Math.sqrt(1-cosine*cosine);
         return v;
     }
+    @Test public void uncertainBystanderCannotWinOrBeIgnoredOnAWeakMargin() {
+        FaceVerifier.Ranking ranking=new FaceVerifier.Ranking();
+        assertFalse(ranking.allDissimilar());
+        ranking.consider(0,volunteer(),similarity(.22f),48);
+        assertTrue(ranking.allDissimilar());
+        ranking.consider(1,volunteer(),similarity(.25f),69);
+        assertFalse(ranking.allDissimilar());
+        for(float rival:new float[]{.18f,.24f,.25f,.35f,.40f,.95f}) {
+            ranking=new FaceVerifier.Ranking();
+            ranking.consider(0,volunteer(),similarity(.61f),37);
+            ranking.exclude(volunteer(),similarity(rival),true);
+            assertEquals(rival<.21f?FaceSearch.State.DISTANT:
+                    rival<.40f?FaceSearch.State.UNCLEAR:FaceSearch.State.AMBIGUOUS,ranking.state());
+            assertEquals(rival<.21f?0:-1,ranking.candidate());
+        }
+        ranking=new FaceVerifier.Ranking();
+        ranking.consider(0,volunteer(),similarity(.86f),67);
+        ranking.exclude(volunteer(),similarity(.25f),true);
+        assertEquals(FaceSearch.State.UNCLEAR,ranking.state());
+        ranking.exclude(volunteer(),similarity(.04f),true);
+        assertEquals(-1,ranking.candidate());
+    }
+    @Test public void aSecondSimilarFaceVetoesEvenAStrongMatchInEitherOrder() {
+        for(boolean reversed:new boolean[]{false,true}) {
+            FaceVerifier.Ranking ranking=new FaceVerifier.Ranking();
+            ranking.consider(0,volunteer(),similarity(reversed?.40f:.95f),56);
+            assertFalse(ranking.ambiguousPair());
+            ranking.consider(1,volunteer(),similarity(reversed?.95f:.40f),61);
+            assertTrue(ranking.ambiguousPair());
+            ranking.consider(2,volunteer(),volunteer(),69);
+            assertEquals(FaceSearch.State.AMBIGUOUS,ranking.state());
+            assertEquals(-1,ranking.candidate());
+        }
+    }
+    @Test public void detailedExclusionRequiresBothTheAbsoluteLimitAndTheLargerGap() {
+        for(float best:new float[]{.68f,.86f}) for(float score:new float[]{.29f,.30f,.45f}) {
+            FaceVerifier.Ranking ranking=new FaceVerifier.Ranking();
+            ranking.consider(1,volunteer(),similarity(best),42);
+            assertEquals(best>=.70f,ranking.strongMatch());
+            ranking.exclude(volunteer(),similarity(score),true,true);
+            assertEquals(best-score>=.50f && score<.30f?1:-1,ranking.candidate());
+            ranking.exclude(volunteer(),null,true,true);
+            assertEquals(-1,ranking.candidate());
+        }
+    }
+    @Test public void referenceAcceptsOnlyConsistentScalesAndKeepsOneUnitVector() {
+        float[] original=volunteer(),scaled=similarity(.74f);
+        assertTrue(FaceVerifier.consistent(original,scaled));
+        assertFalse(FaceVerifier.consistent(original,similarity(.59f)));
+        assertFalse(FaceVerifier.consistent(original,null));
+        scaled[0]+=.65f;
+        assertFalse(FaceVerifier.consistent(original,scaled));
+        FaceVerifier.normalize(scaled);
+        assertTrue(FaceVerifier.valid(scaled));
+        assertTrue(scaled[0]>.74f && scaled[0]<1);
+        assertArrayEquals(volunteer(),original,0);
+    }
+    @Test public void possiblePeerIsVetoOnlyAndNeverReplacesTheChosenFace() {
+        FaceVerifier.Ranking ranking=new FaceVerifier.Ranking();
+        ranking.consider(0,volunteer(),similarity(.26f),60);
+        assertTrue(ranking.canTryGroup());
+        ranking.consider(1,volunteer(),similarity(.78f),FaceVerifier.DISTANT_SIZE);
+        assertTrue(ranking.decisive());
+        assertFalse(ranking.canTryGroup());
+        assertTrue(ranking.conflictsWithPeer(volunteer(),null,.65f));
+        assertTrue(ranking.conflictsWithPeer(volunteer(),similarity(.21f),.49f));
+        assertFalse(ranking.conflictsWithPeer(volunteer(),similarity(.21f),.55f));
+        assertTrue(ranking.conflictsWithPeer(volunteer(),similarity(.35f),.55f));
+        assertTrue(ranking.conflictsWithPeer(volunteer(),similarity(.92f),.60f));
+        assertEquals(1,ranking.candidate());
+        ranking.consider(2,volunteer(),similarity(.41f),40);
+        assertFalse(ranking.decisive());
+        assertEquals(FaceSearch.State.AMBIGUOUS,ranking.state());
+    }
+    @Test public void backgroundExceptionRequiresAConfidentWinnerAndNeverOverridesARival() {
+        FaceVerifier.Ranking r=new FaceVerifier.Ranking();
+        r.consider(0,volunteer(),similarity(.68f),36);
+        assertFalse(r.clearAgainst(volunteer(),similarity(.18f)));
+        r=new FaceVerifier.Ranking();
+        r.consider(0,volunteer(),similarity(.75f),36);
+        assertFalse(r.conflictsWithPeer(volunteer(),similarity(.14f),.49f));
+        assertTrue(r.conflictsWithPeer(volunteer(),similarity(.16f),.49f));
+        assertFalse(r.conflictsWithPeer(volunteer(),similarity(.16f),.49f,true));
+        assertTrue(r.conflictsWithPeer(volunteer(),similarity(.21f),.49f,true));
+        assertTrue(r.clearAgainst(volunteer(),similarity(.29f)));
+        assertFalse(r.clearAgainst(volunteer(),similarity(.36f)));
+        assertFalse(r.clearAgainst(volunteer(),null));
+        r.consider(1,volunteer(),similarity(.91f),60);
+        assertFalse(r.clearAgainst(volunteer(),similarity(.43f)));
+        assertEquals(-1,r.candidate());
+        r=new FaceVerifier.Ranking();
+        r.consider(0,volunteer(),similarity(.93f),60);
+        assertFalse(r.clearAgainst(volunteer(),similarity(.40f)));
+        assertTrue(r.conflictsWithPeer(volunteer(),similarity(.40f),.66f));
+    }
+    @Test public void backgroundTestUsesTheVisibleFrameAndKeepsClippedOrDetailedRegions() {
+        Detector.Box box=new Detector.Box(4,.45f,.25f,.25f,.75f,.75f);
+        Detector.Box edge=new Detector.Box(4,.45f,.01f,.3f,.24f,.6f);
+        int[] pixels=new int[Detector.PLANE];
+        for(int[] frame:new int[][]{{960,540},{640,360},{360,640}}) {
+            int width=frame[0],height=frame[1];
+            java.util.Arrays.fill(pixels,0xff404040);
+            assertTrue(Faces.lowTexture(pixels,box,width,height));
+            assertFalse(Faces.lowTexture(pixels,edge,width,height));
+            // A 4-pixel diagonal pattern has strong gradients along both axes.
+            for(int y=0;y<Detector.SIZE;y++) for(int x=0;x<Detector.SIZE;x++)
+                pixels[y*Detector.SIZE+x]=((x+y)&2)==0?0xff404040:0xffc0c0c0;
+            assertFalse(Faces.lowTexture(pixels,box,width,height));
+            int w=width<height?360:640,h=width>height?360:640;
+            for(int y=0;y<h;y++) java.util.Arrays.fill(pixels,y*Detector.SIZE,y*Detector.SIZE+w,0xff707070);
+            assertTrue(Faces.lowTexture(pixels,box,width,height));
+        }
+    }
+    @Test public void weakDetectionsAreRemovedAndOnlyTheBestDistinctPeerCanVeto() {
+        Detector.Box visible=new Detector.Box(4,.70f,.12f,.2f,.22f,.4f);
+        Detector.Box distinct=new Detector.Box(4,.52f,.47f,.2f,.59f,.4f);
+        java.util.List<Detector.Box> kept=new java.util.ArrayList<>(java.util.Arrays.asList(
+            visible,new Detector.Box(4,.66f,.10f,.18f,.26f,.47f),
+            new Detector.Box(4,.56f,.29f,.20f,.34f,.38f),distinct,
+            new Detector.Box(4,.32f,.72f,.2f,.84f,.4f)));
+        assertSame(distinct,Faces.separatePeer(kept,640,360));
+        assertEquals(java.util.Collections.singletonList(visible),kept);
+        assertNull(Faces.separatePeer(kept,640,360));
+    }
+    @Test public void switchingFacesOrResolvingAConflictRequiresThreeFreshReadings() {
+        FrameAnalyzer.Result left=group(0,.1f,.6f),right=group(1,.1f,.6f);
+        try(FaceSearch session=new FaceSearch(volunteer())) {
+            session.observe(left,100);
+            assertEquals(FaceSearch.State.CANDIDATE,session.observe(right,450).face);
+            assertEquals(FaceSearch.State.CANDIDATE,session.observe(right,800).face);
+            assertEquals(FaceSearch.State.REVIEW,session.observe(right,1150).face);
+            session.observe(right.withFace(FaceSearch.State.AMBIGUOUS,-1),1500);
+            session.observe(left,1850);
+            assertEquals(FaceSearch.State.CANDIDATE,session.observe(left,2200).face);
+            assertEquals(FaceSearch.State.REVIEW,session.observe(left,2550).face);
+        }
+    }
+    @Test public void previewAndSquareCanSharePixelsWithoutLeakingPhotoPadding() {
+        int[] rgb=new int[Detector.PLANE];
+        float[] scratch=new float[Faces.SCRATCH_SIZE];
+        java.nio.FloatBuffer tensor=java.nio.FloatBuffer.allocate(Detector.PLANE*3);
+        try(Faces square=new Faces(null);Faces wide=new Faces(null,Faces.SEARCH_ROWS)) {
+            for(boolean full:new boolean[]{false,true,false,true}) {
+                Faces active=full?square:wide;
+                (full?wide:square).resetPadding();
+                int plane=full?Detector.PLANE:Faces.SEARCH_ROWS*Detector.SIZE;
+                int end=full?Detector.PLANE:360*Detector.SIZE;
+                java.util.Arrays.fill(rgb,0,end,0xff386adc);
+                java.util.Arrays.fill(rgb,end,rgb.length,0);
+                active.prepare(rgb,scratch,tensor);
+                for(int c=0;c<3;c++) {
+                    assertEquals((rgb[end-1]>>>(8*c))&255,tensor.get(c*plane+end-1),0);
+                    if(!full) assertEquals(0,tensor.get((c+1)*plane-1),0);
+                }
+            }
+        }
+    }
+    @Test public void faceInputMatchesPlanarBgrThroughPaddingAndBlockBoundaries() throws Exception {
+        int plane=Detector.PLANE;
+        int[] rgb=new int[plane];
+        float[] scratch=new float[Faces.SCRATCH_SIZE];
+        assertTrue(scratch.length*4<=48*1024);
+        java.nio.FloatBuffer tensor=ByteBuffer.allocateDirect(plane*3*4)
+                .order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer();
+        try(Faces faces=new Faces(null)) {
+            for(int end:new int[]{plane,230400,0,4095,4096,4097,0}) {
+                java.util.Arrays.fill(rgb,0,end,0xff396adb);
+                java.util.Arrays.fill(rgb,end,plane,0xff000000);
+                if(end>0) rgb[end-1]=0xffc818eb;
+                faces.prepare(rgb,scratch,tensor);
+                assertEquals(0,tensor.position());
+                assertEquals(3*plane,tensor.remaining());
+                for(int c=0;c<3;c++) for(int i=0;i<plane;i++)
+                    if(tensor.get(c*plane+i)!=((rgb[i]>>>(8*c))&255))
+                        fail("Incorrect BGR plane "+c+" at "+i+" with end "+end);
+            }
+        }
+    }
     @Test public void olderControllerBoundsFacePreviewAndNeverEnlargesASmallSource() {
         assertEquals(640./1920,FaceSearch.captureScale(1920,1080),1e-6);
         assertEquals(1,FaceSearch.captureScale(320,180),1e-6);
@@ -1822,6 +2000,22 @@ public class ScreenTest {
         ranking.consider(1,reference,similarity(.81f),35);
         assertEquals(FaceSearch.State.AMBIGUOUS,ranking.state());
     }
+    @Test public void anUncertainPeerNeedsThreeReadingsEvenAfterTransportAndAQualityChange() {
+        FrameAnalyzer.Result regular=group(1,.04f,.60f);
+        FrameAnalyzer.Result cautious=AnalysisService.decode(AnalysisService.encode(
+                regular.withFace(FaceSearch.State.CAUTIOUS,1)),Detector.FACES);
+        assertEquals(FaceSearch.State.CAUTIOUS,cautious.face);
+        try(FaceSearch session=new FaceSearch(volunteer())) {
+            session.observe(regular,100);
+            assertEquals(FaceSearch.State.CAUTIOUS,session.observe(cautious,350).face);
+            assertEquals(FaceSearch.State.REVIEW,session.observe(regular,600).face);
+            session.reset();
+            session.observe(cautious,800);
+            assertEquals(FaceSearch.State.CANDIDATE,session.observe(regular,1100).face);
+            session.observe(regular.withFace(FaceSearch.State.UNCLEAR),1350);
+            assertEquals(FaceSearch.State.CAUTIOUS,session.observe(cautious,1600).face);
+        }
+    }
     @Test public void distantFaceNeedsThreeDistinctConsistentSamplesEvenAtTheSizeBoundary() {
         FaceVerifier.Ranking scores=new FaceVerifier.Ranking();
         scores.consider(1,volunteer(),similarity(.71f),37);
@@ -1912,20 +2106,88 @@ public class ScreenTest {
         FaceCadence cadence=new FaceCadence();
         FrameAnalyzer.Result four=group(2,.01f,.26f,.51f,.76f);
         FrameAnalyzer.Result waiting=four.withFace(FaceSearch.State.DISTANT,2);
-        assertEquals(850,cadence.interval(four.withFace(FaceSearch.State.AMBIGUOUS),100));
-        assertEquals(320,cadence.interval(waiting,1000));
-        assertEquals(320,cadence.interval(waiting,1320));
-        assertEquals(850,cadence.interval(waiting,1640));
-        assertEquals(850,cadence.interval(four.withFace(FaceSearch.State.REVIEW,2),2500));
-        assertEquals(850,cadence.interval(waiting,4499));
+        FrameAnalyzer.Result ambiguous=four.withFace(FaceSearch.State.AMBIGUOUS);
+        FrameAnalyzer.Result review=four.withFace(FaceSearch.State.REVIEW,2);
+        assertEquals(675,cadence.waitMs(ambiguous,100,105,70));
+        // 80 ms of analysis and 25 ms of transport per frame. The same total
+        // time as before, with the first two readings brought forward by 80 ms.
+        long a=cadence.waitMs(waiting,1000,105,70);
+        long b=cadence.waitMs(waiting,1240,105,70);
+        long c=cadence.waitMs(review,1480,105,70);
+        assertEquals(65,a);
+        assertEquals(65,b);
+        assertEquals(320+320+850,a+b+c+3*(105+70));
+        assertEquals(675,cadence.waitMs(waiting,2490,105,70));
+        assertEquals(675,cadence.waitMs(waiting,4499,105,70));
         FrameAnalyzer.Result heavy=new FrameAnalyzer.Result(four.boxes,250,false,Detector.FACES)
                 .withFace(FaceSearch.State.DISTANT,2);
-        assertEquals(850,cadence.interval(heavy,4500));
-        assertEquals(320,cadence.interval(waiting,5400));
+        assertEquals(505,cadence.waitMs(heavy,4500,275,70));
+        assertEquals(65,cadence.waitMs(waiting,5400,105,70));
         FrameAnalyzer.Result fast=new FrameAnalyzer.Result(candidate(.1f).boxes,24,false,Detector.FACES)
                 .withFace(FaceSearch.State.CANDIDATE,0);
-        assertEquals(180,cadence.interval(fast,5900));
-        assertEquals(250,cadence.interval(fast,6100));
+        assertEquals(65+80,cadence.waitMs(fast,5900,45,70));
+        assertEquals(150,cadence.waitMs(fast,6160,45,70));
+    }
+    @Test public void slowGroupCaptureDoesNotBorrowTimeForExtraAcceleration() {
+        FrameAnalyzer.Result four=group(1,.01f,.26f,.51f,.76f);
+        FrameAnalyzer.Result check=new FrameAnalyzer.Result(four.boxes,110,false,Detector.FACES)
+                .withFace(FaceSearch.State.DISTANT,1);
+        FaceCadence cadence=new FaceCadence();
+        assertEquals(229,cadence.waitMs(check,100,141,70));
+        assertEquals(470,cadence.waitMs(check.withFace(FaceSearch.State.EMPTY),540,310,70));
+        assertEquals(65,cadence.waitMs(check,4000,140,70));
+        assertEquals(635,cadence.waitMs(check.withFace(FaceSearch.State.EMPTY),4275,310,70));
+        FrameAnalyzer.Result pair=new FrameAnalyzer.Result(group(1,.1f,.6f).boxes,108,false,Detector.FACES)
+                .withFace(FaceSearch.State.DISTANT,1);
+        assertEquals(65,new FaceCadence().waitMs(pair,0,149,70));
+        FrameAnalyzer.Result three=new FrameAnalyzer.Result(group(1,.01f,.34f,.66f).boxes,110,false,Detector.FACES)
+                .withFace(FaceSearch.State.DISTANT,1);
+        assertEquals(65,new FaceCadence().waitMs(three,0,141,70));
+        assertEquals(65,new FaceCadence().waitMs(check.withFace(FaceSearch.State.CANDIDATE,1),0,141,70));
+    }
+    @Test public void confirmationRespectsSlowCaptureAndReturnsTimeEvenOnAMiss() {
+        FrameAnalyzer.Result four=group(2,.01f,.26f,.51f,.76f);
+        FrameAnalyzer.Result small=four.withFace(FaceSearch.State.DISTANT,2);
+        FrameAnalyzer.Result absent=four.withFace(FaceSearch.State.DIFFERENT);
+        FaceCadence cadence=new FaceCadence();
+        assertEquals(65,cadence.waitMs(small,0,105,70));
+        assertEquals(675+80,cadence.waitMs(absent,240,105,70));
+        assertEquals(675,cadence.waitMs(absent,1170,105,70));
+        assertEquals(84,cadence.waitMs(small,2020,166,70));
+        assertEquals(675,cadence.waitMs(small,2340,105,70));
+        FrameAnalyzer.Result slow=new FrameAnalyzer.Result(four.boxes,121,false,Detector.FACES)
+                .withFace(FaceSearch.State.DISTANT,2);
+        assertEquals(268,cadence.waitMs(slow,4000,146,70));
+        assertEquals(675,cadence.waitMs(absent,4484,105,70));
+    }
+    @Test public void groupConfirmationMovesTimeWithoutBorrowingFromTheNextBurstAfterTimeout() {
+        FrameAnalyzer.Result three=group(1,.01f,.31f,.65f);
+        FrameAnalyzer.Result review=three.withFace(FaceSearch.State.REVIEW,1);
+        FaceCadence cadence=new FaceCadence();
+        long first=cadence.waitMs(three,0,105,70);
+        assertEquals(65,first);
+        long after=cadence.waitMs(review,240,105,70);
+        assertEquals(320+650,first+after+2*(105+70));
+        assertEquals(65,cadence.waitMs(three,970,105,70));
+        cadence.onFrameTimeout();
+        assertEquals(475,cadence.waitMs(three.withFace(FaceSearch.State.EMPTY),6300,105,70));
+        assertEquals(65,cadence.waitMs(three,6950,105,70));
+        // The old confirmation interval still applies to a regular pair.
+        FaceCadence pairClock=new FaceCadence();
+        assertEquals(145,pairClock.waitMs(group(0,.01f,.50f),0,105,70));
+    }
+    @Test public void distantFaceBudgetDoesNotIncreaseSustainedFrequency() {
+        FrameAnalyzer.Result four=group(2,.01f,.26f,.51f,.76f);
+        FrameAnalyzer.Result small=four.withFace(FaceSearch.State.DISTANT,2);
+        FrameAnalyzer.Result review=four.withFace(FaceSearch.State.REVIEW,2);
+        FaceCadence cadence=new FaceCadence();
+        long time=0;
+        for(int i=0;i<60;i++) {
+            long start=time;
+            for(FrameAnalyzer.Result r:new FrameAnalyzer.Result[]{small,small,review,review,review,review})
+                time+=105+70+cadence.waitMs(r,time,105,70);
+            assertEquals(2*320+4*850,time-start);
+        }
     }
     @Test public void liveHistoryClearsFromNoticeWithoutStoppingOrRestoringAnOldResult() {
         org.robolectric.android.controller.ServiceController<LiveService> c=Robolectric.buildService(LiveService.class).create();
