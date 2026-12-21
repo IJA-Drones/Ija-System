@@ -12,15 +12,22 @@ final class FrameAnalyzer implements Closeable {
         final long ms;
         final boolean dark;
         final int stage;
+        final String peopleProfile;
         final FaceSearch.State face;
         // Index in this frame only, present exclusively for a candidate or a reviewed cue.
         final int faceIndex;
         final FaceMotion.Shift shift;
         Result(List<Detector.Box> list,long cost,boolean low,int mode) {
-            this(list,cost,low,mode,FaceSearch.State.OFF,-1,FaceMotion.Shift.NONE);
+            this(list,cost,low,mode,null);
+        }
+        Result(List<Detector.Box> list,long cost,boolean low,int mode,String profile) {
+            this(list,cost,low,mode,FaceSearch.State.OFF,-1,FaceMotion.Shift.NONE,profile);
         }
         private Result(List<Detector.Box> list,long cost,boolean low,int mode,FaceSearch.State state,int index,
-                       FaceMotion.Shift shift) {
+                       FaceMotion.Shift shift,String profile) {
+            if(profile!=null && (mode!=Detector.PEOPLE || !AutoPeople.valid(profile)))
+                throw new IllegalArgumentException("Perfil de pessoas inválido");
+            peopleProfile=profile;
             this.shift=shift;
             if(state!=FaceSearch.State.OFF) {
                 if(mode!=Detector.FACES) throw new IllegalArgumentException("Modo incompatível");
@@ -47,7 +54,7 @@ final class FrameAnalyzer implements Closeable {
             return withFace(state,index,FaceMotion.Shift.NONE);
         }
         Result withFace(FaceSearch.State state,int index,FaceMotion.Shift shift) {
-            return new Result(boxes,ms,dark,stage,state,index,shift);
+            return new Result(boxes,ms,dark,stage,state,index,shift,null);
         }
         Result filtered(int filter) {
             if(stage!=Detector.WATER || filter==Detector.BOTH) return this;
@@ -89,6 +96,7 @@ final class FrameAnalyzer implements Closeable {
     private int mode=-1;
     private boolean usingAerial;
     private VerticalPeople vertical;
+    private AutoPeople selector;
     private Detector engine;
     private FaceVerifier verifier;
     private FaceMotion motion;
@@ -98,6 +106,7 @@ final class FrameAnalyzer implements Closeable {
 
     FrameAnalyzer(AssetManager assets) { this.assets=assets; }
     void resetMotion() {
+        if(selector!=null) selector.reset();
         if(vertical!=null) vertical.reset();
         if(motion!=null) motion.reset();
     }
@@ -146,6 +155,7 @@ final class FrameAnalyzer implements Closeable {
         return analyze(frame,stage,aerial,false,0);
     }
     Result analyze(Bitmap frame,int stage,boolean aerial,boolean straightDown,long frameTimeMs) throws Exception {
+        if(selector!=null) selector.reset();
         releaseVerifier();
         aerial=aerial && Detector.nano(stage);
         straightDown=straightDown && aerial && stage==Detector.PEOPLE;
@@ -161,6 +171,19 @@ final class FrameAnalyzer implements Closeable {
                 boxes.add(new Detector.Box(b.kind,b.score,b.left,(top+b.top*region)/h,b.right,(top+b.bottom*region)/h));
             return new Result(boxes,full.ms+second.ms,false,stage);
         } finally {center.recycle();}
+    }
+
+    Result autoPeople(Bitmap frame,long timeMs) throws Exception {
+        releaseVerifier();
+        long start=SystemClock.elapsedRealtime();
+        if(selector==null) selector=new AutoPeople();
+        AutoPeople.Profile profile=selector.choose(frame,timeMs);
+        // analyzeRegion releases the previous session before opening a different
+        // model. Never run a second detector on the same sample.
+        Result result=analyzeRegion(frame,Detector.PEOPLE,false,profile!=AutoPeople.Profile.LIGHT,
+                profile==AutoPeople.Profile.VERTICAL,timeMs,false);
+        selector.observe(result,frame.getWidth(),frame.getHeight());
+        return new Result(result.boxes,SystemClock.elapsedRealtime()-start,result.dark,Detector.PEOPLE,profile.label);
     }
     static final class PhotoError extends Exception {
         PhotoError(String message) {super(message);}
@@ -241,7 +264,7 @@ final class FrameAnalyzer implements Closeable {
     private Result noMatch(Result detected,long start,FaceSearch.State state) {
         resetMotion();
         return new Result(detected.boxes,SystemClock.elapsedRealtime()-start,false,Detector.FACES,
-                state,-1,FaceMotion.Shift.NONE);
+                state,-1,FaceMotion.Shift.NONE,null);
     }
 
     Result compare(Bitmap frame,float[] target) throws Exception {
@@ -385,7 +408,7 @@ final class FrameAnalyzer implements Closeable {
             shift=motion.update(pixels,(int)(frame.getWidth()*scale),(int)(frame.getHeight()*scale),result.boxes);
         } else resetMotion();
         return new Result(result.boxes,SystemClock.elapsedRealtime()-start,false,Detector.FACES,
-                state,ranking.candidate(),shift);
+                state,ranking.candidate(),shift,null);
     }
     private Result analyzeRegion(Bitmap frame,int stage,boolean central,boolean aerial,
                                  boolean straightDown,long frameTimeMs,boolean landmarks) throws Exception {
@@ -468,6 +491,7 @@ final class FrameAnalyzer implements Closeable {
     }
 
     @Override public void close() {
+        if(selector!=null) {selector.close();selector=null;}
         releaseVerifier();
         if(engine!=null) engine.close();
         if(system!=null) {system.close();system=null;}

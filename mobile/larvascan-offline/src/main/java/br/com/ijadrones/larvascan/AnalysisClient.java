@@ -17,7 +17,7 @@ final class AnalysisClient implements Closeable {
     private final Handler ui=new Handler(Looper.getMainLooper());
     private Messenger remote;
     private ServiceConnection connection;
-    private boolean closed,backup,waiting,checking,detail,recorded,fast,aerial,vertical;
+    private boolean closed,backup,waiting,checking,detail,recorded,fast,aerial,vertical,autoPeople;
     private int ticket,time,stage,serial;
     private Bitmap input;
     private android.net.Uri photo;
@@ -51,15 +51,23 @@ final class AnalysisClient implements Closeable {
         if(image==null) throw new IllegalArgumentException("Quadro vazio");
         queue(id,position,stage,image,detail,recorded,fast,overhead,straightDown);
     }
+    void submitAuto(int id,int position,Bitmap image,boolean detail,boolean recorded,boolean fast) {
+        if(image==null) throw new IllegalArgumentException("Quadro vazio");
+        queue(id,position,Detector.PEOPLE,image,detail,recorded,fast,true,false,true);
+    }
     void checkModel(int id,int stage,boolean fast) {queue(id,0,stage,null,true,true,fast,false,false);}
     private boolean shareFrame() {
         return !checking && !backup && VehicleClient.AerialPreview.highResolution() &&
                 ((aerial && stage==Detector.PEOPLE) || (target!=null && !faceBitmapOnly));
     }
     private void queue(int id,int at,int type,Bitmap image,boolean full,boolean file,boolean quick,boolean overhead,boolean straightDown) {
+        queue(id,at,type,image,full,file,quick,overhead,straightDown,false);
+    }
+    private void queue(int id,int at,int type,Bitmap image,boolean full,boolean file,boolean quick,boolean overhead,boolean straightDown,boolean automatic) {
         if(closed || waiting) return;
         aerial=!backup && Detector.nano(type) && overhead;
         vertical=aerial && type==Detector.PEOPLE && straightDown;
+        autoPeople=aerial && type==Detector.PEOPLE && automatic;
         ticket=id;time=at;stage=type;checking=image==null;
         detail=full;recorded=file;fast=quick;
         if(shared!=null && !shareFrame()) releaseShared();
@@ -130,6 +138,7 @@ final class AnalysisClient implements Closeable {
         data.putBoolean("fast",fast);data.putBoolean("detail",detail);data.putBoolean("recorded",recorded);
         data.putBoolean("aerial",aerial && !backup);
         data.putBoolean("vertical",vertical && !backup);
+        if(autoPeople && !backup) data.putBoolean("autoPeople",true);
         try {
             if(shareFrame()) {
                 if(shared==null) shared=new PeopleFrameBuffer();

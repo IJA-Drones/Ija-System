@@ -39,6 +39,8 @@ public final class LiveService extends Service {
     private VirtualDisplay mirror;
     private ImageReader reader;
     private ScanView overlay;
+    private LivePeopleMarks peopleMarks;
+    private boolean autoPeople;
     private volatile LiveSetup.Grant grant;
     private volatile AgroLive stream;
     // Constructed on the main thread. Capture and teardown run on the worker.
@@ -188,8 +190,9 @@ public final class LiveService extends Service {
                 faceSearch=(FaceSearch)handle;
                 faceSearch.reset();
             }
-            aerial=Detector.nano(mode) && intent.getBooleanExtra("aerial",true);
-            vertical=mode==Detector.PEOPLE && aerial && intent.getBooleanExtra("vertical",false);
+            autoPeople=!previewOnly && mode==Detector.PEOPLE && intent.getBooleanExtra("autoPeople",false);
+            aerial=autoPeople || Detector.nano(mode) && intent.getBooleanExtra("aerial",true);
+            vertical=!autoPeople && mode==Detector.PEOPLE && aerial && intent.getBooleanExtra("vertical",false);
             sound=intent.getBooleanExtra("sound",true);
             fast=faceSearch!=null || intent.getBooleanExtra("fast",true);
             waterFilter=intent.getIntExtra("waterFilter",Detector.BOTH);
@@ -253,12 +256,14 @@ public final class LiveService extends Service {
             updateNotice("Aguardando a câmera para transmitir ao Agro");
             return;
         }
+        if(mode==Detector.PEOPLE && overlay!=null)
+            peopleMarks=new LivePeopleMarks(main,overlay,getResources().getDisplayMetrics().density);
         client=new AnalysisClient(this,new AnalysisClient.Callback() {
             public void result(int job,int at,FrameAnalyzer.Result result) {
                 if(stopped || !cameraRequested) return;
                 if(result.stage!=mode) {sample();return;}
                 if(aerial && client.backup()) {
-                    aerial=false;vertical=false;
+                    aerial=false;vertical=false;autoPeople=false;
                     toast("Detector aéreo indisponível. Usando Leve.");
                 }
                 report(result.filtered(waterFilter));
@@ -266,7 +271,7 @@ public final class LiveService extends Service {
             public void failure(String reason) {end("I02 · "+reason);}
         });
         updateNotice(Detector.TITLES[mode]+" · Aguardando imagem da câmera");
-        if(overlay==null) toast("Sem marcações na tela. Volte ao app IJA Drones para ver o resultado.");
+        if(overlay==null) toast("IA sem caixas no controle. Confira a permissão de marcações em Ao vivo.");
         main.postDelayed(this::sample,1500);
     }
 
@@ -276,21 +281,24 @@ public final class LiveService extends Service {
         try {
             stream=new AgroLive(grant.device,this::streamState,!previewOnly);
             checkPower();
-            // Without an overlay keep the JPEG path, which can still draw
-            // annotations independently of the Android window manager.
-            if(previewOnly || overlay!=null) {
-                video=new VideoSession(worker,mirror,reader.getSurface(),stream,width,height,grant.prefer60,
-                        previewOnly?null:new VideoMirror.Samples(modelWidth,modelHeight) {
-                            public boolean requested() {return !stopped && cameraRequested && wantsImage;}
-                            public void accept(ByteBuffer image) {
-                                if(requested()) analyze(image,modelWidth*4,4,true);
-                            }
-                        });
-            } else stream.pauseVideo("sem marcações",Long.MAX_VALUE);
-            if(overlay==null) toast("Tela compartilhada com o Agro. Volte ao IJA Drones para parar.");
+            startVideo(reader.getSurface());
+            if(overlay==null) toast(previewOnly?"Tela compartilhada com o Agro. Volte ao IJA Drones para parar.":
+                    "Tela compartilhada. As caixas estão indisponíveis no controle e no vídeo H.264.");
         } catch(RuntimeException | OutOfMemoryError error) {
             stopStreaming("Não foi possível iniciar a transmissão.");
         }
+    }
+
+    // Permission to draw on top of Pilot 2 only affects visible annotations.
+    // Screen sharing still requires the session grant checked above.
+    private void startVideo(Surface source) {
+        video=new VideoSession(worker,mirror,source,stream,width,height,grant.prefer60,
+                previewOnly?null:new VideoMirror.Samples(modelWidth,modelHeight) {
+                    public boolean requested() {return !stopped && cameraRequested && wantsImage;}
+                    public void accept(ByteBuffer image) {
+                        if(requested()) analyze(image,modelWidth*4,4,true);
+                    }
+                });
     }
 
     private void checkPower() {
@@ -378,11 +386,11 @@ public final class LiveService extends Service {
         } catch(RuntimeException denied) { overlay=null; }
     }
 
-    // Clear live boxes only. The persistent review strip is masked before inference.
+    // People annotations are removed from the detector copy instead of blinking on screen.
     private void sample() {
         if(stopped || !cameraRequested) return;
         cancelPendingMarks();
-        if(overlay!=null) overlay.show(null,null,null);
+        if(overlay!=null && peopleMarks==null) overlay.show(null,null,null);
         main.postDelayed(()->{
             if(stopped || !cameraRequested) return;
             main.postDelayed(noFrame,5000);
@@ -427,6 +435,7 @@ public final class LiveService extends Service {
             source.setPixels(pixels,0,w,0,0,w,h);
         }
         if(frame!=source && faceSearch==null) ScreenPreview.scale(source,w,frame);
+        boolean changed=peopleMarks!=null && peopleMarks.prepare(frame);
         // Leave the request pending if a GPU read fails and the ImageReader takes over.
         wantsImage=false;
         main.post(()->{
@@ -434,12 +443,14 @@ public final class LiveService extends Service {
             main.removeCallbacks(noFrame);
             try {
                 capturedAt=captured;
-                previewSource=source;
+                if(changed) peopleMarks.clear();
+                previewSource=peopleMarks==null?source:frame;
                 if(faceSearch!=null) {
                     if(overlay!=null) overlay.excludeHistory(source,displayWidth,displayHeight);
                     if(frame!=source) ScreenPreview.scale(source,w,frame);
                     client.compare(frames+1,(int)captured,frame,false,faceSearch);
                 }
+                else if(autoPeople) client.submitAuto(frames+1,0,frame,false,false,fast);
                 else client.submit(frames+1,0,mode,frame,false,false,fast,aerial,vertical);
             } catch(RuntimeException | OutOfMemoryError e) {fail(e);}
         });
@@ -588,10 +599,15 @@ public final class LiveService extends Service {
             if(vehicles.latest()!=null) label=vehicles.latest().target?"Placa compatível · Confira a leitura":
                     "Recorte · "+vehicles.latest().title()+" · "+label;
         } else {
-            if(mode==Detector.PEOPLE) label=(vertical?"Vertical · ":aerial?"Aéreo · ":"Leve · ")+label;
+            if(mode==Detector.PEOPLE) {
+                String profile=autoPeople && result.peopleProfile!=null?"Auto · "+result.peopleProfile:
+                        vertical?"Vertical":aerial?"Aéreo":"Leve";
+                label=profile+" · "+label;
+            }
             if(overlay!=null) {
                 String badge="IJA Drones  ·  "+label;
-                overlay.show(null,visibility>0?result:null,badge);
+                if(peopleMarks!=null) peopleMarks.show(result,badge,capturedAt);
+                else overlay.show(null,visibility>0?result:null,badge);
                 if(visibility>0 && visibility<wait) {
                     long at=capturedAt;
                     main.postDelayed(()->{
@@ -616,6 +632,8 @@ public final class LiveService extends Service {
     private String summary(String reason) {
         String detail=stream==null?streamSummary:stream.diagnostic();
         String report=analysisSummary(reason);
+        if(!previewOnly && client!=null && overlay==null)
+            report+="\nSem caixas no controle · Confira a permissão de marcações em Ao vivo.";
         return detail==null?report:report+"\n"+detail;
     }
     private String analysisSummary(String reason) {
@@ -670,6 +688,7 @@ public final class LiveService extends Service {
         worker.removeCallbacksAndMessages(null);
         worker.post(()->{
             releaseVideo();
+            if(peopleMarks!=null) peopleMarks.release();
             if(reader!=null) {
                 try {reader.close();} catch(RuntimeException ignored) {}
             }

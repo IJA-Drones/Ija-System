@@ -82,6 +82,9 @@ public class AnalysisService extends Service {
                 result.getData().putFloatArray(REFERENCE,analyzer.preparePhoto(input));
             } else if(stage==Detector.FACES && source.containsKey(REFERENCE)) {
                 result.setData(encode(analyzer.compare(input,reference)));
+            } else if(stage==Detector.PEOPLE && request.what==1 && !(this instanceof BackupService)
+                    && source.getBoolean("autoPeople")) {
+                result.setData(encode(analyzer.autoPeople(input,recorded?at:SystemClock.elapsedRealtime())));
             } else {
                 boolean primary=!(this instanceof BackupService) && !Detector.directOnnx(stage);
                 result.setData(encode(primary ?
@@ -108,6 +111,7 @@ public class AnalysisService extends Service {
     static Bundle encode(FrameAnalyzer.Result result) {
         Bundle reply=new Bundle();
         reply.putLong("ms",result.ms);reply.putBoolean("dark",result.dark);
+        if(result.peopleProfile!=null) reply.putString("peopleProfile",result.peopleProfile);
         if(result.face!=FaceSearch.State.OFF) reply.putString("comparison",result.face.name());
         if(result.faceIndex>=0) reply.putInt("faceIndex",result.faceIndex);
         if(result.shift!=FaceMotion.Shift.NONE) {
@@ -134,7 +138,8 @@ public class AnalysisService extends Service {
                 throw new IllegalArgumentException();
             boxes.add(new Detector.Box(k,raw[i+1],raw[i+2],raw[i+3],raw[i+4],raw[i+5]));
         }
-        FrameAnalyzer.Result result=new FrameAnalyzer.Result(boxes,data.getLong("ms"),data.getBoolean("dark"),stage);
+        FrameAnalyzer.Result result=new FrameAnalyzer.Result(boxes,data.getLong("ms"),data.getBoolean("dark"),stage,
+                data.getString("peopleProfile"));
         boolean pan=data.containsKey("panX") || data.containsKey("panY");
         if(!data.containsKey("comparison")) {
             if(data.containsKey("faceIndex") || pan) throw new IllegalArgumentException();

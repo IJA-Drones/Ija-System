@@ -21,6 +21,7 @@ final class AvcEncoder implements Closeable {
     interface Sink {
         /** Called on the drain thread. Return false instead of waiting for upload capacity. */
         boolean send(byte[] batch);
+        default void frame() {}
         void failed();
         default void failed(String reason) {failed();}
     }
@@ -218,7 +219,10 @@ final class AvcEncoder implements Closeable {
                         codec.releaseOutputBuffer(index,false);
                     }
                     if(closed.get() || sync.get()) continue;
-                    if(info.size>0) packets.accept(info.size,info.presentationTimeUs,now);
+                    if(info.size>0) {
+                        if((info.flags&MediaCodec.BUFFER_FLAG_CODEC_CONFIG)==0) sink.frame();
+                        packets.accept(info.size,info.presentationTimeUs,now);
+                    }
                 } else if(index==MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     MediaFormat output=codec.getOutputFormat();
                     if(output.containsKey("csd-0")) packets.configuration(output.getByteBuffer("csd-0"));

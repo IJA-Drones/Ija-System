@@ -1,4 +1,29 @@
-# IJA Drones para controles DJI · 0.9.32
+# IJA Drones para controles DJI · 0.9.35
+
+## Pessoas com escolha automática
+
+**Pessoas → Auto** é o padrão para **Ao vivo** e **Abrir vídeo**. O rodapé mostra o perfil usado na análise. Toque no seletor superior para alternar entre **Auto → Vertical → Aéreo → Leve → Auto**. Se o enquadramento for conhecido, escolha um perfil fixo antes de iniciar a transmissão.
+
+| Perfil | Uso recomendado |
+|---|---|
+| Leve | Pessoas próximas, inclusive de frente |
+| Vertical | Câmera apontada para baixo |
+| Aéreo | Imagem inclinada com pessoas distantes |
+
+O app recebe a imagem da tela do piloto. O ângulo do gimbal em graus fica indisponível nessa captura. Auto usa o Leve na primeira amostra e estima a perspectiva pela distribuição de detalhes em uma prévia de 80 × 45 pixels e pelo tamanho e pelas proporções das caixas. Em cenas sem textura, com zoom ou em mudanças rápidas de direção, a escolha pode demorar ou ficar incorreta. A troca entre os dois perfis aéreos exige três indicações e pelo menos 1,6 s no perfil atual. A nova verificação de curta distância tem intervalo mínimo de 3,5 s. Cada amostra passa por um único detector. A troca de perfil fecha o detector anterior e pode aumentar o tempo daquele quadro.
+
+No ao vivo, a nova captura mantém as caixas de Pessoas enquanto a IA prepara o resultado seguinte. O app atenua os traços e rótulos anteriores na cópia destinada à análise. A detecção seguinte substitui as caixas, inclusive quando não há pessoas detectadas. Mudanças fortes na cena retiram a marcação anterior. As caixas expiram em até 900 ms a partir da captura de origem. Uma marcação pode desaparecer em caso de movimento, perda de detecção ou atraso. Para ver as caixas no Pilot 2 e no vídeo H.264, autorize a sobreposição no Android.
+
+### Testes da versão 0.9.35
+
+Em duas sequências de bancada, o perfil coincidiu com o escolhido para a cena em 69 de 76 e 51 de 64 quadros. O ensaio usou prévias RGB565 de 1216 × 684, intervalos simulados de 450 ms, cenas próximas simuladas por recortes ampliados e sequências de câmera inclinada e vertical. Os trechos foram usados no desenvolvimento e na revisão das regras. A comparação é com o perfil esperado em cada trecho, sem telemetria do gimbal.
+
+| Sequência | Tempo médio de Auto | Tempo médio dos perfis manuais por trecho | Pessoas detectadas pelo Auto nas aparições anotadas | Falsos positivos do Auto |
+|---|---:|---:|---:|---:|
+| 76 quadros, 60 anotados | 66,74 ms | 69,91 ms | 274 de 754 | 133 |
+| 64 quadros anotados | 75,64 ms | 73,04 ms | 313 de 933 | 210 |
+
+Para contar um acerto, a interseção dividida pela união das caixas precisa ser de pelo menos 0,50. Uma mesma pessoa pode aparecer em muitos quadros. Nos mesmos trechos, a seleção manual por cena obteve 307 e 360 acertos com 143 e 226 falsos positivos. Os tempos são do analisador no Mac, após aquecimento, sem captura ou transmissão. A limpeza da sobreposição e a verificação de movimento, medidas à parte em 100 amostras sintéticas por cenário, tiveram medianas de 0,16 ms com uma caixa e 1,09 ms com 64. A estabilidade visual, a autonomia e a temperatura ainda precisam de validação no controle.
 
 ## Relatos da IA no Agro
 
@@ -47,10 +72,15 @@ O alvo dos dois modos é 1280 × 720 a 30 fps em uma tela Full HD. A taxa de ví
 | H.264 720p · leve | O app reduziu a taxa de dados por economia, temperatura, congestionamento ou após uma falha. |
 | JPEG · visor | O navegador não pediu vídeo naquele momento. Confira se existe outra aba ou outro visor ligado ao mesmo drone. |
 | JPEG · temperatura | O Android sinalizou aquecimento severo. A transmissão reduz a carga enquanto o controle esfria. |
-| JPEG · sem marcações | O controle não conseguiu abrir a sobreposição. Confira a permissão de marcações antes da próxima sessão com IA. |
+| JPEG · GPU | O controle teve dificuldade ao dividir a captura entre IA e vídeo. A indicação seguinte identifica a etapa gráfica. |
+| JPEG · cópia da tela | A rota direta não conseguiu entregar uma amostra à IA. A captura voltou ao leitor de imagens. |
 | JPEG com outro motivo | O selo identifica a etapa que falhou. Ao voltar ao IJA Drones, toque no resumo se ele estiver cortado para ver o nome do codificador e a última ocorrência disponível. |
 
-O app usa apenas codificadores H.264 de hardware e tenta configurações compatíveis quando o controlador rejeita parâmetros opcionais. Com a IA ativa, a GPU reduz as amostras ao tamanho do detector antes da cópia para a CPU, com a frequência de análise original. No H.264, as marcações dependem da captura da sobreposição do Android. Sem essa sobreposição, os JPEGs podem receber marcações no quadro da análise.
+O app usa apenas codificadores H.264 de hardware. Em **IA + Agro**, a GPU prepara as amostras em uma área separada, no tamanho do detector, somente quando a IA solicita. Se essa etapa falhar e o codificador aceitar o limite de quadros do Android 10 ou posterior, o app tenta a transmissão direta com uma cópia por solicitação da IA. O resumo indica **GPU** ou **cópia direta** e a última falha registrada. Se a cópia falhar, o leitor de imagens retoma a análise durante o intervalo até a próxima tentativa.
+
+Para ver as caixas no DJI Pilot 2, use **Ao vivo → Permitir marcações** quando o botão aparecer. Desde a versão 0.9.34, se faltar a autorização, os dois modos com IA também oferecem **Permitir** antes da captura. Selecione **IJA Drones** na lista do Android e permita que apareça sobre outros apps. Ao voltar, o app abre em **Só no controle**. Para compartilhar, escolha **IA + Agro** novamente e autorize a captura da tela.
+
+**Seguir sem caixas** mantém a análise ativa. A transmissão H.264 mostra a tela como o Android a captura. Sem a sobreposição, o vídeo fica sem caixas e sem o selo do Agro. Em JPEG, os quadros analisados ainda podem receber desenhos no próprio app. O resumo da sessão indica a ausência de sobreposição quando o Android não permite abrir essa janela.
 
 Se uma falha for temporária, o controle volta a tentar com intervalos crescentes enquanto o espectador estiver ativo. O navegador tenta retomar a decodificação após 5, 15 e 45 segundos. Se o problema persistir, use **Parar → Assistir ao vivo** para abrir outra sessão de visualização. Quando H.264 estiver indisponível, o controle envia JPEG adaptativo de 480 a 1280 pixels no lado maior. O limite desse modo é de cerca de 12 fps sem IA ou 10 com IA. Há um orçamento de 640 KiB/s para os JPEGs e até quatro envios em andamento.
 
@@ -72,11 +102,11 @@ No Android 6 ou posterior, a fila e a credencial usam uma chave do Android Keyst
 
 Publique a versão correspondente do IJA-System com HTTPS e migração Alembic `9b24f7d6a10c`. O `Procfile` já executa `flask --app app:create_app db upgrade` na inicialização. Confira o endereço público em `PUBLIC_BASE_URL`, as permissões de **Relatos da IA** em Agro (consulta para assistir e edição para vincular ou enviar) e o agendador de limpeza. A equipe vê os vínculos ativos no seu escopo do Agro, inclusive os anteriores à atualização. O filtro usa a conta que vinculou o controle e respeita as permissões e o escopo municipal. Apenas essa conta, com permissão de edição, pode revogar o vínculo.
 
-A prévia mantém em memória o último JPEG ou até oito lotes H.264 de 192 KiB cada por controle. Lotes com mais de 1,5 segundo expiram. A atualização de vídeo da versão 0.9.32 não exige uma nova migração. Direcione o controle e o navegador à mesma instância do servidor. Em Linux, use o `gunicorn.conf.py` do projeto com `/dev/shm` disponível em memória e gravável para compartilhar quadros entre os processos do mesmo servidor. Em desenvolvimento sem essa área compartilhada, execute em um único processo. A prévia não compartilha estado entre réplicas independentes.
+A prévia mantém em memória o último JPEG ou até oito lotes H.264 de 192 KiB cada por controle. Lotes com mais de 1,5 segundo expiram. A atualização de vídeo da versão 0.9.35 não exige uma nova migração. Direcione o controle e o navegador à mesma instância do servidor. Em Linux, use o `gunicorn.conf.py` do projeto com `/dev/shm` disponível em memória e gravável para compartilhar quadros entre os processos do mesmo servidor. Em desenvolvimento sem essa área compartilhada, execute em um único processo. A prévia não compartilha estado entre réplicas independentes.
 
 ## Rostos · teste com foto de referência
 
-Use o **IJA-Drones-0.9.32.apk** em área controlada, com participantes que autorizaram o teste. A referência vale para uma busca e fica apenas em memória. A comparação funciona offline.
+Use o **IJA-Drones-0.9.35.apk** em área controlada, com participantes que autorizaram o teste. A referência vale para uma busca e fica apenas em memória. A comparação funciona offline.
 
 1. Selecione **Rostos** (ou **Mais → Rostos**) e toque em **Buscar por foto → Escolher foto**. Use uma foto frontal nítida e bem iluminada de um único participante. O seletor aceita imagens locais de até 16 MiB. Em Android 5 e 6, use um arquivo já salvo na orientação correta.
 2. Escolha **Abrir vídeo** ou **Ao vivo**. Se abrir a fonte antes de escolher a foto, o app também oferece **Só detectar**. Na captura ao vivo, autorize as marcações, compartilhe a tela e depois escolha **Abrir DJI Pilot 2**. A análise ao vivo continua sem limite de tempo. Para parar, volte ao IJA Drones, toque na notificação ou encerre o compartilhamento.
@@ -271,7 +301,7 @@ Para validar no controle, compare os alertas com a gravação de um ensaio autor
 O APK de teste **IJA-Drones-0.9.15.apk** atualiza o **LarvaScan Carros 0.9.14** sem trocar o identificador Android `br.com.ijadrones.larvascan.carrosteste` nem a chave de teste. O nome exibido no controle passa a ser **IJA Drones**. Essa edição não inclui vídeos internos nem o cadastro da frota. A consulta externa de placas continua desativada.
 
 1. Escolha o que analisar na faixa inferior. A partir de 730 dp de largura, os sete modos ficam visíveis. Abaixo disso, abra **Mais** para ver **Aproximação**, **Água rasa** e **Rostos**.
-2. Confira o modo selecionado e ajuste a análise no alto da tela. Em **Pessoas**, toque em **Vertical** para alternar entre câmera para baixo, **Aéreo** para câmera inclinada e **Leve** para imagens mais próximas.
+2. Confira o modo selecionado e ajuste a análise no alto da tela. Em **Pessoas**, mantenha **Auto** ou toque no seletor para fixar **Vertical**, **Aéreo** ou **Leve**.
 3. Toque em **Abrir vídeo** para escolher um arquivo local ou em **Ao vivo** para iniciar a autorização de captura. A foto do drone na tela inicial é ilustrativa. O app não verifica a conexão com o equipamento.
 4. Durante a reprodução, troque o modo na lateral esquerda. Deslize a lista em telas baixas. Toque no vídeo ou no ícone de ampliação junto ao relógio para recolher o cabeçalho e a lista. Os controles de reprodução e as marcações continuam disponíveis. Repita o toque para restaurar a tela.
 5. Use **Ver detecção** para revisar o quadro. A seta no canto superior esquerdo encerra a reprodução e volta à tela inicial.

@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.os.Looper;
+import android.provider.Settings;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
@@ -23,7 +24,10 @@ import org.robolectric.Shadows;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
+import org.robolectric.annotation.Implementation;
+import org.robolectric.annotation.Implements;
 import org.robolectric.shadows.ShadowAlertDialog;
+import org.robolectric.shadows.ShadowSettings;
 import org.robolectric.util.ReflectionHelpers;
 import static org.junit.Assert.*;
 
@@ -143,8 +147,79 @@ public class ScreenPreviewTest {
         return null;
     }
 
+    @Test public void overlaySettingsNeverStartCaptureAndReturnToLocalByDefault() {
+        ShadowSettings.setCanDrawOverlays(false);
+        try(ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity a=controller.get();
+            button(a.getWindow().getDecorView(),"Ao vivo").performClick();
+            AlertDialog setup=ShadowAlertDialog.getLatestAlertDialog();
+            Button start=button(setup.getWindow().getDecorView(),"Iniciar IA local");
+            start.performClick();
+            AlertDialog prompt=ShadowAlertDialog.getLatestAlertDialog();
+            assertNotSame(setup,prompt);
+            prompt.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertTrue(setup.isShowing());
+            assertNull(Shadows.shadowOf(a).getNextStartedActivity());
+
+            start.performClick();
+            ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            Intent settings=Shadows.shadowOf(a).getNextStartedActivity();
+            assertEquals(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,settings.getAction());
+            assertEquals("package:"+a.getPackageName(),settings.getDataString());
+            ShadowSettings.setCanDrawOverlays(true);
+            a.onActivityResult(14,Activity.RESULT_OK,null);
+            View panel=ShadowAlertDialog.getLatestAlertDialog().getWindow().getDecorView();
+            assertTrue(button(panel,"Só no controle").isSelected());
+            assertNull(button(panel,"Permitir marcações"));
+            assertNull(ReflectionHelpers.getField(a,"pendingGrant"));
+            assertNull(Shadows.shadowOf(a).getNextStartedActivity());
+            assertNull(Shadows.shadowOf(a).getNextStartedService());
+        }
+    }
+
+    @Implements(Activity.class)
+    public static class RestrictedSettings extends org.robolectric.shadows.ShadowActivity {
+        static boolean blockList;
+        static int attempts;
+        @Implementation protected void startActivityForResult(Intent intent,int request) {
+            assertEquals(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,intent.getAction());
+            assertEquals(14,request);
+            attempts++;
+            if(intent.getData()!=null) throw new android.content.ActivityNotFoundException();
+            if(blockList) throw new SecurityException();
+        }
+    }
+
+    @Test @Config(shadows=RestrictedSettings.class)
+    public void restrictedControllerTriesSpecialAccessListWithoutStartingCapture() {
+        ShadowSettings.setCanDrawOverlays(false);
+        for(boolean blocked:new boolean[]{false,true}) {
+            RestrictedSettings.blockList=blocked;
+            RestrictedSettings.attempts=0;
+            try(ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup()) {
+                MainActivity a=controller.get();
+                button(a.getWindow().getDecorView(),"Ao vivo").performClick();
+                AlertDialog setup=ShadowAlertDialog.getLatestAlertDialog();
+                button(setup.getWindow().getDecorView(),"Permitir marcações").performClick();
+                Shadows.shadowOf(Looper.getMainLooper()).idle();
+                assertEquals(2,RestrictedSettings.attempts);
+                assertEquals(!blocked,(boolean)ReflectionHelpers.getField(a,"pickingSource"));
+                assertNull(ReflectionHelpers.getField(a,"pendingGrant"));
+                assertNull(Shadows.shadowOf(a).getNextStartedService());
+                if(blocked) {
+                    AlertDialog notice=ShadowAlertDialog.getLatestAlertDialog();
+                    assertTrue(notice.isShowing());
+                    assertEquals("Entendi",notice.getButton(AlertDialog.BUTTON_POSITIVE).getText().toString());
+                }
+            }
+        }
+    }
+
     @Test public void localCaptureNeverPassesAnAgroGrantEvenAfterChangingTheSelection() throws Exception {
         for(boolean paired:new boolean[]{false,true}) {
+            ShadowSettings.setCanDrawOverlays(paired);
             try(ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup()) {
                 MainActivity activity=controller.get();
                 ReportSync sync=ReflectionHelpers.getStaticField(ReportSync.class,"current");
@@ -163,6 +238,12 @@ public class ScreenPreviewTest {
                         button(panel,"Só no controle").performClick();
                     }
                     button(panel,"Iniciar IA local").performClick();
+                    if(!paired) {
+                        assertNull(Shadows.shadowOf(activity).getNextStartedActivity());
+                        ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_NEUTRAL).performClick();
+                        Shadows.shadowOf(Looper.getMainLooper()).idle();
+                    }
+                    assertNotNull(Shadows.shadowOf(activity).getNextStartedActivity());
                     assertNull(ReflectionHelpers.getField(activity,"pendingGrant"));
                     assertNull(Shadows.shadowOf(activity).getNextStartedService());
                     activity.onActivityResult(12,Activity.RESULT_OK,new Intent());
@@ -177,6 +258,7 @@ public class ScreenPreviewTest {
     }
 
     @Test public void sharingRequiresANewChoiceAndSameLinkedDeviceEveryTime() throws Exception {
+        ShadowSettings.setCanDrawOverlays(false);
         try(ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup()) {
             MainActivity a=controller.get();
             ReportSync sync=ReflectionHelpers.getStaticField(ReportSync.class,"current");
@@ -202,6 +284,13 @@ public class ScreenPreviewTest {
                 assertFalse(toggle.isChecked());
                 assertEquals(View.GONE,toggle.getVisibility());
                 button(panel,"Transmitir ao Agro").performClick();
+                assertNull(ReflectionHelpers.getField(a,"pendingGrant"));
+                assertNull(Shadows.shadowOf(a).getNextStartedActivity());
+                AlertDialog prompt=ShadowAlertDialog.getLatestAlertDialog();
+                assertNotSame(first,prompt);
+                prompt.getButton(AlertDialog.BUTTON_NEUTRAL).performClick();
+                Shadows.shadowOf(Looper.getMainLooper()).idle();
+                assertNotNull(Shadows.shadowOf(a).getNextStartedActivity());
                 LiveSetup.Grant grant=ReflectionHelpers.getField(a,"pendingGrant");
                 assertTrue(grant.valid());assertFalse(grant.only);assertFalse(grant.prefer60);
                 a.onActivityResult(12,Activity.RESULT_CANCELED,null);
@@ -213,6 +302,7 @@ public class ScreenPreviewTest {
                 assertTrue(button(panel,"Só no controle").isSelected());
                 button(panel,"Só transmitir").performClick();
                 button(panel,"Transmitir ao Agro").performClick();
+                assertNotNull(Shadows.shadowOf(a).getNextStartedActivity());
                 sync.device=new ReportQueue.Device("https://example.invalid","IJA 02","other");
                 a.onActivityResult(12,Activity.RESULT_OK,new Intent());
                 assertNull(Shadows.shadowOf(a).getNextStartedService());

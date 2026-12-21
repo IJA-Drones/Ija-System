@@ -23,7 +23,7 @@ ANDROID = SDK / "platforms/android-35/android.jar"
 OUT = Path(os.getenv("LS_OUTPUT", ROOT / "build"))
 OUT.mkdir(exist_ok=True,parents=True)
 WITH_OS = os.getenv("LS_OS_CLIPS") == "1"
-DEST = OUT / ("IJA-Drones-DJI-0.9.32-OS.apk" if WITH_OS else "IJA-Drones-DJI-0.9.32.apk")
+DEST = OUT / ("IJA-Drones-DJI-0.9.35-OS.apk" if WITH_OS else "IJA-Drones-DJI-0.9.35.apk")
 # Allow only the three reviewed, short, silent excerpts in the explicit bench variant.
 CLIPS = {
     "os-5237.mp4": "3dfef8b8e4c6d8adfbbe164e6fc016d1bf2a6312a3035e81aab52511ea772c78",

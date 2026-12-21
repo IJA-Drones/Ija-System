@@ -26,11 +26,11 @@ public final class MainActivity extends Activity {
     private static final long FAST_GAP=100, DETAIL_GAP=700;
     private boolean fast=true,framePending,aerial=true;
     private enum PeopleMode {
-        VERTICAL("Vertical"), AERIAL("Aéreo"), LIGHT("Leve");
+        AUTO("Auto"), VERTICAL("Vertical"), AERIAL("Aéreo"), LIGHT("Leve");
         final String label;
         PeopleMode(String label) {this.label=label;}
     }
-    private PeopleMode peopleMode=PeopleMode.VERTICAL;
+    private PeopleMode peopleMode=PeopleMode.AUTO;
     private Button strategy,extra;
     private boolean tight,expanded,inPlayer,revealMode;
     private int dockIndex;
@@ -213,7 +213,8 @@ public final class MainActivity extends Activity {
                 }
                 averageLatency=0;
                 updateStrategy();
-                message(!useAerial()?"Leve · Menor uso de processamento":useVertical()?
+                message(useAutoPeople()?"Auto · A IA escolhe o perfil para a imagem":
+                        !useAerial()?"Leve · Menor uso de processamento":useVertical()?
                         "Vertical · Câmera apontada para baixo":mode==Detector.PEOPLE?
                         "Aéreo · Para imagens inclinadas":"Aéreo · Para carros vistos de cima");
                 if(ready && enabled) sample();
@@ -522,7 +523,7 @@ public final class MainActivity extends Activity {
                 new AlertDialog.Builder(this).setMessage(status.getText()).setPositiveButton("Fechar",null).show();
         });
         foot.addView(status,weight(tight?35:42));
-        version=text("v0.9.32",tight?11:12,MUTED,false);
+        version=text("v0.9.35",tight?11:12,MUTED,false);
         version.setPadding(dp(8),0,0,0);
         foot.addView(version);
         review=button("Ver detecção",true,v->reviewFrame());
@@ -584,6 +585,9 @@ public final class MainActivity extends Activity {
     private boolean useAerial() {
         return mode==Detector.PEOPLE?peopleMode!=PeopleMode.LIGHT:mode==Detector.CARS && aerial;
     }
+    private boolean useAutoPeople() {
+        return mode==Detector.PEOPLE && peopleMode==PeopleMode.AUTO;
+    }
     private boolean useVertical() {
         return mode==Detector.PEOPLE && peopleMode==PeopleMode.VERTICAL;
     }
@@ -614,7 +618,8 @@ public final class MainActivity extends Activity {
                 break;
             case Detector.LARVAE: guide="Aproxime a câmera e mantenha a superfície da água em foco.";break;
             case Detector.PEOPLE:
-                guide=useVertical()?"Aponte a câmera para baixo e mantenha o enquadramento estável.":
+                guide=useAutoPeople()?"A IA escolhe o perfil. Toque em Auto para escolher manualmente.":
+                        useVertical()?"Aponte a câmera para baixo e mantenha o enquadramento estável.":
                         useAerial()?"Use a câmera inclinada para localizar pessoas à distância.":
                         "Use em imagens mais próximas para reduzir o processamento.";
                 break;
@@ -776,18 +781,40 @@ public final class MainActivity extends Activity {
     }
 
     private void overlayPermission() {
+        Intent settings=new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName()));
+        if(openOverlaySettings(settings)) return;
+        // Some controller builds expose only the list of apps with special access.
+        if(openOverlaySettings(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION))) return;
+        liveDialog();
+        new AlertDialog.Builder(this)
+                .setTitle("Permissão indisponível")
+                .setMessage("Procure “Exibir sobre outros apps” no acesso especial de apps do Android. "+
+                        "Se a opção não existir, você pode seguir sem caixas no controle.")
+                .setPositiveButton("Entendi",null)
+                .show();
+    }
+
+    private boolean openOverlaySettings(Intent settings) {
         try {
-            Intent settings=new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName()));
-            startActivityForResult(settings,OVERLAY_SETTINGS);
             pickingSource=true;
-        } catch(ActivityNotFoundException e) {message("Sobreposição indisponível. Consulte a notificação.");}
+            startActivityForResult(settings,OVERLAY_SETTINGS);
+            return true;
+        } catch(RuntimeException e) {
+            pickingSource=false;
+            return false;
+        }
     }
 
     private void liveDialog() {
         pause();
         pendingGrant=null;
-        boolean needsOverlay=Build.VERSION.SDK_INT>=23 && !Settings.canDrawOverlays(this);
-        new LiveSetup(this,ReportSync.linkedDevice(),Detector.TITLES[mode],
+        boolean needsOverlay=Build.VERSION.SDK_INT>=23;
+        if(needsOverlay) {
+            try {needsOverlay=!Settings.canDrawOverlays(this);}
+            catch(RuntimeException ignored) { /* Some controllers restrict access to overlay settings. */ }
+        }
+        String analysis=Detector.TITLES[mode]+(mode==Detector.PEOPLE?" · "+peopleMode.label:"");
+        new LiveSetup(this,ReportSync.linkedDevice(),analysis,
                 faceSearch!=null || plateSearch!=null,needsOverlay?this::overlayPermission:null,this::askConsent);
     }
 
@@ -853,6 +880,7 @@ public final class MainActivity extends Activity {
         Intent live=new Intent(this,LiveService.class).putExtra("consent",consent)
             .putExtra("mode",mode).putExtra("aerial",useAerial()).putExtra("fast",Detector.nano(mode) || fast)
             .putExtra("vertical",useVertical())
+            .putExtra("autoPeople",useAutoPeople())
             .putExtra("waterFilter",waterFilter).putExtra("reply",reply).putExtra("sound",plateSearch==null?sound:plateSound);
         if(grant!=null) {
             Bundle authorization=new Bundle();
@@ -1075,6 +1103,7 @@ public final class MainActivity extends Activity {
                 searchedFrame=video.frameSerial();
                 client.compare(generation,position,image,true,faceSearch);
             }
+            else if(useAutoPeople()) client.submitAuto(generation,position,image,!playing,true,fast);
             else client.submit(generation,position,mode,image,!playing,true,fast,overhead,useVertical());
         } catch(RuntimeException | OutOfMemoryError problem) {disableAnalysis("I03 · Memória insuficiente para o quadro.");}
     }
@@ -1145,6 +1174,7 @@ public final class MainActivity extends Activity {
         } else video.overlay(null);
         alert.update(result,sound);
         String label=result.label();
+        if(useAutoPeople() && result.peopleProfile!=null) label="Auto · "+result.peopleProfile+" · "+label;
         String motor=client!=null && client.backup()?"Reserva":Detector.directOnnx(mode)?"ONNX":fast?"Rápido":"Detalhado";
         if(rateIndex>=AUTO) motor+=" · "+Float.toString(currentRate).replace('.',',')+"×";
         if(faceSearch!=null) message(fresh?label:label+" · "+clock(at));

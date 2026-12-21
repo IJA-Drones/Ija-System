@@ -8,8 +8,11 @@ import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
 import android.media.MediaCrypto;
 import android.media.MediaFormat;
+import android.opengl.EGL14;
+import android.opengl.EGLDisplay;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.PixelCopy;
 import android.view.Surface;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -120,22 +123,31 @@ public class AgroLiveTest {
         Shadows.shadowOf(Looper.getMainLooper()).idle();
     }
     private void open(boolean watching) throws Exception {
+        open(watching,false);
+    }
+    private void open(boolean watching,boolean withAnalysis) throws Exception {
         fake.viewer=watching;
         live=new AgroLive(sync.device,message->{
             assertSame(Looper.getMainLooper(),Looper.myLooper());
             status.add(message);
-        },false,fake);
+        },withAnalysis,fake);
         network=ReflectionHelpers.getField(live,"network");
         flush(network);
         assertEquals(Arrays.asList("open"),fake.actions);
         assertEquals(0,fake.data.get(0).length);
     }
     private void cycle() throws Exception {
-        // Trigger the scheduled heartbeat on its worker without sleeping for real time.
-        ScheduledFuture<?> timer=ReflectionHelpers.getField(live,"timer");
-        assertTrue(timer.cancel(false));
-        ReflectionHelpers.callInstanceMethod(live,"schedule",ReflectionHelpers.ClassParameter.from(long.class,0L));
-        flush(network);
+        // Replace the timer under the same lock as a real heartbeat. An immediate
+        // fake reply could otherwise rearm it before schedule(0) finishes.
+        ScheduledFuture<?> ping;
+        synchronized(live) {
+            ScheduledFuture<?> timer=ReflectionHelpers.getField(live,"timer");
+            assertTrue(timer.cancel(false));
+            ReflectionHelpers.callInstanceMethod(live,"schedule",ReflectionHelpers.ClassParameter.from(long.class,0L));
+            ping=ReflectionHelpers.getField(live,"timer");
+        }
+        ping.get(5,TimeUnit.SECONDS);
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
     }
     private void advance(long ms) {
         Shadows.shadowOf(Looper.getMainLooper()).idleFor(ms,TimeUnit.MILLISECONDS);
@@ -351,6 +363,7 @@ public class AgroLiveTest {
     @Implements(MediaCodec.class)
     public static class RecoveringEncoder {
         static int attempts;
+        static volatile boolean hold;
         private int index;
         @Implementation protected static MediaCodec createByCodecName(String name) {
             return Shadow.newInstanceOf(MediaCodec.class);
@@ -363,7 +376,7 @@ public class AgroLiveTest {
         @Implementation protected Surface createInputSurface() {return Shadow.newInstanceOf(Surface.class);}
         @Implementation protected void start() {}
         @Implementation protected int dequeueOutputBuffer(MediaCodec.BufferInfo info,long timeout) {
-            if(index>=5) {
+            if(hold || index>=5) {
                 java.util.concurrent.locks.LockSupport.parkNanos(1000000);
                 return MediaCodec.INFO_TRY_AGAIN_LATER;
             }
@@ -380,6 +393,180 @@ public class AgroLiveTest {
         @Implementation protected void release() {}
     }
 
+    @Implements(EGL14.class)
+    public static class UnsupportedEgl {
+        @Implementation protected static boolean eglInitialize(EGLDisplay display,int[] major,int a,int[] minor,int b) {
+            return false;
+        }
+    }
+
+    @Implements(PixelCopy.class)
+    public static class Copy {
+        static int count;
+        static PixelCopy.OnPixelCopyFinishedListener reply;
+        @Implementation protected static void request(Surface source,Bitmap dest,
+                PixelCopy.OnPixelCopyFinishedListener listener,Handler worker) {
+            assertSame(Screen.current,source);
+            assertEquals(96,dest.getWidth());
+            assertEquals(54,dest.getHeight());
+            count++;
+            reply=listener;
+        }
+    }
+
+    static class Samples extends VideoMirror.Samples {
+        boolean wanted=true;
+        int accepted;
+        Samples() {super(96,54);}
+        boolean requested() {return wanted;}
+        void accept(ByteBuffer pixels) {
+            assertTrue(wanted);
+            assertEquals(width*height*4,pixels.remaining());
+            accepted++;
+            wanted=false;
+        }
+    }
+
+    @Test @Config(shadows={Screen.class,RecoveringEncoder.class,UnsupportedEgl.class,Copy.class})
+    @GraphicsMode(GraphicsMode.Mode.LEGACY)
+    public void failedGpuReopensDirectHardwareAndStillDeliversAnalysis() throws Exception {
+        fake.version2=fake.avc=true;
+        open(true,true);
+        live.limit(true,false);
+        Surface reader=Shadow.newInstanceOf(Surface.class);
+        Screen.current=reader;
+        RecoveringEncoder.attempts=3;
+        RecoveringEncoder.hold=true;
+        Copy.count=0;
+        Samples samples=new Samples();
+        registerEncoder();
+        LiveService.cameraRequested=true;
+        try(VideoSession session=new VideoSession(new Handler(Looper.getMainLooper()),
+                Shadow.newInstanceOf(VirtualDisplay.class),reader,live,1280,720,false,samples)) {
+            advance(0);
+            assertTrue(live.diagnostic(),live.diagnostic().contains("GPU · EGL"));
+            assertSame(reader,Screen.current);
+            advance(1500);
+            assertNotSame(live.diagnostic(),reader,Screen.current);
+            assertTrue(live.diagnostic(),live.diagnostic().contains("cópia direta"));
+            assertEquals(0,Copy.count);
+            RecoveringEncoder.hold=false;
+            assertEquals(Integer.valueOf(1),fake.starts.poll(3,TimeUnit.SECONDS));
+            releaseReply(1,0);
+            advance(0);
+            assertTrue(live.diagnostic(),live.diagnostic().contains("H.264 720p"));
+            assertEquals(1,Copy.count);
+            Copy.reply.onPixelCopyFinished(PixelCopy.SUCCESS);
+            assertEquals(1,samples.accepted);
+            DirectSamples active=ReflectionHelpers.getField(session,"direct");
+            active.onFrame();
+            advance(0);
+            assertEquals(1,Copy.count);
+            samples.wanted=true;
+            active.onFrame();
+            advance(0);
+            assertEquals(2,Copy.count);
+            Copy.reply.onPixelCopyFinished(PixelCopy.ERROR_SOURCE_INVALID);
+            advance(0);
+            assertTrue(live.diagnostic(),live.diagnostic().contains("JPEG · cópia da tela"));
+            assertSame(reader,Screen.current);
+            assertTrue(samples.wanted);
+        } finally {
+            RecoveringEncoder.hold=false;
+            LiveService.cameraRequested=false;
+            ShadowMediaCodecList.reset();
+            Screen.current=null;
+            Copy.reply=null;
+        }
+    }
+
+    @Test @Config(shadows=Copy.class) @GraphicsMode(GraphicsMode.Mode.LEGACY)
+    public void missingCopyTimesOutOnceAndLatePixelsNeverReachAnalysis() {
+        Screen.current=Shadow.newInstanceOf(Surface.class);
+        Copy.count=0;
+        Samples samples=new Samples();
+        int[] failures={0};
+        try(DirectSamples copy=new DirectSamples(new Handler(Looper.getMainLooper()),
+                Screen.current,samples,()->failures[0]++)) {
+            copy.onFrame();
+            copy.onFrame();
+            advance(0);
+            copy.onFrame();
+            advance(999);
+            assertEquals(1,Copy.count);
+            assertEquals(0,failures[0]);
+            advance(1);
+            assertEquals(1,failures[0]);
+            Copy.reply.onPixelCopyFinished(PixelCopy.SUCCESS);
+            copy.onFrame();
+            advance(1001);
+            assertEquals(1,Copy.count);
+            assertEquals(1,failures[0]);
+            assertEquals(0,samples.accepted);
+        } finally {
+            Screen.current=null;
+            Copy.reply=null;
+        }
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.LEGACY)
+    public void analysisWithoutOverlayStillSamplesAndNegotiatesAvc() throws Exception {
+        fake.version2=fake.avc=true;
+        open(true,true);
+        LiveService service=org.robolectric.Robolectric.buildService(LiveService.class).get();
+        assertNull(ReflectionHelpers.getField(service,"overlay"));
+        ReflectionHelpers.setField(service,"mode",Detector.FACES);
+        ReflectionHelpers.setField(service,"grant",new LiveSetup.Grant(sync.device,false,false));
+        ReflectionHelpers.setField(service,"stream",live);
+        ReflectionHelpers.setField(service,"worker",new Handler(Looper.getMainLooper()));
+        ReflectionHelpers.setField(service,"mirror",Shadow.newInstanceOf(VirtualDisplay.class));
+        ReflectionHelpers.setField(service,"width",1280);
+        ReflectionHelpers.setField(service,"height",720);
+        ReflectionHelpers.setField(service,"modelWidth",640);
+        ReflectionHelpers.setField(service,"modelHeight",360);
+        Surface reader=Shadow.newInstanceOf(Surface.class);
+        LiveService.cameraRequested=true;
+        try {
+            ReflectionHelpers.callInstanceMethod(service,"startVideo",
+                    ReflectionHelpers.ClassParameter.from(Surface.class,reader));
+            try(VideoSession session=ReflectionHelpers.getField(service,"video")) {
+                assertNotNull(live.diagnostic(),session);
+                assertSame(live,ReflectionHelpers.getField(session,"live"));
+                assertEquals(1280,(int)ReflectionHelpers.getField(session,"width"));
+                assertEquals(720,(int)ReflectionHelpers.getField(session,"height"));
+                assertFalse((boolean)ReflectionHelpers.getField(session,"prefer60"));
+                VideoMirror.Samples samples=ReflectionHelpers.getField(session,"samples");
+                assertNotNull(samples);
+                assertEquals(640,samples.width);
+                assertEquals(360,samples.height);
+                assertFalse(samples.requested());
+                ReflectionHelpers.setField(service,"wantsImage",true);
+                assertTrue(samples.requested());
+
+                // Keep the EGL worker paused and simulate its encoder callbacks.
+                assertTrue(live.diagnostic(),live.beginVideo());
+                live.configured("test",1280,720,30,false);
+                sendVideo(1);
+                releaseReply(1,0);
+                assertTrue(live.diagnostic(),live.diagnostic().contains("H.264 720p"));
+                assertFalse(live.ready());
+                assertTrue(samples.requested());
+                LiveService.cameraRequested=false;
+                assertFalse(samples.requested());
+            }
+        } finally {
+            LiveService.cameraRequested=false;
+        }
+    }
+
+    private static void registerEncoder() {
+        MediaCodecInfo.CodecCapabilities caps=MediaCodecInfoBuilder.CodecCapabilitiesBuilder.newBuilder()
+                .setMediaFormat(MediaFormat.createVideoFormat("video/avc",1280,720)).setIsEncoder(true)
+                .setColorFormats(new int[]{MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface}).build();
+        ShadowMediaCodecList.addCodec(MediaCodecInfoBuilder.newBuilder().setName("OMX.qcom.video.encoder.avc")
+                .setIsEncoder(true).setCapabilities(caps).build());
+    }
+
     @Test @Config(shadows={Screen.class,RecoveringEncoder.class}) @GraphicsMode(GraphicsMode.Mode.LEGACY)
     public void screenSessionReopensHardwareAfterFailureThenReturnsToReaderForHeat() throws Exception {
         fake.version2=fake.avc=true;
@@ -387,11 +574,7 @@ public class AgroLiveTest {
         Surface reader=Shadow.newInstanceOf(Surface.class);
         Screen.current=reader;
         RecoveringEncoder.attempts=0;
-        MediaCodecInfo.CodecCapabilities caps=MediaCodecInfoBuilder.CodecCapabilitiesBuilder.newBuilder()
-                .setMediaFormat(MediaFormat.createVideoFormat("video/avc",1280,720)).setIsEncoder(true)
-                .setColorFormats(new int[]{MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface}).build();
-        ShadowMediaCodecList.addCodec(MediaCodecInfoBuilder.newBuilder().setName("OMX.qcom.video.encoder.avc")
-                .setIsEncoder(true).setCapabilities(caps).build());
+        registerEncoder();
         LiveService.cameraRequested=true;
         try(VideoSession session=new VideoSession(new Handler(Looper.getMainLooper()),
                 Shadow.newInstanceOf(VirtualDisplay.class),reader,live,1280,720,false,null)) {

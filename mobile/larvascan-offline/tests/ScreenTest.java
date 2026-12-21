@@ -76,6 +76,7 @@ public class ScreenTest {
                 layoutAt(top,w,h);
                 for(String text:modes) assertFits(text,lookup(top,text),w,h);
                 assertFits("Relatos",lookup(top,"Relatos"),w,h);
+                if(name.equals("Pessoas")) assertFits("Auto",lookup(top,"Auto"),w,h);
                 if(name.equals("Carros")) assertFits("Buscar placa",lookup(top,"Buscar placa"),w,h);
                 assertFits("Ao vivo",lookup(top,"Ao vivo"),w,h);
                 assertFits("Abrir vídeo",lookup(top,"Abrir vídeo"),w,h);
@@ -103,6 +104,7 @@ public class ScreenTest {
             Intent service=Shadows.shadowOf(a).getNextStartedService();
             assertEquals(Detector.CARS,service.getIntExtra("mode",-1));
             assertTrue(service.getBooleanExtra("aerial",false));
+            assertFalse(service.getBooleanExtra("autoPeople",true));
             assertEquals(LiveService.class.getName(),service.getComponent().getClassName());
         }
     }
@@ -897,7 +899,7 @@ public class ScreenTest {
             advance(100);assertEquals(0,VehicleBook.entries(app).length());
         }
     }
-    private void checkPeopleLiveIntent(MainActivity a,boolean aerial,boolean vertical) {
+    private void checkPeopleLiveIntent(MainActivity a,boolean aerial,boolean vertical,boolean autoPeople) {
         a.onActivityResult(12,Activity.RESULT_OK,new Intent());
         advance(50);
         Intent service=Shadows.shadowOf(a).getNextStartedService();
@@ -905,6 +907,7 @@ public class ScreenTest {
         assertEquals(Detector.PEOPLE,service.getIntExtra("mode",-1));
         assertEquals(aerial,service.getBooleanExtra("aerial",!aerial));
         assertEquals(vertical,service.getBooleanExtra("vertical",!vertical));
+        assertEquals(autoPeople,service.getBooleanExtra("autoPeople",!autoPeople));
         assertTrue(service.getBooleanExtra("fast",false));
         assertNotNull(service.getParcelableExtra("consent"));
         ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
@@ -921,21 +924,27 @@ public class ScreenTest {
             lookup(top,"Aéreo").performClick();
             assertTrue(lookup(top,"Leve").isShown());
             lookup(top,"Pessoas").performClick();
+            assertTrue(lookup(top,"Auto").isShown());
+            TextView guide=ReflectionHelpers.getField(a,"detail");
+            assertTrue(guide.getText().toString().contains("Toque em Auto"));
+            checkPeopleLiveIntent(a,true,false,true);
+            lookup(top,"Auto").performClick();
             assertTrue(lookup(top,"Vertical").isShown());
-            checkPeopleLiveIntent(a,true,true);
+            checkPeopleLiveIntent(a,true,true,false);
             lookup(top,"Vertical").performClick();
             assertTrue(lookup(top,"Aéreo").isShown());
             assertNull(lookup(top,"Registros"));
-            checkPeopleLiveIntent(a,true,false);
+            checkPeopleLiveIntent(a,true,false,false);
             lookup(top,"Aéreo").performClick();
             lookup(top,"Carros").performClick();
             assertTrue(lookup(top,"Leve").isShown());
             lookup(top,"Leve").performClick();
             lookup(top,"Pessoas").performClick();
             assertTrue(lookup(top,"Leve").isShown());
-            checkPeopleLiveIntent(a,false,false);
+            checkPeopleLiveIntent(a,false,false,false);
             lookup(top,"Leve").performClick();
-            assertTrue(lookup(top,"Vertical").isShown());
+            assertTrue(lookup(top,"Auto").isShown());
+            checkPeopleLiveIntent(a,true,false,true);
             lookup(top,"Carros").performClick();
             assertTrue(lookup(top,"Aéreo").isShown());
             lookup(top,"Água").performClick();
@@ -1235,12 +1244,25 @@ public class ScreenTest {
             VideoReader reader=ReflectionHelpers.getField(a,"video");
             reader.onSurfaceTextureAvailable(st,640,360);
             advance(500);reader.onSurfaceTextureUpdated(st);advance(50);
-            completeInference(jobs.get(0),-1);advance(100);
+            Message initial=jobs.get(0);
+            assertTrue(initial.getData().getBoolean("autoPeople"));
+            assertTrue(initial.getData().getBoolean("recorded"));
+            Message profile=Message.obtain(null,1,initial.arg1,initial.arg2);
+            profile.setData(AnalysisService.encode(new FrameAnalyzer.Result(
+                    java.util.Collections.emptyList(),90,false,Detector.PEOPLE)));
+            profile.getData().putString("peopleProfile","Leve");
+            initial.replyTo.send(profile);advance(100);
+            TextView status=ReflectionHelpers.getField(a,"status");
+            assertTrue(status.getText().toString().contains("Auto · Leve"));
+            assertTrue(lookup(top,"Auto").isShown());
             lookup(top,"Pausar").performClick();advance(50);
             Message paused=jobs.get(1);
             assertEquals(Detector.PEOPLE,paused.arg2);
+            assertTrue(paused.getData().getBoolean("autoPeople"));
+            assertTrue(paused.getData().getBoolean("recorded"));
+            assertTrue(paused.getData().getBoolean("detail"));
             assertTrue(paused.getData().getBoolean("aerial"));
-            assertTrue(paused.getData().getBoolean("vertical"));
+            assertFalse(paused.getData().getBoolean("vertical",true));
             Bitmap sent=paused.getData().getParcelable("bitmap");
             assertEquals(Bitmap.Config.RGB_565,sent.getConfig());
             assertEquals(800,sent.getWidth());assertEquals(450,sent.getHeight());
@@ -1248,6 +1270,7 @@ public class ScreenTest {
             error.getData().putString("error","modelo indisponível");
             paused.replyTo.send(error);advance(100);
             Message retry=jobs.get(2);
+            assertFalse(retry.getData().getBoolean("autoPeople"));
             assertFalse(retry.getData().getBoolean("aerial",true));
             assertFalse(retry.getData().getBoolean("vertical",true));
             Detector.Box left=new Detector.Box(Detector.PERSON_BOX,.61f,.01f,.25f,.02f,.28f);
@@ -1294,7 +1317,20 @@ public class ScreenTest {
             Message car=jobs.get(3);
             assertEquals(Detector.CARS,car.arg2);
             assertTrue(car.getData().getBoolean("aerial"));
+            assertFalse(car.getData().getBoolean("autoPeople"));
             completeInference(car,-1);advance(100);
+            lookup(top,"Pessoas").performClick();
+            lookup(top,"Leve").performClick();advance(100);
+            assertTrue(jobs.get(4).getData().getBoolean("autoPeople"));
+            lookup(top,"Auto").performClick();advance(100);
+            Message manual=jobs.get(5);
+            assertEquals(Detector.PEOPLE,manual.arg2);
+            assertFalse(manual.getData().getBoolean("autoPeople"));
+            assertTrue(manual.getData().getBoolean("aerial"));
+            assertTrue(manual.getData().getBoolean("vertical"));
+            completeInference(manual,-1);advance(100);
+            assertTrue(lookup(top,"Vertical").isShown());
+            assertFalse(status.getText().toString().contains("Auto"));
         } finally {st.release();ShadowMediaPlayer.resetStaticState();f.delete();}
     }
 

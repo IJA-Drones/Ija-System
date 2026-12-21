@@ -17,6 +17,8 @@ final class VideoSession implements Closeable {
     private final Runnable check=this::update;
     private AvcEncoder encoder;
     private VideoMirror mirror;
+    private volatile DirectSamples direct;
+    private boolean tryDirect;
     private volatile long lastBatch;
     private volatile int generation;
     private boolean closed,prefer60,reduced,backedOff,requestedSync;
@@ -72,6 +74,10 @@ final class VideoSession implements Closeable {
         String stage=null;
         try {
             encoder=new AvcEncoder(width,height,new AvcEncoder.Sink() {
+                public void frame() {
+                    DirectSamples active=direct;
+                    if(active!=null && id==generation) active.onFrame();
+                }
                 public boolean send(byte[] batch) {
                     if(id!=generation || !LiveService.cameraRequested || !live.offerVideo(batch)) return false;
                     lastBatch=SystemClock.elapsedRealtime();
@@ -81,19 +87,23 @@ final class VideoSession implements Closeable {
                 public void failed(String reason) {postFailure(id,reason);}
             },prefer60,reduced);
             Surface target=encoder.surface();
-            // Direct Surface for the common screen-only case. Only use GL
-            // for detector sampling or when the driver lacks a rate limiter.
-            if(samples!=null || encoder.needsPacing()) {
+            // A direct recording surface needs the hardware rate limiter (API 29+).
+            // On a GPU failure sample only on new frames, keeping analysis enabled.
+            if(samples!=null && tryDirect && !encoder.needsPacing()) {
+                direct=new DirectSamples(worker,target,samples,()->postFailure(id,"cópia da tela"));
+            } else if(samples!=null || encoder.needsPacing()) {
                 stage="GPU";
                 mirror=new VideoMirror(width,height,target,worker,samples,encoder.fps(),
-                        ()->postFailure(id,"GPU"));
+                        reason->postFailure(id,reason));
                 target=mirror.surface();
             }
             if(!live.wantsVideo() || !LiveService.cameraRequested) {detach(null,0);return;}
             stage="captura Android";
             display.setSurface(target);
-            live.configured(encoder.name(),width,height,encoder.fps(),reduced);
+            String route=direct!=null?" · cópia direta":mirror!=null?" · GPU":"";
+            live.configured(encoder.name()+route,width,height,encoder.fps(),reduced);
         } catch(Exception | LinkageError | OutOfMemoryError unsupported) {
+            if("GPU".equals(stage)) stage=VideoMirror.reason(unsupported);
             failed(stage==null?AvcEncoder.reason(unsupported):stage);
         }
     }
@@ -107,6 +117,11 @@ final class VideoSession implements Closeable {
     }
 
     private void failed(String reason) {
+        if(samples!=null && encoder!=null && !encoder.needsPacing()) {
+            if(direct!=null) tryDirect=false;
+            else if(reason.startsWith("GPU") || "captura Android".equals(reason)
+                    || "sem quadros".equals(reason)) tryDirect=true;
+        }
         prefer60=false;
         backedOff=true;
         detach(reason,recoveryDelay(++failedAttempts));
@@ -116,6 +131,8 @@ final class VideoSession implements Closeable {
         generation++;
         live.pauseVideo(reason,cooldown);
         if(encoder!=null) {
+            if(direct!=null) direct.close();
+            direct=null;
             try {display.setSurface(reader);} catch(RuntimeException ignored) { /* Projection already closed. */ }
             if(mirror!=null) mirror.close();
             mirror=null;

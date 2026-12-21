@@ -60,9 +60,10 @@ final class LiveSetup {
         icon(title,R.drawable.ic_live,20,false);
         top.addView(title,new LinearLayout.LayoutParams(0,height,1));
         title.setGravity(Gravity.CENTER_VERTICAL);
+        Runnable requestOverlay=()->{dialog.dismiss();overlay.run();};
         if(overlay!=null) {
             Button permission=button(a,"Permitir marcações");
-            permission.setOnClickListener(v->{dialog.dismiss();overlay.run();});
+            permission.setOnClickListener(v->requestOverlay.run());
             top.addView(permission,new LinearLayout.LayoutParams(-2,height));
         }
         destination=new TextView(a);
@@ -101,10 +102,24 @@ final class LiveSetup {
         LinearLayout.LayoutParams primary=new LinearLayout.LayoutParams(0,height,2);
         primary.leftMargin=gap;
         actions.addView(start,primary);
-        start.setOnClickListener(v->{
-            if(selected!=0 && device==null) return;
+        Runnable consent=()->{
             dialog.dismiss();
             onStart.consent(selected==0?null:new Grant(device,selected==2,smooth.isChecked()));
+        };
+        start.setOnClickListener(v->{
+            if(selected!=0 && device==null) return;
+            if(overlay==null || selected==2) {
+                consent.run();
+                return;
+            }
+            new AlertDialog.Builder(a)
+                    .setTitle("Marcações no controle")
+                    .setMessage("Para ver as caixas da IA sobre o DJI Pilot 2, permita que o IJA Drones "+
+                            "apareça sobre outros apps nas configurações do Android.")
+                    .setPositiveButton("Permitir",(d,i)->requestOverlay.run())
+                    .setNeutralButton("Seguir sem caixas",(d,i)->consent.run())
+                    .setNegativeButton("Cancelar",null)
+                    .show();
         });
         select(0);
         dialog.show();

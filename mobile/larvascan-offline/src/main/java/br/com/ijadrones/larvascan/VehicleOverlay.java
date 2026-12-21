@@ -19,15 +19,25 @@ final class VehicleOverlay {
         for(int i=0;i<boxes.length;i++) {boxes[i]=new RectF();tags[i]=new RectF();}
     }
 
+    // Layout only, on the cleaner's own instance. The first detections.size()
+    // slots are valid until the next layout. An empty slot means no tag fit.
+    RectF[] labelBounds(List<Detector.Box> detections,int width,int height) {
+        draw(null,detections,0,0,width,height);
+        return tags;
+    }
+
+    static boolean crowded(int count) {return count>24;}
+    static float outlineWidth(float dp,boolean crowded) {return (crowded?2:3)*dp;}
+
     void draw(Canvas canvas,List<Detector.Box> detections,float x,float y,float w,float h) {
         int count=Math.min(boxes.length,detections.size());
-        boolean crowded=count>24;
+        boolean crowded=crowded(count);
         for(int i=0;i<count;i++) {
             Detector.Box box=detections.get(i);
             RectF r=boxes[i];
             r.set(x+w*box.left,y+h*box.top,x+w*box.right,y+h*box.bottom);
             tags[i].setEmpty();
-            outline(canvas,r,box.kind,crowded);
+            if(canvas!=null) outline(canvas,r,box.kind,crowded);
         }
         // Draw text last. Try a smaller label if neighbours leave too little space.
         paint.setStyle(Paint.Style.FILL);
@@ -39,6 +49,7 @@ final class VehicleOverlay {
             float tab=paint.measureText(number)+12*dp;
             boolean full=boxes[i].width()>=44*dp && place(i,count,tab+paint.measureText(score)+11*dp,x,y,w,h);
             if(!full && !place(i,count,tab,x,y,w,h)) continue;
+            if(canvas==null) continue;
             RectF tag=tags[i];
             if(full) {
                 paint.setColor(DARK);
@@ -65,7 +76,7 @@ final class VehicleOverlay {
     private void outline(Canvas canvas,RectF r,int kind,boolean crowded) {
         float size=Math.min(r.width(),r.height());
         paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth((crowded?2:3)*dp);paint.setColor(0xb0051d22);
+        paint.setStrokeWidth(outlineWidth(dp,crowded));paint.setColor(0xb0051d22);
         canvas.drawRect(r,paint);
         paint.setStrokeWidth((crowded?.85f:1.25f)*dp);paint.setColor(kind==Detector.PERSON_BOX?TURQUOISE:GREEN);
         canvas.drawRect(r,paint);
@@ -76,7 +87,7 @@ final class VehicleOverlay {
         corner(r.right,r.top,-len,len);
         corner(r.left,r.bottom,len,-len);
         corner(r.right,r.bottom,-len,-len);
-        paint.setStrokeWidth((crowded?2:3)*dp);
+        paint.setStrokeWidth(outlineWidth(dp,crowded));
         canvas.drawPath(corners,paint);
     }
 
