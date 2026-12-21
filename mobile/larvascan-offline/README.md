@@ -1,8 +1,58 @@
-# IJA Drones para controles DJI · 0.9.24
+# IJA Drones para controles DJI · 0.9.29
+
+## Relatos da IA no Agro
+
+O envio vem desligado. A análise continua no controle em **Ao vivo** e **Abrir vídeo**, mesmo sem internet. Vincule o controle antes de iniciar uma busca autorizada se quiser enviar os próximos achados. Os relatos guardam possíveis correspondências para conferência humana. A transmissão da tela depende de uma escolha separada do piloto a cada sessão.
+
+1. No IJA-System, abra **Agro → Operacional → Relatos da IA**. Em **Vincular drone**, informe uma identificação única, por exemplo **Mavic 3 · IJA 01**, e toque em **Gerar código**. Essa identificação é manual, sem vínculo com OS ou leitura automática do número de série. Se trocar a aeronave usada com o controle, confira o vínculo e refaça-o com o nome correto.
+2. Com internet, abra **Relatos** na tela inicial do APK. Confira o endereço HTTPS exibido no Agro e digite esse endereço e o código de uso único. Toque em **Vincular** em até dez minutos. A cor verde do botão **Relatos** indica que existe um vínculo salvo no controle.
+3. Escolha **Rostos → Buscar por foto** ou **Carros → Buscar placa**. Detecções comuns, leituras incompletas e resultados ambíguos ficam fora dos relatos. Uma possível correspondência de rosto em verde gera o recorte do rosto selecionado. Uma placa compatível gera o recorte da placa com os sete caracteres lidos.
+4. Abra **Relatos da IA** na mesma conta que vinculou o controle. Filtre por tipo ou situação, abra o recorte e confira o horário da captura, a origem e o recebimento. Marcar como revisado registra a conferência. A IA pode errar mesmo com duas leituras iguais.
+5. Em **Relatos** no controle, confira a fila, tente **Reenviar**, apague pendências ou desconecte. Desconectar apaga a fila do aparelho. Para bloquear o acesso no servidor, use **Revogar** no Agro. Quando o controle tentar enviar e receber a recusa do servidor, ele removerá o vínculo e as pendências. Um envio em andamento pode já ter chegado. Apague no Agro os relatos recebidos que quiser remover.
+
+O relato inclui o tipo, a origem, a hora de análise no controle, um identificador para evitar duplicidade, um JPEG com até 480 pixels no lado maior e a placa quando aplicável. Um vídeo importado recebe a hora da análise. O app mantém localmente a foto de referência e os dados usados na comparação. O relato exclui a tela completa, o vídeo, a posição GPS e a lista de registros locais. A prévia de tela, quando autorizada, pode mostrar esses dados se estiverem visíveis no controle. Durante a mesma busca, um novo relato exige uma pausa de pelo menos 12 segundos nas correspondências e um intervalo de pelo menos um minuto desde o relato anterior.
+
+### Tela do controle ao vivo
+
+Com o vínculo pronto, toque em **Ao vivo** no controle. A opção inicial é sempre **IA sem transmitir**. Selecione o que deseja para a sessão atual.
+
+| Opção | O que acontece |
+|---|---|
+| IA sem transmitir | O piloto vê a análise local e os relatos compatíveis continuam habilitados se o controle estiver vinculado. A tela fica fora da transmissão. |
+| IA + transmissão | O Agro pode acompanhar a tela com as marcações do modo selecionado. Os relatos continuam funcionando. |
+| Só transmitir | Mostra a tela sem iniciar os detectores ou criar relatos. |
+
+1. Para compartilhar, confira a identificação do drone e o endereço do Agro. Toque em **Transmitir ao Agro**, autorize a captura no Android e abra o **DJI Pilot 2**. O Android pode incluir outros aplicativos, mensagens, menus, miniaturas e notificações que apareçam na tela. Encerre antes de abrir conteúdo particular.
+2. Na conta do Agro que vinculou o drone, entre em **Operacional → Relatos da IA → Tela do controle**, escolha o drone e toque em **Assistir ao vivo**. Há opção de tela cheia. O navegador não consegue iniciar a captura no equipamento.
+3. Para sair do visor, toque em **Parar**. Ocultar a aba também fecha o visor. Enquanto a autorização do piloto estiver ativa, a mesma conta pode voltar a assistir. Para encerrar a autorização, volte ao IJA Drones ou toque na notificação de captura. Com IA ativa, a ação **Parar transmissão** da notificação, se disponível, mantém a análise local.
+
+A transmissão é uma prévia da tela compartilhada, sem áudio ou gravação de vídeo. O visor mostra a taxa de quadros realmente exibidos nos últimos três segundos. Em **Só transmitir**, a meta máxima é de 10 quadros por segundo. Em **IA + transmissão**, a meta é de até 8. O controle pode enviar imagens da tela entre as análises sem aumentar a frequência dos detectores. A imagem enviada tem até 640 pixels no lado maior. A resolução da IA e dos recortes de relatos permanece a mesma.
+
+Ao detectar demora na conexão ou na preparação dos JPEGs, o controle reduz a prévia para até 5 quadros por segundo com 544 pixels e depois para cerca de 3 com 480 pixels. Com economia de bateria ou aquecimento sinalizado pelo Android, a prévia também reduz o ritmo. A recuperação é gradual. O controle reutiliza a memória de imagem e ajusta o intervalo ao tamanho do último JPEG, com orçamento de 256 KiB/s para os quadros, além do tráfego do protocolo. A velocidade observada depende da câmera, do processamento e da rede. Use para acompanhamento, pois há atraso. As caixas são desenhadas em uma cópia do quadro analisado, mesmo se as sobreposições do sistema não aparecerem na captura. Os quadros intermediários podem aparecer sem marcações. Se uma detecção chegar depois de uma imagem mais recente, a prévia descarta a marcação atrasada. Uma tela estática também pode deixar de produzir novos quadros.
+
+O controle verifica periodicamente se há espectador. A demanda expira após quatro segundos sem consulta. O visor retira imagens sem atualização após quatro segundos e tenta retomar enquanto a aba estiver ativa. Se a conexão cair, os quadros do ao vivo são descartados. Apenas os relatos usam a fila offline.
+
+### Placa procurada
+
+Digite uma placa brasileira completa, por exemplo **ABC1234** ou **ABC1D23**. Escolha se o controle deve apitar. Incline a câmera para ver a frente ou a traseira. A vista vertical pode mostrar o carro inteiro e ocultar a placa.
+
+O primeiro acerto dá preferência ao mesmo carro na próxima leitura agendada. O aviso exige dois quadros diferentes com leitura exata em até 10 segundos. A busca processa um carro por vez, com intervalo mínimo de 1,4 segundo, e dispensa a classificação de marca e modelo. Pode perder placas distantes, borradas ou visíveis por um instante. Durante a busca, outras placas ficam fora de **Registros**. Para encerrar, use **Encerrar busca** ou troque de modo. A consulta ao Detran permanece desligada.
+
+### Operação sem rede
+
+A fila privada comporta 60 relatos e mantém cada pendência por até sete dias desde a captura. Se encher, o app preserva as pendências e informa em **Relatos** que o novo registro não foi salvo. A transferência roda em segundo plano. O Android agenda novas tentativas com conexão disponível. Depois de reiniciar o controle, abra o app para retomar. Ao receber a confirmação do Agro, o app remove a pendência.
+
+No Android 6 ou posterior, a fila e a credencial usam uma chave do Android Keystore. No Android 5, ficam apenas no armazenamento privado do app, sem essa criptografia. O backup do app está desativado. O Agro oculta os relatos ao completar sete dias da captura e agenda sua limpeza a cada 15 minutos. A exclusão manual remove o recorte e a placa, preservando um comprovante até a expiração para impedir que um reenvio restaure o conteúdo.
+
+### Ativação no servidor
+
+Publique a versão correspondente do IJA-System com HTTPS e migração Alembic `9b24f7d6a10c`. O `Procfile` já executa `flask --app app:create_app db upgrade` na inicialização. Confira o endereço público em `PUBLIC_BASE_URL`, as permissões de **Relatos da IA** em Agro (consulta para assistir e edição para vincular ou enviar) e o agendador de limpeza. Cada conta acessa somente os drones que vinculou e os relatos desses vínculos.
+
+A prévia utiliza o último JPEG em memória e descarta quadros vencidos. Direcione o controle e o navegador à mesma instância do servidor. Em Linux, use o `gunicorn.conf.py` do projeto com `/dev/shm` disponível em memória e gravável para compartilhar quadros entre os processos do mesmo servidor. Em desenvolvimento sem essa área compartilhada, execute em um único processo. A prévia não compartilha estado entre réplicas independentes.
 
 ## Rostos · teste com foto de referência
 
-Use o **IJA-Drones-0.9.24.apk** em área controlada, com participantes que autorizaram o teste. A referência vale para uma busca e fica apenas em memória. A comparação funciona offline.
+Use o **IJA-Drones-0.9.29.apk** em área controlada, com participantes que autorizaram o teste. A referência vale para uma busca e fica apenas em memória. A comparação funciona offline.
 
 1. Selecione **Rostos** (ou **Mais → Rostos**) e toque em **Buscar por foto → Escolher foto**. Use uma foto frontal nítida e bem iluminada de um único participante. O seletor aceita imagens locais de até 16 MiB. Em Android 5 e 6, use um arquivo já salvo na orientação correta.
 2. Escolha **Abrir vídeo** ou **Ao vivo**. Se abrir a fonte antes de escolher a foto, o app também oferece **Só detectar**. Na captura ao vivo, autorize as marcações, compartilhe a tela e depois escolha **Abrir DJI Pilot 2**. A análise ao vivo continua sem limite de tempo. Para parar, volte ao IJA Drones, toque na notificação ou encerre o compartilhamento.
@@ -14,7 +64,7 @@ Use o **IJA-Drones-0.9.24.apk** em área controlada, com participantes que autor
 
 O painel **Conferir** mostra à esquerda os três últimos alertas verdes, com o mais recente em cima. Cada miniatura vem da caixa escolhida no quadro analisado. A hora é local na captura ao vivo e indica a posição no vídeo em gravações. As miniaturas continuam visíveis quando a caixa verde some. Um novo alerta na mesma região em até quatro segundos mantém a miniatura, que pode ser atualizada se o rosto aparecer pelo menos 20% maior. Uma ocorrência nova substitui a mais antiga quando o painel está cheio. É possível ver a mesma pessoa em momentos diferentes.
 
-Ao vivo, o painel deixa os toques passarem para a câmera. A análise exclui a parte da tela coberta pelo painel, para que uma miniatura não gere um novo alerta. Mantenha os rostos no centro do enquadramento. Se o controle exibir as ações da notificação, use **Limpar rostos** para liberar a área sem parar a busca. Ao encerrar, o app apaga as miniaturas e descarta a referência. Os recortes ocupam até 121,5 KiB de pixels em memória, sem gravar imagens no armazenamento.
+Ao vivo, o painel deixa os toques passarem para a câmera. A análise exclui a parte da tela coberta pelo painel, para que uma miniatura não gere um novo alerta. Mantenha os rostos no centro do enquadramento. Se o controle exibir as ações da notificação, use **Limpar rostos** para liberar a área sem parar a busca. Ao encerrar, o app apaga as miniaturas e descarta a referência. As miniaturas do painel ocupam até 121,5 KiB de pixels em memória. Limpar o painel deixa intactos os relatos já enviados ou na fila.
 
 ### Verificação da foto
 
@@ -206,7 +256,7 @@ A interface usa a [logo da IJA Drones](../../app/static/img/logo_ija_drones.png)
 
 ## Edições de bancada
 
-APK de bancada para Android 5.0 ou posterior, ARM de 32 ou 64 bits. A versão com o sufixo **-OS** contém filmagens reais de serviço e é para uso interno. A detecção, o reconhecimento de placas e a comparação de veículos rodam localmente. O app não pede acesso à internet, câmera, localização ou microfone, não sincroniza com o servidor e não envia comandos ao drone.
+APK de bancada para Android 5.0 ou posterior, ARM de 32 ou 64 bits. A versão com o sufixo **-OS** contém filmagens reais de serviço e é para uso interno. A detecção, o reconhecimento de placas e a comparação de veículos rodam localmente. A rede é usada para vincular, sincronizar os relatos e transmitir a tela quando autorizado. O app dispensa permissões de câmera, localização e microfone e não envia comandos ao drone.
 
 ## Teste no monitor
 
@@ -445,7 +495,7 @@ Para repetir, use Java 17 e ONNX Runtime 1.20.0 para desktop. Compile `tests/Aer
 - Em **Abrir vídeo → Ver detecção**, toque em um carro ou no número para ampliar o recorte daquele quadro. Use **Anterior** e **Próximo** para percorrer os veículos. **Todos** volta à cena completa. O horário mostrado pertence ao quadro em revisão. A ampliação digital preserva a resolução disponível na amostra.
 - Para inspecionar uma área sem marcação, pause o vídeo e abra **Ver quadro** se o detector não encontrou carros ou **Ver detecção** se há carros marcados. Toque na área livre para ampliar 3×. Toque novamente ou use **Voltar** para retornar. O zoom manual não cria registros de veículos.
 - Em **Ao vivo**, a sobreposição deixa os toques passarem para o aplicativo da câmera. Se o controle permitir a sobreposição, o resultado da leitura aparece junto da miniatura de origem. Em vídeo gravado, a miniatura fica no rodapé. Ela pode mostrar um veículo que já saiu da cena. Uma placa legível permanece por até 5,5 segundos ou até outra placa substituí-la. Uma sugestão de modelo ou uma tentativa sem leitura tem duração de até 3,2 segundos.
-- Apenas o texto das leituras úteis fica em **Registros**. O recorte é temporário e permanece em memória. O APK continua sem permissão de internet e sem consulta externa de placas. O detector pode perder carros pequenos ou vistos de cima. Confirme a leitura na imagem.
+- Apenas o texto das leituras úteis fica em **Registros**. O recorte é temporário e permanece em memória. Esta versão histórica dispensava internet. A consulta externa de placas continua desligada. O detector pode perder carros pequenos ou vistos de cima. Confirme a leitura na imagem.
 
 ## Cadastro da frota · 0.9.6
 
@@ -469,7 +519,7 @@ Use **Carros → Abrir vídeo** ou **Carros → Ao vivo → Compartilhar tela**.
 - O detector Leve recebe até 125 mil pixels. A etapa de leitura usa um quadro local de até 1.280 pixels no lado maior. Um processo privado recebe apenas um recorte de até 175 mil pixels por vez, com intervalo mínimo de 1,4 s entre envios na mesma sessão. Com vários veículos, os recortes se alternam.
 - [Open Image Models](https://github.com/ankandrew/open-image-models) localiza a placa. O [Fast Plate OCR](https://github.com/ankandrew/fast-plate-ocr) sugere sete caracteres no formato brasileiro antigo ou Mercosul. A leitura exige largura de pelo menos 36 pixels, altura de 10 e verificação das pontuações. Uma foto de cima pode não mostrar a placa. **Placa IJA** significa que o texto lido coincidiu com o cadastro local. **Possível IJA** indica semelhança de aparência na ausência de uma leitura válida. Uma placa diferente bloqueia a associação visual.
 - **Toyota Hilux** vem do cadastro informado pela equipe. Para outros veículos, [ResNet50 Cars](https://huggingface.co/zededa/resnet50-cars) sugere uma das 196 categorias do Stanford Cars quando a pontuação é suficiente. O catálogo não cobre toda a frota brasileira. Modelos fora dele podem ser confundidos com outros.
-- **Carros → Registros** guarda até 60 sugestões de texto na área privada do app, com origem e horário. O app evita repetir a mesma placa por um minuto. Sem placa, agrupa sugestões iguais nesse intervalo. Isso não fornece contagem de veículos únicos. Toque em uma linha para corrigir ou apagar, ou em **Limpar tudo**. A captura e as imagens dos veículos não são gravadas pelo app.
+- **Carros → Registros** guarda até 60 sugestões de texto na área privada do app, com origem e horário. O app evita repetir a mesma placa por um minuto. Sem placa, agrupa sugestões iguais nesse intervalo. Isso não fornece contagem de veículos únicos. Toque em uma linha para corrigir ou apagar, ou em **Limpar tudo**. Os registros comuns guardam apenas texto. A busca por placa da 0.9.27 tem envio opcional separado.
 
 A edição interna 0.9.5 com OS usa `.local/empresa-095/frota.bin`, que contém o resumo criptográfico da placa com sal e oito vetores visuais de quatro fotos. As fotos e os dois MOV da Hilux ficam fora do APK. A compilação padrão exclui o perfil da frota e os vídeos internos. Para reproduzir a quantização, use ONNX Runtime 1.32.0 no ambiente de compilação. O Android continua com ONNX Runtime 1.20.0.
 
@@ -530,7 +580,7 @@ A seleção entre nove ajustes por modelo usou as marcações de validação e o
 
 ## Teste de bancada da versão 0.9.3
 
-O APK inclui os mesmos pesos YOLOX da versão 0.9.2. A mudança se concentra no processamento do modo Rápido. O código de revisão online do IJA em `app/modules/larvascan/openai_vision.py` exige uma chamada à API da OpenAI e permanece no servidor. O APK continua sem permissão de internet e sem chave da OpenAI.
+O APK inclui os mesmos pesos YOLOX da versão 0.9.2. A mudança se concentra no processamento do modo Rápido. O código de revisão online do IJA em `app/modules/larvascan/openai_vision.py` exige uma chamada à API da OpenAI e permanece no servidor. Essa versão histórica dispensava internet. O APK continua sem chave da OpenAI.
 
 O detector compara o contraste dentro da caixa com a vizinhança e rejeita possíveis reflexos. Com o limiar atual de 0,27, propostas entre 0,24 e 0,27 passam por verificações adicionais. Quando há registro confiável entre os quadros, a análise também exige evidência de movimento para essas propostas. As novas regiões sugeridas pelo movimento exigem uma segunda evidência do detector e a presença de um contorno na imagem atual. Os recortes ocupam parte da margem vazia do tensor de 640 × 640. O processo usa uma única execução da rede. Uma troca de vídeo, etapa ou posição invalida o histórico.
 
@@ -611,7 +661,7 @@ O player usa MediaPlayer e TextureView. O processo privado de análise só é in
 
 Em solo, toque em **Ao vivo → Compartilhar tela** e autorize o Android. O IJA Drones permanece aberto até receber a primeira imagem. Ao aparecer **Captura pronta**, escolha **Abrir DJI Pilot 2**, **Abrir DJI GO 4** ou **Trocar manualmente**. A autorização por si só não minimiza o app. Há 30 s para abrir a câmera. A imagem inicial do IJA Drones é descartada.
 
-A análise começa quando o IJA Drones passa para segundo plano após a escolha. O app não impõe limite de duração. A captura também para quando a tela apaga, o Android revoga a projeção ou o app é fechado. Em caso de pouca memória, mudança de orientação ou falha de captura, a análise pode ser interrompida. Caso a notificação ofereça a ação **Usar Larvas** ou **Usar Água**, é possível trocar a etapa nela. Volte ao IJA Drones ou toque no corpo da notificação para parar. A captura pode incluir toda a tela e notificações. O IJA Drones não detecta se você trocou o Pilot 2 por outro aplicativo. Encerre o compartilhamento antes de abrir dados particulares. As imagens não são gravadas pelo IJA Drones. A captura, a sobreposição e as notificações dependem do firmware e ainda exigem teste no CrystalSky. Não use o protótipo para pilotagem.
+A análise começa quando o IJA Drones passa para segundo plano após a escolha. O app não impõe limite de duração. A captura também para quando a tela apaga, o Android revoga a projeção ou o app é fechado. Em caso de pouca memória, mudança de orientação ou falha de captura, a análise pode ser interrompida. Caso a notificação ofereça a ação **Usar Larvas** ou **Usar Água**, é possível trocar a etapa nela. Volte ao IJA Drones ou toque no corpo da notificação para parar. A captura pode incluir toda a tela e notificações. O IJA Drones não detecta se você trocou o Pilot 2 por outro aplicativo. Encerre o compartilhamento antes de abrir dados particulares. A tela inteira pode aparecer no Agro quando o piloto autoriza a transmissão. O app não grava o vídeo. Com Relatos ativo, o app guarda e envia recortes de possíveis correspondências. A captura, a sobreposição e as notificações dependem do firmware e ainda exigem teste no CrystalSky. Não use o protótipo para pilotagem.
 
 ## Compilação e testes
 

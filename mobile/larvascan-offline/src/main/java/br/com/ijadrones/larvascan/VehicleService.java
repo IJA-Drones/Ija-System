@@ -43,7 +43,11 @@ public final class VehicleService extends Service {
             int w=crop.getWidth(),h=crop.getHeight();
             int[] rgb=new int[w*h];
             crop.getPixels(rgb,0,w,0,0,w,h);
-            VehicleVision.Result value=vision.analyze(rgb,w,h);
+            boolean plateOnly=request.getData().getBoolean("plateOnly");
+            VehicleVision.Result value=vision.analyze(rgb,w,h,plateOnly);
+            if(plateOnly && !value.plate.isEmpty())
+                b.putIntArray("plateArea",new int[]{value.plateX,value.plateY,
+                        value.plateX+value.plateWidth,value.plateY+value.plateHeight});
             b.putString("plate",value.plate);b.putString("model",value.model);
             b.putInt("company",value.company);
         } catch(Exception | LinkageError | OutOfMemoryError e) {

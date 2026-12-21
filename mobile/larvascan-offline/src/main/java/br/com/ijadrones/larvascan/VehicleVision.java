@@ -20,6 +20,7 @@ final class VehicleVision implements Closeable {
         String plate="",model="";
         float similarity,confidence;
         int company;
+        int plateX,plateY,plateWidth,plateHeight;
     }
     static String plate(String input) {
         String val=input.trim().replace("-","").replace(" ","").toUpperCase(Locale.ROOT);
@@ -141,7 +142,7 @@ final class VehicleVision implements Closeable {
         tensor.flip();
         return OnnxTensor.createTensor(env,tensor,new long[]{1,3,size,size});
     }
-    private String recognize(int[] data,int w,int h) throws Exception {
+    private String recognize(int[] data,int w,int h,Result out) throws Exception {
         if(w<68 || h<40) return "";
         if(locate==null) locate=open("placa.onnx");
         float scale=256f/Math.max(w,h);
@@ -179,14 +180,22 @@ final class VehicleVision implements Closeable {
         letters.flip();
         try(OnnxTensor pixels=OnnxTensor.createTensor(env,letters,new long[]{1,64,128,3},OnnxJavaType.UINT8);
             OrtSession.Result result=read.run(Collections.singletonMap("input",pixels))) {
-            return readText(((OnnxTensor)result.get(0)).getFloatBuffer());
+            String text=readText(((OnnxTensor)result.get(0)).getFloatBuffer());
+            if(!text.isEmpty()) {
+                out.plateX=left;out.plateY=top;out.plateWidth=width;out.plateHeight=height;
+            }
+            return text;
         }
     }
     Result analyze(int[] data,int w,int h) throws Exception {
+        return analyze(data,w,h,false);
+    }
+    Result analyze(int[] data,int w,int h,boolean plateOnly) throws Exception {
         if(w<=0 || h<=0 || (long)w*h>data.length) throw new IllegalArgumentException();
         Result out=new Result();
-        out.plate=recognize(data,w,h);
+        out.plate=recognize(data,w,h,out);
         if(out.plate==null) return new Result();
+        if(plateOnly) return out;
         out.model=companyModel(out.plate);
         if(!out.model.isEmpty()) {out.company=MATCH;return out;}
         if(make==null) make=open("marca.onnx");

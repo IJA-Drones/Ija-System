@@ -75,6 +75,8 @@ public class ScreenTest {
                 lookup(top,name).performClick();
                 layoutAt(top,w,h);
                 for(String text:modes) assertFits(text,lookup(top,text),w,h);
+                assertFits("Relatos",lookup(top,"Relatos"),w,h);
+                if(name.equals("Carros")) assertFits("Buscar placa",lookup(top,"Buscar placa"),w,h);
                 assertFits("Ao vivo",lookup(top,"Ao vivo"),w,h);
                 assertFits("Abrir vídeo",lookup(top,"Abrir vídeo"),w,h);
             }

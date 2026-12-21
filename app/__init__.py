@@ -7,6 +7,7 @@ from flask_login import current_user
 from flask_talisman import Talisman
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import lazyload
 from whitenoise import WhiteNoise
 
 from app.extensions import db, login_manager, migrate
@@ -50,7 +51,8 @@ def create_app():
 
         @app.before_request
         def refresh_css_bundle():
-            build_css_bundle_if_stale()
+            if request.endpoint not in {"main.agro_ia_ao_vivo", "main.mobile_agro_ao_vivo"}:
+                build_css_bundle_if_stale()
 
     db.init_app(app)
     migrate.init_app(app, db)
@@ -117,6 +119,9 @@ def create_app():
     @login_manager.user_loader
     def load_user(user_id):
         try:
+            if request.endpoint == "main.agro_ia_ao_vivo":
+                # Live polling needs the account and permissions, not its whole related graph.
+                return db.session.get(Usuario, int(user_id), options=[lazyload("*")])
             return Usuario.query.get(int(user_id))
         except SQLAlchemyError:
             app.logger.exception("Falha ao carregar usuario autenticado (banco indisponivel).")
@@ -124,7 +129,9 @@ def create_app():
 
     @app.before_request
     def update_user_presence():
-        if request.blueprint == "session_security":
+        if request.blueprint == "session_security" or request.endpoint in {
+            "main.agro_ia_ao_vivo", "main.mobile_agro_ao_vivo"
+        }:
             return
         if not getattr(current_user, "is_authenticated", False):
             return

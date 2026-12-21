@@ -1,0 +1,196 @@
+{% macro csrf() -%}
+  <input type="hidden" name="_csrf_token" value="{{ csrf_token(required=True) }}">
+{%- endmacro %}
+{% macro hora(data) -%}
+  <time datetime="{{ data.isoformat() }}">{{ data.strftime('%d/%m/%Y às %H:%M') }}</time>
+{%- endmacro %}
+{% macro acao(url, texto, classe, operacao='') %}
+  <form method="post" action="{{ url }}" data-ti-allowed="{{ 'true' if central_ti_url_allowed is not defined or central_ti_url_allowed(url, 'POST') else 'false' }}"{% if operacao %} class="form-no-loading" data-confirmar="{{ operacao }}"{% endif %}>
+    {{ csrf() }}
+    <button class="ri-acao {{ classe }}" type="submit">{{ texto }}</button>
+  </form>
+{% endmacro %}
+<div class="ri-paineis" data-conta="{{ current_user.get_id() }}">
+  <section class="ri-painel ri-live" id="ri-live" aria-labelledby="ri-live-titulo" {% if not pode_assistir %}hidden{% endif %}>
+    <div class="ri-live-barra">
+      <div>
+        <h2 id="ri-live-titulo"><i class="bi bi-display" aria-hidden="true"></i> Tela do controle</h2>
+        <p>O piloto autoriza a transmissão no app a cada sessão.</p>
+      </div>
+      <div class="ri-live-acoes">
+        <select id="ri-drone" aria-label="Drone" {% if not controles or not pode_assistir %}hidden{% endif %}>
+          {% if pode_assistir %}
+            {% for drone in controles %}
+              <option value="{{ url_for('main.agro_ia_ao_vivo', controle_id=drone.id) }}">{{ drone.nome }}</option>
+            {% endfor %}
+          {% endif %}
+        </select>
+        <button class="ri-acao ri-primaria" type="button" id="ri-assistir" {% if not controles %}disabled{% endif %}>
+          <i class="bi bi-play-fill" aria-hidden="true"></i> Assistir ao vivo
+        </button>
+      </div>
+    </div>
+    <div class="ri-visor" hidden>
+      <div class="ri-video">
+        <canvas aria-label="Prévia ao vivo da tela do controle" hidden></canvas>
+        <div class="ri-espera">
+          <i class="bi bi-broadcast" aria-hidden="true"></i>
+          <strong id="ri-espera-texto"></strong>
+          <span>Confira a conexão e a autorização no controle.</span>
+        </div>
+      </div>
+      <div class="ri-visor-barra">
+        <span id="ri-live-estado" role="status"></span>
+        <strong id="ri-live-nome"></strong>
+        <span id="ri-fps" title="Quadros exibidos por segundo nos últimos 3 segundos"></span>
+        <button type="button" id="ri-parar"><i class="bi bi-stop-fill" aria-hidden="true"></i> Parar</button>
+        <button type="button" id="ri-ampliar" aria-label="Tela cheia" title="Tela cheia"><i class="bi bi-fullscreen" aria-hidden="true"></i></button>
+      </div>
+    </div>
+  </section>
+  <section id="ri-caixa" class="ri-painel" aria-label="Relatos recebidos"
+    data-versao="{{ total }}-{{ pendentes }}-{{ pode_revisar }}-{{ pode_apagar }}-{{ controles|length }}{% for r in relatos %}-{{ r.id }}.{{ r.status }}{% endfor %}">
+    <div class="ri-filtros">
+      <nav class="ri-abas" aria-label="Filtrar por situação">
+        {% for valor, nome in [('', 'Todos'), ('pendente', 'Pendentes'), ('revisado', 'Revisados')] %}
+          <a href="{{ url_for('main.agro_relatos_ia', tipo=tipo, status=valor) }}" data-ti-allowed="true"
+             {% if status == valor %}aria-current="page"{% endif %}>{{ nome }}</a>
+        {% endfor %}
+      </nav>
+      <form action="{{ url_for('main.agro_relatos_ia') }}" method="get" data-ti-allowed="true">
+        <input type="hidden" name="status" value="{{ status }}">
+        <select name="tipo" id="ri-tipo" aria-label="Filtrar por tipo de relato">
+          {% for valor, nome in [('', 'Todos os tipos'), ('rosto', 'Rostos'), ('placa', 'Placas')] %}
+            <option value="{{ valor }}"{% if tipo == valor %} selected{% endif %}>{{ nome }}</option>
+          {% endfor %}
+        </select>
+        <noscript><button class="ri-acao" type="submit">Filtrar</button></noscript>
+      </form>
+    </div>
+    <div class="ri-contagem">
+      <span>{{ total }} {{ 'relato' if total == 1 else 'relatos' }}</span>
+      <span>{{ pendentes }} {{ 'pendente' if pendentes == 1 else 'pendentes' }} na conta</span>
+    </div>
+    {% for r in relatos %}
+      {% set titulo = 'Placa ' ~ r.placa if r.tipo == 'placa' else 'Rosto' %}
+      {% set origem = 'Captura ao vivo' if r.origem == 'ao_vivo' else 'Vídeo gravado' %}
+      {% set situacao = 'Pendente' if r.status == 'pendente' else 'Revisado' %}
+      {% set id = 'ri-relato-' ~ loop.index %}
+      {% set imagem = url_for('main.agro_ia_imagem', relato_id=r.id) %}
+      <a class="ri-linha" href="{{ imagem }}" data-ti-allowed="true" data-abrir="{{ id }}" aria-haspopup="dialog">
+        <span class="ri-miniatura"><img src="{{ imagem }}" alt="Recorte de {{ r.tipo }}" loading="lazy"></span>
+        <span class="ri-descricao">
+          <strong>{{ titulo }}</strong>
+          <span>{{ r.controle }} · {{ origem }}</span>
+          {{ hora(r.capturado_em) }}
+        </span>
+        <span class="ri-estado ri-{{ r.status }}">{{ situacao }}</span>
+        <span class="ri-abrir"><span>{{ 'Revisar' if r.status == 'pendente' and pode_revisar else 'Ver relato' }}</span> <i class="bi bi-chevron-right" aria-hidden="true"></i></span>
+      </a>
+      <dialog class="ri-dialogo" id="{{ id }}" aria-labelledby="{{ id }}-titulo">
+        <header>
+          <span class="ri-estado ri-{{ r.status }}">{{ situacao }}</span>
+          <button class="ri-fechar" data-fechar type="button" aria-label="Fechar relato" autofocus><i class="bi bi-x-lg" aria-hidden="true"></i></button>
+        </header>
+        <h2 id="{{ id }}-titulo">{{ titulo }}</h2>
+        <p>{% if r.tipo == 'placa' %}Confira cada caractere da placa. A leitura pode conter erros.{% else %}A semelhança com a foto de referência não confirma a identidade. Confira o recorte.{% endif %}</p>
+        <div class="ri-ampliacao"><img alt="Recorte de {{ r.tipo }} enviado pelo controle"></div>
+        <dl>
+          <dt>Drone</dt><dd>{{ r.controle }}</dd>
+          <dt>Origem</dt><dd>{{ origem }}</dd>
+          <dt>Captura</dt><dd>{{ hora(r.capturado_em) }}</dd>
+          <dt>Recebimento</dt><dd>{{ hora(r.recebido_em) }}</dd>
+        </dl>
+        <div class="ri-acoes">
+          {% if pode_apagar %}
+            {{ acao(url_for('main.agro_ia_apagar', relato_id=r.id, tipo=tipo, status=status, pagina=pagina), 'Apagar', 'ri-perigo', 'apagar') }}
+          {% endif %}
+          {% if pode_revisar and r.status == 'pendente' %}
+            {{ acao(url_for('main.agro_ia_revisar', relato_id=r.id, tipo=tipo, status=status, pagina=pagina), 'Marcar como revisado', 'ri-primaria') }}
+          {% endif %}
+        </div>
+      </dialog>
+    {% else %}
+      <div class="ri-vazio">
+        <i class="bi bi-inbox" aria-hidden="true"></i>
+        {% if tipo or status or pagina > 1 %}
+          <h2>Nenhum relato nesta seleção</h2>
+          <a href="{{ url_for('main.agro_relatos_ia') }}" class="ri-acao" data-ti-allowed="true">Ver todos os relatos</a>
+        {% else %}
+          <h2>Aguardando o primeiro relato</h2>
+          <p>
+            {% if controles %}
+              No app, abra <strong>Rostos → Buscar por foto</strong> ou <strong>Carros → Buscar placa</strong>.
+            {% elif pode_vincular %}
+              Vincule um drone e inicie uma busca no app.
+            {% else %}
+              Ainda não há drones vinculados a esta conta.
+            {% endif %}
+            Se estiver sem conexão, o controle enviará os relatos quando a internet voltar.
+          </p>
+        {% endif %}
+      </div>
+    {% endfor %}
+    {% if paginas > 1 %}
+      <nav class="ri-paginas" aria-label="Páginas de relatos">
+        {% if pagina > 1 %}
+          <a href="{{ url_for('main.agro_relatos_ia', tipo=tipo, status=status, pagina=pagina-1) }}" class="ri-acao" data-ti-allowed="true">Anterior</a>
+        {% endif %}
+        <span>Página {{ pagina }} de {{ paginas }}</span>
+        {% if pagina < paginas %}
+          <a href="{{ url_for('main.agro_relatos_ia', tipo=tipo, status=status, pagina=pagina+1) }}" class="ri-acao" data-ti-allowed="true">Próxima</a>
+        {% endif %}
+      </nav>
+    {% endif %}
+    <footer class="ri-retencao">
+      <i class="bi bi-shield-lock" aria-hidden="true"></i>
+      <span>Recortes privados por até 7 dias. Horários de Brasília.</span>
+    </footer>
+  </section>
+
+  <aside id="ri-vinculos" class="ri-lateral" aria-label="Drones vinculados">
+    {% if pode_vincular %}
+      <section id="ri-par" class="ri-painel">
+        <h2><i class="bi bi-link-45deg" aria-hidden="true"></i> Vincular drone</h2>
+        {% if codigo %}
+          <div id="ri-codigo" data-controle="{{ codigo_controle_id }}" data-expira="{{ codigo_expira_em.isoformat() }}">
+            <p>No controle do drone <strong>{{ nome_controle }}</strong>, abra <strong>Relatos</strong> no app IJA Drones e informe os dados abaixo.</p>
+            <div class="ri-credencial">
+              <span>Endereço HTTPS do sistema</span>
+              <strong>{{ servidor }}</strong>
+              <span>Código do Agro · uso único</span>
+              <code>{{ codigo[:4] }} {{ codigo[4:8] }} {{ codigo[8:] }}</code>
+              <small>Válido até {{ codigo_expira_em.strftime('%H:%M') }} (Brasília)</small>
+            </div>
+            <p>Toque em <strong>Vincular</strong> no controle. O código fica visível apenas nesta tela.</p>
+          </div>
+        {% else %}
+          <p>Identifique o drone e use o código no app IJA Drones do controle.</p>
+          {% set url = url_for('main.agro_ia_controle', tipo=tipo, status=status, pagina=pagina) %}
+          <form method="post" action="{{ url }}" data-ti-allowed="{{ 'true' if central_ti_url_allowed is not defined or central_ti_url_allowed(url, 'POST') else 'false' }}">
+            {{ csrf() }}
+            <label for="ri-nome">Identificação do drone</label>
+            <input type="text" id="ri-nome" name="nome" placeholder="Ex. Mavic 3 · IJA 01" required maxlength="50" pattern=".*\S.*" autocomplete="off">
+            <button class="ri-acao ri-primaria" type="submit">Gerar código</button>
+          </form>
+        {% endif %}
+      </section>
+    {% endif %}
+    <section class="ri-painel" id="ri-controles" data-versao="{{ pode_vincular }}-{{ controles|map(attribute='id')|join(',') }}">
+      <h2><i class="bi bi-broadcast-pin" aria-hidden="true"></i> Drones vinculados</h2>
+      {% for controle in controles %}
+        <div class="ri-dispositivo" data-vinculo="{{ controle.id }}">
+          <span>
+            <strong>{{ controle.nome }}</strong>
+            <small>Desde {{ controle.vinculado_em.strftime('%d/%m/%Y') }}</small>
+          </span>
+          {% if pode_vincular %}
+            {{ acao(url_for('main.agro_ia_revogar', controle_id=controle.id, tipo=tipo, status=status, pagina=pagina), 'Revogar', 'ri-perigo', 'revogar') }}
+          {% endif %}
+        </div>
+      {% else %}
+        <p>Nenhum drone vinculado à sua conta.</p>
+      {% endfor %}
+    </section>
+  </aside>
+</div>

@@ -23,7 +23,7 @@ ANDROID = SDK / "platforms/android-35/android.jar"
 OUT = Path(os.getenv("LS_OUTPUT", ROOT / "build"))
 OUT.mkdir(exist_ok=True,parents=True)
 WITH_OS = os.getenv("LS_OS_CLIPS") == "1"
-DEST = OUT / ("IJA-Drones-DJI-0.9.24-OS.apk" if WITH_OS else "IJA-Drones-DJI-0.9.24.apk")
+DEST = OUT / ("IJA-Drones-DJI-0.9.29-OS.apk" if WITH_OS else "IJA-Drones-DJI-0.9.29.apk")
 # Allow only the three reviewed, short, silent excerpts in the explicit bench variant.
 CLIPS = {
     "os-5237.mp4": "3dfef8b8e4c6d8adfbbe164e6fc016d1bf2a6312a3035e81aab52511ea772c78",
@@ -226,7 +226,8 @@ def build(tmp):
             expected=larvae if name=="larvas" else (MODELS/"versoes"/active[key]/(model+".onnx")).read_bytes()
             assert apk.read("assets/"+name+".onnx")==expected
     permissions=subprocess.check_output([BT/"aapt","dump","permissions",DEST],text=True)
-    assert not any(word in permissions for word in ["INTERNET","RECORD_AUDIO","CAMERA","LOCATION","READ_EXTERNAL_STORAGE"])
+    assert all("android.permission." + p in permissions for p in ("INTERNET", "ACCESS_NETWORK_STATE"))
+    assert not any(word in permissions for word in ["RECORD_AUDIO","CAMERA","LOCATION","READ_EXTERNAL_STORAGE"])
     print(permissions)
     print(DEST, hashlib.sha256(DEST.read_bytes()).hexdigest())
 

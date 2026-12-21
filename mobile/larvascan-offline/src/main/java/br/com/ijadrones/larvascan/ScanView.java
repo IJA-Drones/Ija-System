@@ -12,7 +12,7 @@ final class ScanView extends View {
     private final boolean overlay;
     private Bitmap frame;
     private FrameAnalyzer.Result result;
-    private String badge;
+    private String badge,streamStatus;
     private VehicleOverlay numbered;
     private VehicleClient.Reading reading;
     private FaceHistory history;
@@ -26,9 +26,13 @@ final class ScanView extends View {
     private static final int[] COLORS={0xff57d7ff,0xffffcb63,0xffff8585,VehicleOverlay.TURQUOISE,0xffffcd68,0xffb4f966};
 
     ScanView(Context context,boolean overlay) {
+        this(context,overlay,context.getResources().getDisplayMetrics().density);
+    }
+
+    ScanView(Context context,boolean overlay,float density) {
         super(context);
         this.overlay=overlay;
-        unit=getResources().getDisplayMetrics().density;
+        unit=density;
         ink.setTypeface(Typeface.DEFAULT_BOLD);
         if(!overlay) setBackgroundColor(0xff06141b);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -36,6 +40,11 @@ final class ScanView extends View {
 
     void show(Bitmap b, FrameAnalyzer.Result r, String status) {
         frame=b;result=r;badge=status;zoom=null;focusedPerson=null;invalidate();
+    }
+
+    void streaming(String status) {
+        streamStatus=status;
+        invalidate();
     }
 
     void reading(VehicleClient.Reading value) {
@@ -133,6 +142,12 @@ final class ScanView extends View {
     }
 
     @Override protected void onDraw(Canvas c) {
+        drawScan(c);
+        // Always visible to the pilot, including the gaps between analysis frames.
+        if(overlay && streamStatus!=null) tag(c,"● "+streamStatus,getWidth(),5*unit,0xffffa799);
+    }
+
+    private void drawScan(Canvas c) {
         float x=0,y=0,w=getWidth(),h=getHeight();
         boolean boxes=result!=null && (result.stage==Detector.CARS || result.stage==Detector.PEOPLE);
         if(boxes && numbered==null) numbered=new VehicleOverlay(unit);

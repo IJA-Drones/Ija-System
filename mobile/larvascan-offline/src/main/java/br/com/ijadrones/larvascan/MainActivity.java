@@ -17,6 +17,11 @@ public final class MainActivity extends Activity {
     private static final int VIDEO=11, LIVE=12, OVERLAY_SETTINGS=14;
     private final FaceSetup faceSetup=new FaceSetup(this);
     private FaceSearch faceSearch;
+    private MatchReport faceReports=new MatchReport();
+    private PlateSearch plateSearch;
+    private boolean plateSound;
+    private long sentSerial;
+    private Button reports,plateButton;
     private boolean pickingSource;
     private static final long FAST_GAP=100, DETAIL_GAP=700;
     private boolean fast=true,framePending,aerial=true;
@@ -61,11 +66,14 @@ public final class MainActivity extends Activity {
         if(item==null) vehicleThumb.setImageDrawable(null);
         else vehicleThumb.setImageBitmap(item.crop);
         vehicleThumb.setVisibility(item==null?View.GONE:View.VISIBLE);
-        if(item!=null) showReading(item);
+        if(item!=null) {
+            if(item.target && plateSound) alert.beep();
+            showReading(item);
+        }
         else message(text.isEmpty()?carCount:text);
     }
     private void showReading(VehicleClient.Reading item) {
-        message(item.title()+"\nRecorte · "+item.source+"    /    "+carCount);
+        message(item.title()+(item.target?" · Confira a leitura":"")+"\nRecorte · "+item.source+"    /    "+carCount);
     }
     private void resetReviewPosition() {
         if(!Detector.nano(mode) && faceSearch==null) return;
@@ -123,6 +131,8 @@ public final class MainActivity extends Activity {
     private AlertDialog livePanel;
     private boolean switching,away;
     private int liveSession;
+    private LiveSetup.Grant pendingGrant;
+    private boolean previewOnly;
     private final Runnable liveTimeout=()->stopLive("T01 · O monitor não respondeu à solicitação de captura.");
 
     @Override protected void onCreate(Bundle state) {
@@ -147,7 +157,16 @@ public final class MainActivity extends Activity {
             message("Última sessão interrompida em "+previous+". A IA começa desligada.");
             mark(null);
         }
+        ReportSync.kick(this,this::updateReportButton);
         handleOpen(getIntent());
+    }
+
+    private void updateReportButton() {
+        if(isFinishing() || isDestroyed() || reports==null) return;
+        boolean linked=ReportSync.linked(this);
+        reports.setTextColor(linked?MINT:INK);
+        reports.setContentDescription(linked?"Relatos · controle vinculado ao Agro":"Relatos · vincular ao Agro");
+        if(!tight) icon(reports,R.drawable.ic_reports,18,false);
     }
 
     private void buildHeader() {
@@ -179,6 +198,9 @@ public final class MainActivity extends Activity {
         local.setCompoundDrawablePadding(dp(7));
         local.setPadding(0,0,dp(12),0);
         header.addView(local);
+        reports=button("Relatos",false,v->ReportSync.show(this,this::updateReportButton));
+        updateReportButton();
+        header.addView(reports,gap());
         strategy=button("Rápido",false,v->{
             if(Detector.nano(mode)) {
                 if(mode==Detector.PEOPLE) {
@@ -229,10 +251,19 @@ public final class MainActivity extends Activity {
         });
 
         header.addView(filter,gap());
+        plateButton=button("Buscar placa",false,v->{
+            pause();
+            if(plateSearch!=null) {
+                endPlateSearch();
+                select(Detector.CARS);
+                message("Busca encerrada. Placa removida.");
+            } else PlateSetup.show(this,sound,this::startPlateSearch);
+        });
+        header.addView(plateButton,gap());
         choose=button("Outro vídeo",false,v->chooseSource(()->{if(hasClips) pickClip();else pickVideo();}));
         header.addView(choose,gap());
         if(!tight) icon(choose,R.drawable.ic_folder,18,false);
-        for(Button b:new Button[]{strategy,soundButton,filter,choose}) {
+        for(Button b:new Button[]{reports,strategy,soundButton,filter,plateButton,choose}) {
             b.setTextSize(tight?12:14);
             b.setPadding(dp(tight?7:13),0,dp(tight?7:13),0);
         }
@@ -387,7 +418,9 @@ public final class MainActivity extends Activity {
         int player=show?View.VISIBLE:View.GONE;
         header.setLayoutParams(full(tight?50:show?52:68));
         brand.setVisibility(home);
-        local.setVisibility(tight?View.GONE:home);
+        reports.setVisibility(home);
+        if(!show) updateReportButton();
+        local.setVisibility(tight || mode==Detector.CARS?View.GONE:home);
         welcome.setVisibility(home);
         version.setVisibility(home);
         current.setVisibility(player);
@@ -489,7 +522,7 @@ public final class MainActivity extends Activity {
                 new AlertDialog.Builder(this).setMessage(status.getText()).setPositiveButton("Fechar",null).show();
         });
         foot.addView(status,weight(tight?35:42));
-        version=text("v0.9.24",tight?11:12,MUTED,false);
+        version=text("v0.9.29",tight?11:12,MUTED,false);
         version.setPadding(dp(8),0,0,0);
         foot.addView(version);
         review=button("Ver detecção",true,v->reviewFrame());
@@ -586,6 +619,11 @@ public final class MainActivity extends Activity {
                         "Use em imagens mais próximas para reduzir o processamento.";
                 break;
             case Detector.CARS:
+                if(plateSearch!=null) {
+                    title.setText("Placa "+plateSearch.target);
+                    guide="Mantenha a placa legível para confirmar em dois quadros.";
+                    break;
+                }
                 guide=useAerial()?"Localize veículos vistos de cima. Pause o vídeo para ampliar.":
                         "Analise veículos mais próximos com menor uso de processamento.";
                 break;
@@ -607,6 +645,7 @@ public final class MainActivity extends Activity {
         }
         pause();
         faceSetup.offer(search->{
+            faceReports=new MatchReport();
             faceSearch=search;
             updateFaceControls();
             open.run();
@@ -621,10 +660,27 @@ public final class MainActivity extends Activity {
     private void startSearch(FaceSearch search) {
         invalidateAnalysis();
         releaseAnalyzer();
+        faceReports=new MatchReport();
         faceSearch=search;
         select(Detector.FACES);
         if(ready && !enabled) beginAnalysis();
         if(!inPlayer) message("Rosto verificado em duas resoluções. Escolha Ao vivo ou Abrir vídeo.");
+    }
+    private void startPlateSearch(PlateSearch search,boolean beep) {
+        plateSearch=search;
+        plateSound=beep;
+        select(Detector.CARS);
+        if(ready && !enabled) beginAnalysis();
+        if(!inPlayer) message("Busca por placa ativa. Escolha Ao vivo ou Abrir vídeo.");
+    }
+    private void endPlateSearch() {
+        if(plateSearch==null) return;
+        releaseVehicles();
+        plateSearch=null;
+        alert.close();
+        plateButton.setText("Buscar placa");
+        paint(plateButton,false);
+        updateGuide();
     }
     private void endSearch() {
         if(faceSearch==null) return;
@@ -645,11 +701,17 @@ public final class MainActivity extends Activity {
     }
     private void select(int chosen) {
         if(chosen!=Detector.FACES) endSearch();
+        if(chosen!=Detector.CARS) endPlateSearch();
         if(mode!=chosen) alert.close();
         clearDetection();
         releaseVehicles();
         if(client!=null && client.backup() && (Detector.nano(mode) || Detector.nano(chosen))) releaseAnalyzer();
         mode=chosen;averageLatency=0;
+        local.setVisibility(tight || inPlayer || mode==Detector.CARS?View.GONE:View.VISIBLE);
+        plateButton.setVisibility(mode==Detector.CARS?View.VISIBLE:View.GONE);
+        plateButton.setText(plateSearch==null?"Buscar placa":"Encerrar busca");
+        paint(plateButton,plateSearch!=null);
+        if(!tight) icon(plateButton,R.drawable.ic_target,18,false);
         updateStrategy();
         soundButton.setVisibility(mode==Detector.LARVAE?View.VISIBLE:View.GONE);
         for(int i=0;i<stages.length;i++) if(stages[i]!=null) stages[i].setSelected(i==mode);
@@ -713,35 +775,45 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void overlayPermission() {
+        try {
+            Intent settings=new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName()));
+            startActivityForResult(settings,OVERLAY_SETTINGS);
+            pickingSource=true;
+        } catch(ActivityNotFoundException e) {message("Sobreposição indisponível. Consulte a notificação.");}
+    }
+
     private void liveDialog() {
         pause();
+        pendingGrant=null;
+        boolean needsOverlay=Build.VERSION.SDK_INT>=23 && !Settings.canDrawOverlays(this);
+        ReportQueue.Device device=ReportSync.linkedDevice();
+        if(device!=null) {
+            String analysis="IA · "+Detector.TITLES[mode]+".";
+            if(faceSearch!=null || plateSearch!=null) analysis+=" Recortes compatíveis seguem para o Agro.";
+            new LiveSetup(this,device,analysis,needsOverlay?this::overlayPermission:null,this::askConsent);
+            return;
+        }
         AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("Análise ao vivo")
             .setMessage("Após autorizar, aguarde a captura e escolha o aplicativo da câmera.\n\n"
-                +"O Android pode compartilhar a tela inteira, inclusive notificações. As imagens não são gravadas nem enviadas.\n\n"
+                +"O Android pode compartilhar a tela inteira, inclusive notificações. A análise é local. Para transmitir ao Agro, vincule o drone em Relatos.\n\n"
                 +(faceSearch!=null?"Com as marcações ativas, confira os três últimos alertas à esquerda. As miniaturas ficam na memória até você limpar ou encerrar.\n\n":"")
-                +(mode==Detector.CARS?"Em Carros, até 60 anotações de texto ficam no controle. Confira ou apague em Registros.\n\n":"")
+                +(plateSearch!=null?"Busca por placa. Confira o recorte após o aviso.\n\n":mode==Detector.CARS?"Em Carros, até 60 anotações de texto ficam no controle. Confira ou apague em Registros.\n\n":"")
                 +"Sem limite de tempo. Para parar, volte ao IJA Drones ou toque na notificação.")
-            .setNegativeButton("Cancelar",null).setPositiveButton("Compartilhar tela",(d,b)->askConsent());
-        if(Build.VERSION.SDK_INT>=23 && !Settings.canDrawOverlays(this)) {
-            dialog.setNeutralButton("Permitir marcações",(d,b)->{
-                try {
-                    Intent settings=new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName()));
-                    startActivityForResult(settings,OVERLAY_SETTINGS);
-                    pickingSource=true;
-                }
-                catch(ActivityNotFoundException e) {message("Sobreposição indisponível. Consulte a notificação.");}
-            });
-        }
+            .setNegativeButton("Cancelar",null).setPositiveButton("Compartilhar tela",(d,b)->askConsent(null));
+        if(needsOverlay) dialog.setNeutralButton("Permitir marcações",(d,b)->overlayPermission());
         dialog.show();
     }
 
-    private void askConsent() {
+    private void askConsent(LiveSetup.Grant grant) {
         try {
             MediaProjectionManager mgr=(MediaProjectionManager)getSystemService(MEDIA_PROJECTION_SERVICE);
             if(mgr==null) {message("Este Android não oferece compartilhamento de tela.");return;}
+            pendingGrant=grant;
             startActivityForResult(mgr.createScreenCaptureIntent(),LIVE);
             pickingSource=true;
         } catch(RuntimeException e) {
+            pendingGrant=null;
             message("O firmware não permite compartilhar a tela. Teste um vídeo gravado.");
         }
     }
@@ -758,6 +830,7 @@ public final class MainActivity extends Activity {
             return;
         }
         if(code!=RESULT_OK || data==null) {
+            if(request==LIVE) pendingGrant=null;
             message("Ação cancelada. Nenhuma captura iniciada.");return;
         }
         if(request==VIDEO && data.getData()!=null) load(data.getData());
@@ -765,7 +838,12 @@ public final class MainActivity extends Activity {
     }
 
     private void beginLive(Intent consent) {
+        LiveSetup.Grant grant=pendingGrant;
+        pendingGrant=null;
         if(livePanel!=null || isFinishing() || isDestroyed()) return;
+        if(grant!=null && !grant.valid()) {message("Vínculo alterado. Confira o drone em Relatos.");return;}
+        previewOnly=grant!=null && grant.only;
+        if(previewOnly) {endSearch();endPlateSearch();}
         resetPlayback();
         LiveService.cameraRequested=false;
         LiveService.lastReport=null;
@@ -788,7 +866,13 @@ public final class MainActivity extends Activity {
         Intent live=new Intent(this,LiveService.class).putExtra("consent",consent)
             .putExtra("mode",mode).putExtra("aerial",useAerial()).putExtra("fast",Detector.nano(mode) || fast)
             .putExtra("vertical",useVertical())
-            .putExtra("waterFilter",waterFilter).putExtra("reply",reply).putExtra("sound",sound);
+            .putExtra("waterFilter",waterFilter).putExtra("reply",reply).putExtra("sound",plateSearch==null?sound:plateSound);
+        if(grant!=null) {
+            Bundle authorization=new Bundle();
+            authorization.putBinder(LiveSetup.GRANT,grant);
+            live.putExtras(authorization);
+        }
+        if(plateSearch!=null) live.putExtra(PlateSearch.EXTRA,plateSearch.target);
         if(faceSearch!=null) {
             Bundle sessionData=new Bundle();
             sessionData.putBinder(FaceSearch.SESSION,faceSearch);
@@ -812,7 +896,8 @@ public final class MainActivity extends Activity {
     }
     private void chooseCamera(String title) {
         switching=false;
-        message("Imagem recebida. A IA começa quando você abrir a câmera.");
+        message(previewOnly?"Escolha o aplicativo da câmera para transmitir a tela.":
+                "Imagem recebida. A IA começa quando você abrir a câmera.");
         String[] choices={"Abrir DJI Pilot 2","Abrir DJI GO 4","Trocar manualmente"};
         livePanel=livePrompt(title).setItems(choices,(d,index)->{
             if(!resumed || livePanel!=d) return;
@@ -838,6 +923,7 @@ public final class MainActivity extends Activity {
     }
     private void closeLivePanel() {
         endSearch();
+        endPlateSearch();
         liveSession++;
         ui.removeCallbacks(liveTimeout);
         LiveService.cameraRequested=false;
@@ -991,6 +1077,7 @@ public final class MainActivity extends Activity {
         }
         waitingForFrame=false;ui.removeCallbacks(noImage);
         sentFrame=image;
+        if(sentVehicleFrame) sentSerial=video.frameSerial();
         if(client==null) client=new AnalysisClient(this,new AnalysisClient.Callback() {
             public void result(int job,int at,FrameAnalyzer.Result result) {deliver(job,at,result);}
             public void failure(String error) {disableAnalysis("I02 · "+error);}
@@ -1014,6 +1101,7 @@ public final class MainActivity extends Activity {
         if(faceSearch!=null) {
             nextAnalysis=requestedAt+FaceSearch.gapMs(result);
             result=faceSearch.observe(result,at);
+            faceReports.face(this,frame,result,false,SystemClock.elapsedRealtime());
             if(video!=null && result.face==FaceSearch.State.REVIEW) {
                 try {video.remember(frame,result,at,clock(at));}
                 catch(OutOfMemoryError e) {disableAnalysis("I03 · Memória insuficiente para a miniatura.");return;}
@@ -1027,8 +1115,8 @@ public final class MainActivity extends Activity {
         }
         if(mode==Detector.CARS) carCount=result.label();
         if(sentVehicleFrame && frame!=null && result.stage==Detector.CARS && !result.boxes.isEmpty()) {
-            if(vehicles==null) vehicles=new VehicleClient(this,this::vehicleUpdate);
-            vehicles.offer(frame,result,"Vídeo "+clock(at));
+            if(vehicles==null) vehicles=new VehicleClient(this,this::vehicleUpdate,plateSearch,false);
+            vehicles.offer(frame,result,"Vídeo "+clock(at),sentSerial);
         }
         processed++;
         boolean inspectArea=Detector.nano(result.stage) && !result.dark && !playing && !autoPlay;
@@ -1075,6 +1163,7 @@ public final class MainActivity extends Activity {
         if(faceSearch!=null) message(fresh?label:label+" · "+clock(at));
         else if(mode==Detector.CARS && vehicles!=null && vehicles.latest()!=null)
             showReading(vehicles.latest());
+        else if(plateSearch!=null) message((plateSearch.awaitingSecond(SystemClock.elapsedRealtime())?"Conferindo placa":"Buscando placa")+" · "+label);
         else if(tight) message(Detector.TITLES[mode]+" · "+label+(fresh?"":" · "+clock(at)));
         else message(motor+" · "+Detector.TITLES[mode]+" · "+label+" · "+processed+
             (processed==1?" análise":" análises")+(fresh?"":" · "+clock(at)));
@@ -1186,6 +1275,7 @@ public final class MainActivity extends Activity {
     private void reset() {
         faceSetup.close();
         endSearch();
+        endPlateSearch();
         resetPlayback();
     }
     private void resetPlayback() {
@@ -1214,6 +1304,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onResume() {
         super.onResume();resumed=true;
+        updateReportButton();
         if(ready && autoPlay) {if(initialized) play();else sample();}
         if(ready) mark(enabled?"IA de "+Detector.TITLES[mode]:"vídeo");
     }
@@ -1224,7 +1315,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onStop() {
         faceSetup.stopLoading();
-        if(!pickingSource && livePanel==null) endSearch();
+        if(!pickingSource && livePanel==null) {endSearch();endPlateSearch();}
         if(livePanel!=null) {
             if(switching) {away=true;LiveService.cameraRequested=true;}
             else stopLive("Captura cancelada antes de escolher a câmera.");

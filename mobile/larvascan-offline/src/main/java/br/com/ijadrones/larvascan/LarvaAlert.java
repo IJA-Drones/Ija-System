@@ -28,7 +28,9 @@ final class LarvaAlert implements Closeable {
         active=true;last=now;return true;
     }
     void update(FrameAnalyzer.Result result,boolean sound) {
-        if(!sound || !trigger(result,SystemClock.elapsedRealtime())) return;
+        if(sound && trigger(result,SystemClock.elapsedRealtime())) beep();
+    }
+    void beep() {
         try {
             if(tone==null) tone=new ToneGenerator(AudioManager.STREAM_MUSIC,65);
             tone.startTone(ToneGenerator.TONE_PROP_BEEP2,300);

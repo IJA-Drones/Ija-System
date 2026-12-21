@@ -1,0 +1,161 @@
+package br.com.ijadrones.larvascan;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.os.Looper;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import java.nio.ByteBuffer;
+import java.util.Collections;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.TimeUnit;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.Shadows;
+import org.robolectric.android.controller.ActivityController;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.GraphicsMode;
+import org.robolectric.shadows.ShadowAlertDialog;
+import org.robolectric.util.ReflectionHelpers;
+import static org.junit.Assert.*;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk=34,qualifiers="w540dp-h275dp-land-mdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+public class ScreenPreviewTest {
+    @Test public void packedAndPaddedFramesAreIndependentAndPreserveLastRow() {
+        ScreenPreview preview=new ScreenPreview();
+        for(int pitch:new int[]{8,12}) {
+            ByteBuffer raw=ByteBuffer.allocateDirect(3+pitch+8);
+            raw.position(3);
+            raw.put(new byte[]{-1,0,0,-1,0,-1,0,-1});
+            raw.position(3+pitch);
+            raw.put(new byte[]{0,0,-1,-1,-1,-1,0,-1});
+            raw.position(3);
+            Bitmap frame=preview.copy(2,2,raw,pitch,4,640);
+            assertEquals(3,raw.position());
+            raw.put(3,(byte)0);
+            assertEquals(Color.RED,frame.getPixel(0,0));
+            assertEquals(Color.GREEN,frame.getPixel(1,0));
+            assertEquals(Color.BLUE,frame.getPixel(0,1));
+            assertEquals(Color.YELLOW,frame.getPixel(1,1));
+            frame.recycle();
+            raw.limit(raw.limit()-1);
+            assertNull(preview.copy(2,2,raw,pitch,4,640));
+        }
+        ByteBuffer large=ByteBuffer.allocateDirect(1280*720*4);
+        Bitmap reduced=preview.copy(1280,720,large,1280*4,4,640);
+        assertEquals(640,reduced.getWidth());
+        assertEquals(360,reduced.getHeight());
+        reduced.recycle();
+        preview.release();
+    }
+
+    @Test public void scalingOmitsRowPaddingAndReusesOnlyReturnedImages() {
+        ScreenPreview preview=new ScreenPreview();
+        ByteBuffer frame=ByteBuffer.allocateDirect(6*4*2);
+        for(int y=0;y<2;y++) {
+            for(int x=0;x<6;x++) frame.put(x<4?new byte[]{-1,0,0,-1}:new byte[]{0,0,-1,-1});
+        }
+        frame.flip();
+        Bitmap first=preview.copy(4,2,frame,24,4,2);
+        assertEquals(Color.RED,first.getPixel(1,0));
+        Bitmap second=preview.copy(4,2,frame,24,4,2);
+        assertNotSame(first,second);
+        preview.reclaim(first);
+        Bitmap third=preview.copy(4,2,frame,24,4,2);
+        assertSame(first,third);
+        preview.reclaim(second);
+        preview.release();
+        preview.reclaim(third);
+        assertTrue(second.isRecycled());
+        assertTrue(third.isRecycled());
+    }
+
+    @Test public void sameFrameAnnotationDoesNotChangeDetectorInputOrLeakIntoNextFrame() {
+        ScanView layer=new ScanView(RuntimeEnvironment.getApplication(),true,1f);
+        Bitmap frame=Bitmap.createBitmap(1280,720,Bitmap.Config.ARGB_8888);
+        frame.eraseColor(Color.BLACK);
+        Detector.Box box=new Detector.Box(0,.95f,.25f,.25f,.75f,.75f);
+        FrameAnalyzer.Result detected=new FrameAnalyzer.Result(Collections.singletonList(box),80,false,Detector.WATER);
+        ScreenPreview preview=new ScreenPreview();
+        Bitmap marked=preview.marked(frame,detected,layer,640);
+        assertEquals(640,marked.getWidth());
+        assertEquals(360,marked.getHeight());
+        assertTrue(Color.blue(marked.getPixel(160,184))>128);
+        assertEquals(Color.BLACK,frame.getPixel(320,368));
+        FrameAnalyzer.Result empty=new FrameAnalyzer.Result(Collections.emptyList(),65,false,Detector.WATER);
+        Bitmap next=preview.marked(frame,empty,layer,640);
+        assertEquals(Color.BLACK,next.getPixel(160,184));
+        assertTrue(Color.blue(marked.getPixel(160,184))>128);
+        frame.recycle();marked.recycle();next.recycle();
+    }
+
+    private static Button button(View v,String label) {
+        if(v instanceof Button && label.contentEquals(((Button)v).getText())) return (Button)v;
+        if(v instanceof ViewGroup) {
+            ViewGroup group=(ViewGroup)v;
+            for(int i=0;i<group.getChildCount();i++) {
+                Button match=button(group.getChildAt(i),label);
+                if(match!=null) return match;
+            }
+        }
+        return null;
+    }
+
+    @Test public void sharingRequiresANewChoiceAndSameLinkedDeviceEveryTime() throws Exception {
+        try(ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity a=controller.get();
+            ReportSync sync=ReflectionHelpers.getStaticField(ReportSync.class,"current");
+            ExecutorService disk=ReflectionHelpers.getField(sync,"disk");
+            disk.submit(()->{}).get(5,TimeUnit.SECONDS);
+            ReportQueue.Device original=sync.device;
+            ReportQueue.Device drone=new ReportQueue.Device("https://example.invalid","IJA 01","synthetic");
+            sync.device=drone;
+            try {
+                Button live=button(a.getWindow().getDecorView(),"Ao vivo");
+                live.performClick();
+                AlertDialog first=ShadowAlertDialog.getLatestAlertDialog();
+                View panel=first.getWindow().getDecorView();
+                assertTrue(button(panel,"IA sem transmitir").isSelected());
+                button(panel,"IA + transmissão").performClick();
+                button(panel,"Transmitir ao Agro").performClick();
+                LiveSetup.Grant grant=ReflectionHelpers.getField(a,"pendingGrant");
+                assertTrue(grant.valid());assertFalse(grant.only);
+                a.onActivityResult(12,Activity.RESULT_CANCELED,null);
+                assertNull(ReflectionHelpers.getField(a,"pendingGrant"));
+                assertNull(Shadows.shadowOf(a).getNextStartedService());
+
+                live.performClick();
+                panel=ShadowAlertDialog.getLatestAlertDialog().getWindow().getDecorView();
+                assertTrue(button(panel,"IA sem transmitir").isSelected());
+                button(panel,"Só transmitir").performClick();
+                button(panel,"Transmitir ao Agro").performClick();
+                sync.device=new ReportQueue.Device("https://example.invalid","IJA 02","other");
+                a.onActivityResult(12,Activity.RESULT_OK,new Intent());
+                assertNull(Shadows.shadowOf(a).getNextStartedService());
+                assertFalse(grant.valid());
+
+                live.performClick();
+                panel=ShadowAlertDialog.getLatestAlertDialog().getWindow().getDecorView();
+                button(panel,"Só transmitir").performClick();
+                button(panel,"Transmitir ao Agro").performClick();
+                a.onActivityResult(12,Activity.RESULT_OK,new Intent());
+                Shadows.shadowOf(Looper.getMainLooper()).idle();
+                Intent next=Shadows.shadowOf(a).getNextStartedService();
+                LiveSetup.Grant sent=(LiveSetup.Grant)next.getExtras().getBinder(LiveSetup.GRANT);
+                assertTrue(sent.valid());assertTrue(sent.only);
+                assertFalse(next.hasExtra(PlateSearch.EXTRA));
+                assertFalse(next.hasExtra(FaceSearch.SESSION));
+                assertNull(ReflectionHelpers.getField(a,"pendingGrant"));
+            } finally {sync.device=original;}
+        }
+    }
+}

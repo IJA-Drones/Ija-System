@@ -16,9 +16,10 @@ import android.widget.Toast;
 import java.nio.ByteBuffer;
 import java.util.Locale;
 
-/** User-initiated sharing. No frames on disk, no network connection. */
+/** User-initiated screen analysis. Full-screen preview needs a separate, session-only grant. */
 public final class LiveService extends Service {
     static final String STOP="br.com.ijadrones.larvascan.STOP";
+    static final String STOP_STREAM="br.com.ijadrones.larvascan.STOP_STREAM";
     static final String SWITCH="br.com.ijadrones.larvascan.SWITCH";
     static final String CLEAR="br.com.ijadrones.larvascan.CLEAR";
     static volatile String lastReport;
@@ -38,11 +39,24 @@ public final class LiveService extends Service {
     private VirtualDisplay mirror;
     private ImageReader reader;
     private ScanView overlay;
+    private LiveSetup.Grant grant;
+    private volatile AgroLive stream;
+    private final ScreenPreview preview=new ScreenPreview();
+    private ScanView previewMarks;
+    private volatile long reserveUntil,lastRaw;
+    private volatile int reserveMs=220;
+    private final Runnable powerCheck=this::checkPower;
+    private Runnable pendingMarks;
+    private String streamStatus;
+    private boolean previewOnly;
     private AnalysisClient client;
     private VehicleClient vehicles;
     private String carCount="";
     private final LarvaAlert alert=new LarvaAlert();
     private FaceSearch faceSearch;
+    private final MatchReport faceReports=new MatchReport();
+    private PlateSearch plateSearch;
+    private int plateAlerts;
     private final FaceCadence cadence=new FaceCadence();
     private boolean reviewActive;
     private int reviewFrames;
@@ -94,17 +108,29 @@ public final class LiveService extends Service {
             PendingIntent clear=PendingIntent.getService(this,2,new Intent(this,LiveService.class).setAction(CLEAR),flags);
             b.addAction(new Notification.Action.Builder(R.drawable.ic_status,"Limpar rostos",clear).build());
         }
+        if(stream!=null && !previewOnly) {
+            PendingIntent halt=PendingIntent.getService(this,3,new Intent(this,LiveService.class).setAction(STOP_STREAM),flags);
+            b.addAction(new Notification.Action.Builder(R.drawable.ic_status,"Parar transmissão",halt).build());
+        }
+        String title=streamStatus==null?"IJA Drones":streamStatus;
         return b.setSmallIcon(R.drawable.ic_status).setOngoing(true).setOnlyAlertOnce(true)
-            .setContentTitle("IJA Drones  ·  Toque para parar").setContentText(body)
+            .setContentTitle(title+"  ·  Toque para parar").setContentText(body)
             .setContentIntent(stop).setCategory(Notification.CATEGORY_SERVICE).build();
     }
     @Override public int onStartCommand(Intent intent,int flags,int id) {
         if(intent==null || STOP.equals(intent.getAction())) {
             end("Análise interrompida"); return START_NOT_STICKY;
         }
+        if(STOP_STREAM.equals(intent.getAction())) {
+            if(!running) stopSelf();
+            else if(previewOnly) end("Transmissão encerrada.");
+            else stopStreaming("Transmissão encerrada. IA local ativa.");
+            return START_NOT_STICKY;
+        }
         if(CLEAR.equals(intent.getAction())) {
             if(!running) stopSelf();
             else if(faceSearch!=null && overlay!=null) {
+                cancelPendingMarks();
                 clearedThrough=SystemClock.elapsedRealtime()+CLEAR_MS;
                 overlay.clearHistory();
                 overlay.show(null,null,null);
@@ -117,6 +143,7 @@ public final class LiveService extends Service {
         if(SWITCH.equals(intent.getAction())) {
             if(!running) stopSelf();
             else if(cameraRequested && client!=null && !Detector.directOnnx(mode)) {
+                cancelPendingMarks();
                 mode=mode==Detector.LARVAE?Detector.WATER:Detector.LARVAE;
                 if(overlay!=null) overlay.show(null,null,null);
                 updateNotice("Mudando para "+Detector.TITLES[mode]+"…");
@@ -133,8 +160,21 @@ public final class LiveService extends Service {
             projection=manager.getMediaProjection(Activity.RESULT_OK,token);
             if(projection==null) throw new SecurityException();
             projection.registerCallback(endProjection,main);
+            if(intent.hasExtra(LiveSetup.GRANT)) {
+                IBinder handle=intent.getExtras().getBinder(LiveSetup.GRANT);
+                if(!(handle instanceof LiveSetup.Grant) || !((LiveSetup.Grant)handle).valid()) {
+                    end("Vínculo alterado. Confira o drone em Relatos.");return START_NOT_STICKY;
+                }
+                grant=(LiveSetup.Grant)handle;
+                previewOnly=grant.only;
+            }
             mode=intent.getIntExtra("mode",Detector.WATER);
-            if(mode==Detector.FACES && intent.hasExtra(FaceSearch.SESSION)) {
+            if(!previewOnly && mode==Detector.CARS && intent.hasExtra(PlateSearch.EXTRA)) {
+                String target=VehicleVision.plate(intent.getStringExtra(PlateSearch.EXTRA));
+                if(target.isEmpty()) {end("Placa inválida.");return START_NOT_STICKY;}
+                plateSearch=new PlateSearch(target);
+            }
+            if(!previewOnly && mode==Detector.FACES && intent.hasExtra(FaceSearch.SESSION)) {
                 IBinder handle=intent.getExtras().getBinder(FaceSearch.SESSION);
                 if(!(handle instanceof FaceSearch) || !FaceVerifier.valid(((FaceSearch)handle).reference())) {
                     end("Referência indisponível. Selecione a foto novamente.");
@@ -161,6 +201,7 @@ public final class LiveService extends Service {
             if(mode==Detector.PEOPLE && aerial)
                 shrink=VehicleClient.AerialPreview.captureScale(dm.widthPixels,dm.heightPixels);
             if(faceSearch!=null) shrink=FaceSearch.captureScale(dm.widthPixels,dm.heightPixels);
+            if(previewOnly) shrink=Math.min(1.,(double)LivePace.MAX_EDGE/Math.max(dm.widthPixels,dm.heightPixels));
             width=2*Math.max(1,(int)(dm.widthPixels*shrink/2));
             height=2*Math.max(1,(int)(dm.heightPixels*shrink/2));
             reader=ImageReader.newInstance(width,height,PixelFormat.RGBA_8888,3);
@@ -192,6 +233,12 @@ public final class LiveService extends Service {
             return;
         }
         main.removeCallbacks(noCamera);
+        try {addOverlay();} catch(RuntimeException | OutOfMemoryError e) {overlay=null;}
+        if(grant!=null) main.postDelayed(this::startStreaming,1500);
+        if(previewOnly) {
+            updateNotice("Aguardando a câmera para transmitir ao Agro");
+            return;
+        }
         client=new AnalysisClient(this,new AnalysisClient.Callback() {
             public void result(int job,int at,FrameAnalyzer.Result result) {
                 if(stopped || !cameraRequested) return;
@@ -205,9 +252,60 @@ public final class LiveService extends Service {
             public void failure(String reason) {end("I02 · "+reason);}
         });
         updateNotice(Detector.TITLES[mode]+" · Aguardando imagem da câmera");
-        try {addOverlay();} catch(RuntimeException | OutOfMemoryError e) {overlay=null;}
         if(overlay==null) toast("Sem marcações na tela. Volte ao app IJA Drones para ver o resultado.");
         main.postDelayed(this::sample,1500);
+    }
+
+    private void startStreaming() {
+        if(stopped || !cameraRequested || grant==null || stream!=null) return;
+        if(!grant.valid()) {stopStreaming("Vínculo removido. Transmissão encerrada.");return;}
+        try {
+            stream=new AgroLive(grant.device,this::streamState,!previewOnly);
+            checkPower();
+            if(overlay==null) toast("Tela compartilhada com o Agro. Volte ao IJA Drones para parar.");
+        } catch(RuntimeException | OutOfMemoryError error) {
+            stopStreaming("Não foi possível iniciar a transmissão.");
+        }
+    }
+
+    private void checkPower() {
+        AgroLive active=stream;
+        if(active==null || stopped) return;
+        try {
+            PowerManager power=(PowerManager)getSystemService(POWER_SERVICE);
+            int thermal=Build.VERSION.SDK_INT>=29?power.getCurrentThermalStatus():0;
+            active.limit(power.isPowerSaveMode() || thermal>=PowerManager.THERMAL_STATUS_MODERATE,
+                    thermal>=PowerManager.THERMAL_STATUS_SEVERE);
+        } catch(RuntimeException ignored) { /* Some controller firmwares omit the thermal service. */ }
+        main.postDelayed(powerCheck,5000);
+    }
+
+    private void streamState(String label) {
+        if(stopped || stream==null) return;
+        if(AgroLive.ENDED.equals(label)) {
+            stopStreaming("Vínculo removido. Transmissão encerrada.");
+            return;
+        }
+        streamStatus=label;
+        if(overlay!=null) overlay.streaming(label);
+        updateNotice(previewOnly?"Transmissão de tela sem IA":Detector.TITLES[mode]+" · Transmissão de tela");
+    }
+
+    private void stopStreaming(String message) {
+        grant=null;
+        AgroLive active=stream;
+        stream=null;
+        if(active!=null) active.close();
+        streamStatus=null;
+        previewMarks=null;
+        main.removeCallbacks(powerCheck);
+        cancelPendingMarks();
+        if(stopped) return;
+        if(previewOnly) {end(message);return;}
+        if(overlay!=null) overlay.streaming(null);
+        worker.post(preview::release);
+        updateNotice(message);
+        toast(message);
     }
 
     private void missingFrame() {
@@ -247,6 +345,7 @@ public final class LiveService extends Service {
     // Clear live boxes only. The persistent review strip is masked before inference.
     private void sample() {
         if(stopped || !cameraRequested) return;
+        cancelPendingMarks();
         if(overlay!=null) overlay.show(null,null,null);
         main.postDelayed(()->{
             if(stopped || !cameraRequested) return;
@@ -265,9 +364,16 @@ public final class LiveService extends Service {
                 main.post(this::ready);
                 return;
             }
-            if(!wantsImage || !cameraRequested) return;
+            if(!cameraRequested) return;
+            if(!wantsImage) {
+                offerPreview(image);
+                return;
+            }
             wantsImage=false;
             long captured=SystemClock.elapsedRealtime();
+            // Reserve the next upload slot for this exact frame, with a bounded
+            // wait so a slow model cannot stall the pilot's shared screen.
+            if(stream!=null) reserveUntil=captured+reserveMs;
             if(frame==null) frame=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);
             Image.Plane plane=image.getPlanes()[0];
             ByteBuffer buffer=plane.getBuffer();
@@ -281,8 +387,8 @@ public final class LiveService extends Service {
                 if(stopped || !cameraRequested) return;
                 main.removeCallbacks(noFrame);
                 try {
+                    capturedAt=captured;
                     if(faceSearch!=null) {
-                        capturedAt=captured;
                         if(overlay!=null) overlay.excludeHistory(frame,displayWidth,displayHeight);
                         client.compare(frames+1,(int)captured,frame,false,faceSearch);
                     }
@@ -290,6 +396,63 @@ public final class LiveService extends Service {
                 } catch(RuntimeException | OutOfMemoryError e) {fail(e);}
             });
         } catch(RuntimeException | LinkageError | OutOfMemoryError e) {fail(e);}
+    }
+
+    // Between inferences, use fresh screen frames at the network cadence. No extra detector calls.
+    private void offerPreview(Image image) {
+        AgroLive active=stream;
+        if(active==null) return;
+        long now=SystemClock.elapsedRealtime();
+        if(now<reserveUntil || !active.ready()) return;
+        try {
+            Image.Plane plane=image.getPlanes()[0];
+            Bitmap copy=preview.copy(width,height,plane.getBuffer(),plane.getRowStride(),plane.getPixelStride(),active.edge());
+            if(copy==null) return;
+            if(stopped || !cameraRequested || active!=stream) copy.recycle();
+            else if(active.offer(copy,preview,now)) lastRaw=now;
+        } catch(RuntimeException | OutOfMemoryError unavailable) {
+            main.post(()->{if(active==stream) stopStreaming("Transmissão interrompida. Falha na prévia.");});
+        }
+    }
+
+    private void cancelPendingMarks() {
+        if(pendingMarks!=null) main.removeCallbacks(pendingMarks);
+        pendingMarks=null;
+        reserveUntil=0;
+    }
+
+    // Only the model's own input can be annotated. It is valid until sample()
+    // starts the next capture. Do not rewind the stream after sending a newer image.
+    private void offerAnalysis(FrameAnalyzer.Result result) {
+        AgroLive active=stream;
+        if(active==null || !cameraRequested || frame==null) return;
+        long now=SystemClock.elapsedRealtime();
+        long age=now-capturedAt;
+        reserveMs=(int)Math.min(350,Math.max(85,age+32));
+        if(capturedAt<=lastRaw || age>450) {reserveUntil=0;return;}
+        long delay=active.waitMs();
+        if(delay>0 && delay<=125 && age+delay<=450) {
+            reserveUntil=now+delay+15;
+            pendingMarks=()->{
+                pendingMarks=null;
+                sendAnalysis(active,result);
+            };
+            main.postDelayed(pendingMarks,delay);
+        } else if(delay==0) sendAnalysis(active,result);
+        else reserveUntil=0;
+    }
+
+    private void sendAnalysis(AgroLive active,FrameAnalyzer.Result result) {
+        long started=SystemClock.elapsedRealtime();
+        try {
+            if(active!=stream || !cameraRequested || capturedAt<=lastRaw || started-capturedAt>450
+                    || !active.ready()) return;
+            if(previewMarks==null) previewMarks=new ScanView(this,true,1f);
+            Bitmap copy=preview.marked(frame,result,previewMarks,active.edge());
+            active.offer(copy,preview,started);
+        } catch(RuntimeException | OutOfMemoryError unavailable) {
+            stopStreaming("Transmissão interrompida. Falha na prévia.");
+        } finally {reserveUntil=0;}
     }
 
     // A packed RGBA display plane already has the native ARGB_8888 byte layout.
@@ -326,7 +489,11 @@ public final class LiveService extends Service {
             valid++; millis+=result.ms;
             if(!result.boxes.isEmpty()) marks++;
         }
-        if(faceSearch!=null) result=faceSearch.observe(result,capturedAt);
+        if(faceSearch!=null) {
+            result=faceSearch.observe(result,capturedAt);
+            faceReports.face(this,frame,result,true,capturedAt);
+        }
+        offerAnalysis(result);
         boolean review=result.face==FaceSearch.State.REVIEW;
         if(review) {
             if(reviewFrames==0 && overlay==null) toast(result.label());
@@ -356,15 +523,23 @@ public final class LiveService extends Service {
         }
         if(mode==Detector.CARS && frame!=null) {
             label=(aerial?"Aéreo · ":"Leve · ")+label;
+            if(plateSearch!=null) label=(plateSearch.awaitingSecond(SystemClock.elapsedRealtime())?"Conferindo placa":"Buscando placa")+" · "+label;
             carCount=label;
             if(vehicles==null) vehicles=new VehicleClient(this,s->{
                 if(stopped || !cameraRequested) return;
-                if(overlay!=null) overlay.reading(vehicles.latest());
-                updateNotice(s.isEmpty()?carCount:"Recorte · "+s+" · "+carCount);
-            });
+                VehicleClient.Reading reading=vehicles.latest();
+                if(overlay!=null) overlay.reading(reading);
+                if(reading!=null && reading.target) {
+                    plateAlerts++;
+                    if(sound) alert.beep();
+                    if(overlay==null) toast("Placa compatível · Confira a leitura");
+                    updateNotice("Placa compatível · Confira a leitura");
+                } else updateNotice(s.isEmpty()?carCount:"Recorte · "+s+" · "+carCount);
+            },plateSearch,true);
             if(overlay!=null) overlay.show(null,result,label);
             vehicles.offer(frame,result,"Ao vivo");
-            if(vehicles.latest()!=null) label="Recorte · "+vehicles.latest().title()+" · "+label;
+            if(vehicles.latest()!=null) label=vehicles.latest().target?"Placa compatível · Confira a leitura":
+                    "Recorte · "+vehicles.latest().title()+" · "+label;
         } else {
             if(mode==Detector.PEOPLE) label=(vertical?"Vertical · ":aerial?"Aéreo · ":"Leve · ")+label;
             if(overlay!=null) {
@@ -392,8 +567,11 @@ public final class LiveService extends Service {
         try {Toast.makeText(this,message,Toast.LENGTH_LONG).show();} catch(RuntimeException ignored) {}
     }
     private String summary(String reason) {
+        if(previewOnly) return reason;
         if(frames==0) return reason+"  ·  Sem quadros analisados";
         if(valid==0) return "Tela escura. O sistema pode ter ocultado o vídeo da câmera.";
+        if(plateSearch!=null) return reason+" · "+valid+" quadros · "+plateAlerts+
+                (plateAlerts==1?" aviso de placa":" avisos de placa");
         if(faceSearch!=null) return reason+" · "+valid+" quadros · "+marks+" com rosto · "
                 +reviewFrames+" com possível correspondência · IA em "+millis/valid+" ms em média";
         return String.format(Locale.ROOT,"%s  ·  %d quadros  ·  %d com marcações  ·  %d ms em média",
@@ -418,6 +596,7 @@ public final class LiveService extends Service {
     private void stopCapture() {
         if(stopped) return;
         stopped=true;running=false;cameraRequested=false;wantsImage=false;
+        stopStreaming(null);
         if(faceSearch!=null) {faceSearch.close();faceSearch=null;}
         alert.close();
         if(reply!=null) {reply.send(0,Bundle.EMPTY);reply=null;}
@@ -441,6 +620,7 @@ public final class LiveService extends Service {
             if(reader!=null) {
                 try {reader.close();} catch(RuntimeException ignored) {}
             }
+            preview.release();
             if(frame!=null) frame.recycle();
             thread.quitSafely();
         });

@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Relatos da IA · Agro | IJA Drones{% endblock %}
+{% block extra_styles %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/agro_relatos_ia.css', v='0.9.29') }}">
+{% endblock %}
+{% block content %}
+{% set lista_url = url_for('main.agro_relatos_ia', tipo=tipo, status=status, pagina=pagina) %}
+{% set agro_url = url_for('main.admin_agro') %}
+<div class="relatos-ia" data-lista="{{ lista_url }}">
+  <header class="ri-cabecalho">
+    <div>
+      <a href="{{ agro_url }}" class="ri-voltar" data-ti-allowed="{{ 'true' if central_ti_url_allowed is not defined or central_ti_url_allowed(agro_url) else 'false' }}">
+        <i class="bi bi-arrow-left" aria-hidden="true"></i> Painel Agro
+      </a>
+      <h1>Relatos da IA</h1>
+      <p>Acompanhe a tela do piloto e revise possíveis correspondências de rosto e placa.</p>
+    </div>
+    <div class="ri-atualizacao">
+      <a class="ri-acao ri-atalho" href="#ri-vinculos" data-ti-allowed="true"><i class="bi bi-link-45deg" aria-hidden="true"></i> Drones</a>
+      <span id="ri-sinal" role="status"></span>
+      <a class="ri-acao" id="ri-atualizar" href="{{ lista_url }}" data-ti-allowed="true">
+        <i class="bi bi-arrow-clockwise" aria-hidden="true"></i> Atualizar
+      </a>
+    </div>
+  </header>
+  {% include 'agro/_relatos_recebidos.html' %}
+  <dialog class="ri-dialogo ri-confirmar" id="ri-confirmar" aria-labelledby="ri-pergunta">
+    <h2 id="ri-pergunta"></h2>
+    <p id="ri-consequencia"></p>
+    <div class="ri-acoes">
+      <button type="button" class="ri-acao" data-fechar autofocus>Cancelar</button>
+      <button type="button" class="ri-acao ri-perigo" id="ri-prosseguir"></button>
+    </div>
+  </dialog>
+</div>
+{% endblock %}
+{% block scripts %}
+  <script src="{{ url_for('static', filename='js/agro-relatos-ia.js', v='0.9.29') }}" defer></script>
+{% endblock %}

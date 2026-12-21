@@ -128,7 +128,7 @@ final class VehicleOverlay {
         paint.setColor(Color.WHITE);
         c.drawBitmap(crop,null,image,paint);
         float left=x+87*dp,space=w-94*dp;
-        line(c,"Recorte analisado",left,y+16*dp,space,10,0xffb2d0d6);
+        line(c,reading.target?"Placa compatível":"Recorte analisado",left,y+16*dp,space,10,reading.target?GREEN:0xffb2d0d6);
         boolean plate=!reading.plate.isEmpty();
         line(c,plate?reading.plate:"Placa ilegível",left,y+37*dp,space,plate?19:14,GREEN);
         line(c,reading.detail(),left,y+55*dp,space,11,Color.WHITE);

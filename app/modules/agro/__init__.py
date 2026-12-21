@@ -13,6 +13,8 @@ def register_routes(bp):
     register_talent_bank_routes(bp)
     from app.modules.agro.partners import register_routes as register_partners
     register_partners(bp)
+    from app.modules.agro.relatos_ia import register_routes as register_relatos_ia
+    register_relatos_ia(bp)
 
 
 __all__ = ["register_routes"]
