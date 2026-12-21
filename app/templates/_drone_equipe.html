@@ -1,0 +1,38 @@
+{% from "_equipamento_movimentacao.html" import opcoes_equipes %}
+{% if posicao and posicao.versao %}
+    <span class="form-label fw-bold small text-muted d-block">Equipe ou destino atual</span>
+    <input type="hidden" name="equipe_id" value="{{ drone.equipe_id or '' }}">
+    <strong>{{ posicao.local }}</strong>
+    <div class="form-text">Altere o destino pelo registro de movimentações acima.</div>
+    {% if errors.get('equipe_id') %}<div class="invalid-feedback d-block">{{ errors.equipe_id }}</div>{% endif %}
+{% else %}
+    <label for="equipe_id" class="form-label fw-bold small text-muted">
+        <i class="bi bi-people-fill me-1 text-primary" aria-hidden="true"></i> Equipe (opcional)
+    </label>
+    {% set escolhido = form.get('equipe_id', drone.equipe_id if drone else '') %}
+    <select id="equipe_id" name="equipe_id" class="form-select {{ 'is-invalid' if errors.get('equipe_id') }}"
+            data-filtrar="Filtrar por código, piloto ou supervisor">
+        <option value="">— Sem equipe —</option>
+        {% if pode_base %}<option value="base" {{ 'selected' if escolhido == 'base' }}>Base</option>{% endif %}
+        {% if drone and drone.equipe and not drone.equipe.ativa %}
+            <option value="{{ drone.equipe_id }}" {{ 'selected' if escolhido|string == drone.equipe_id|string }}>Manter equipe inativa · {{ posicao.local }}</option>
+        {% endif %}
+        {{ opcoes_equipes(equipes, escolhido) }}
+    </select>
+    {% if errors.get('equipe_id') %}<div class="invalid-feedback">{{ errors.equipe_id }}</div>{% endif %}
+    {% if drone and pode_movimentar %}
+        <div class="form-text">Para uma substituição temporária ou para identificar quem recebeu, use Movimentar.</div>
+    {% endif %}
+    {% if pode_base and prefeituras_base %}
+        <div class="mt-2" data-prefeitura-base>
+            <label for="prefeitura_base_id" class="form-label">Prefeitura da Base (obrigatória ao escolher Base)</label>
+            <select id="prefeitura_base_id" name="prefeitura_base_id" class="form-select {{ 'is-invalid' if errors.get('prefeitura_base_id') }}">
+                <option value="">Selecione a prefeitura</option>
+                {% for prefeitura in prefeituras_base %}
+                    <option value="{{ prefeitura.id }}" {{ 'selected' if form.get('prefeitura_base_id')|string == prefeitura.id|string }}>{{ prefeitura.nome }}</option>
+                {% endfor %}
+            </select>
+            {% if errors.get('prefeitura_base_id') %}<div class="invalid-feedback">{{ errors.prefeitura_base_id }}</div>{% endif %}
+        </div>
+    {% endif %}
+{% endif %}

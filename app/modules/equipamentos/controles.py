@@ -103,7 +103,7 @@ def validate_controle_form(data, *, user, existing=None):
             raise ValueError('Controle e drone devem pertencer à mesma prefeitura.')
     except (TypeError, ValueError) as exc:
         errors['drone_id'] = str(exc) if drone is not None else 'Selecione um drone disponível para sua conta.'
-    cleaned = {**form, 'drone': drone, 'prefeitura_id': tenant}
+    cleaned = {**form, 'drone': drone, 'prefeitura_id': tenant, 'versao': data.get('versao')}
     if em_manutencao or (existing is not None and 'status' not in data):
         cleaned['status'] = None
     if existing is not None:
@@ -172,6 +172,8 @@ def save_controle(cleaned, *, user, existing=None):
     if existing is not None:
         db.session.execute(select(Equipamentos.id).where(Equipamentos.id == existing.id).with_for_update()).scalar_one()
         db.session.refresh(existing)
+        from app.modules.equipamentos.movimentacoes import validar_edicao_controle
+        validar_edicao_controle(existing, cleaned)
     controle = existing if existing is not None else ControlesRemotos()
     drone = cleaned['drone']
     drones = {drone.id: drone}
@@ -202,6 +204,9 @@ def save_controle(cleaned, *, user, existing=None):
     controle.equipe_id = None
     db.session.add(controle)
     after = _controle_snapshot(controle)
+    if existing is not None and before["localizacao"] != controle.localizacao:
+        from app.modules.equipamentos.movimentacoes import registrar_mudanca_local_controle
+        registrar_mudanca_local_controle(controle, before["localizacao"], user)
     record_control_changes(controle, before, after, user=user, tipo='cadastro' if existing is None else 'edicao')
     db.session.commit()
     return controle

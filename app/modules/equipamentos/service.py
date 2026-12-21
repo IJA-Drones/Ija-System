@@ -139,7 +139,7 @@ def list_drones(user=None, q=None):
     query = Drones.query
     if user is not None:
         query = apply_prefeitura_scope(query, user, Drones.prefeitura_id)
-    return _search_equipment(query, Drones, q).order_by(Drones.renomacao, Drones.id).all()
+    return _search_equipment(query, Drones, q).options(selectinload(Drones.equipe)).order_by(Drones.renomacao, Drones.id).all()
 
 
 def list_baterias(user=None, q=None):
@@ -195,13 +195,6 @@ def equipment_team_assignments(equipamentos, *, user):
             veiculos=vehicles_by_team.get(team.id, []),
         )
     return assignments
-
-
-def list_active_equipes(user=None):
-    query = Equipe.query.filter_by(ativa=True)
-    if user is not None:
-        query = apply_prefeitura_scope(query, user, Equipe.prefeitura_id)
-    return query.order_by(Equipe.nome_equipe.asc()).all()
 
 
 def list_drones_for_baterias(user=None):
@@ -532,7 +525,18 @@ def validate_drone_form(form_data, *, existing_drone=None, user=None):
             errors["ano_fabricacao"] = str(exc)
 
     equipe_id = None
-    if equipe_id_raw:
+    base_id = None
+    if equipe_id_raw == "base":
+        from app.modules.equipamentos.movimentacoes import prefeitura_base
+        form["prefeitura_base_id"] = (form_data.get("prefeitura_base_id") or "").strip()
+        try:
+            base_id = prefeitura_base(user, existing_drone, form["prefeitura_base_id"])
+        except ValueError as exc:
+            errors["equipe_id"] = str(exc)
+    elif existing_drone is not None and existing_drone.equipe_id and equipe_id_raw == str(existing_drone.equipe_id):
+        # Manter o vínculo anterior permite corrigir o cadastro depois de a equipe ser inativada.
+        equipe_id = existing_drone.equipe_id
+    elif equipe_id_raw:
         try:
             equipe_id = _validate_equipe_id(equipe_id_raw, user=user)
             if existing_drone is not None:
@@ -583,13 +587,18 @@ def validate_drone_form(form_data, *, existing_drone=None, user=None):
         "registro_anac": registro_anac,
         "pmd_kg": pmd_kg,
         "equipe_id": equipe_id,
+        "base": base_id is not None,
+        "prefeitura_base_id": base_id,
+        "versao": form_data.get("versao"),
         "ultima_manutencao": ultima_manutencao,
     }
 
     return form, cleaned, errors
 
 
-def create_drone(cleaned_data, *, prefeitura_id=None):
+def create_drone(cleaned_data, *, prefeitura_id=None, user=None):
+    from app.modules.equipamentos.movimentacoes import registrar_posicao_inicial
+    prefeitura_id = cleaned_data.get("prefeitura_base_id") or prefeitura_id
     if cleaned_data["equipe_id"]:
         prefeitura_id = resolve_linked_prefeitura(prefeitura_id, db.session.get(Equipe, cleaned_data["equipe_id"]))
     drone = Drones(
@@ -608,24 +617,17 @@ def create_drone(cleaned_data, *, prefeitura_id=None):
         pmd_kg=cleaned_data["pmd_kg"],
     )
     db.session.add(drone)
+    registrar_posicao_inicial(drone, user, base=cleaned_data.get("base", False))
     db.session.commit()
     return drone
 
 
 def update_drone(drone, cleaned_data, *, user=None):
-    from app.modules.equipamentos.controles import control_operators, lock_control_teams, record_control_changes
+    from app.modules.equipamentos.movimentacoes import atualizar_vinculo_cadastro
 
     lock_maintenance_equipment(drone)
     db.session.refresh(drone)
-    previous_team = drone.equipe_id
-    next_team = cleaned_data["equipe_id"]
-    if previous_team != next_team:
-        lock_control_teams(previous_team, next_team)
-        before_tenant = drone.prefeitura_id or (drone.equipe.prefeitura_id if drone.equipe else None)
-        before_operators = control_operators(previous_team, before_tenant)
-        controls = list(drone.controles_remotos)
-    if cleaned_data["equipe_id"]:
-        drone.prefeitura_id = resolve_linked_prefeitura(drone.prefeitura_id, db.session.get(Equipe, cleaned_data["equipe_id"]))
+    atualizar_vinculo_cadastro(drone, cleaned_data, user)
     drone.modelo = cleaned_data["modelo"]
     drone.renomacao = cleaned_data["renomacao"]
     drone.categoria = cleaned_data["categoria"]
@@ -633,20 +635,9 @@ def update_drone(drone, cleaned_data, *, user=None):
     drone.ano_fabricacao = cleaned_data["ano_fabricacao"]
     drone.numero_serie = cleaned_data["numero_serie"]
     drone.ultima_manutencao = cleaned_data["ultima_manutencao"]
-    drone.equipe_id = cleaned_data["equipe_id"]
     drone.registro_anatel = cleaned_data["registro_anatel"]
     drone.registro_anac = cleaned_data["registro_anac"]
     drone.pmd_kg = cleaned_data["pmd_kg"]
-    if previous_team != next_team:
-        after_operators = control_operators(next_team, drone.prefeitura_id)
-        for control in controls:
-            tenant = control.prefeitura_id or drone.prefeitura_id or before_tenant
-            if tenant is not None and tenant in (before_tenant, drone.prefeitura_id):
-                record_control_changes(
-                    control, before_operators if tenant == before_tenant else {},
-                    after_operators if tenant == drone.prefeitura_id else dict(piloto=None, auxiliar=None),
-                    user=user, tipo="equipe", prefeitura_id=tenant,
-                )
     db.session.commit()
     return drone
 
@@ -668,6 +659,10 @@ def build_drone_edit_form(drone):
 
 
 def delete_drone(drone):
+    from app.models import EquipamentoMovimentacao
+    lock_maintenance_equipment(drone)
+    if EquipamentoMovimentacao.query.filter_by(equipamento_id=drone.id).first():
+        raise ValueError("Drone com histórico de movimentações. Inative o cadastro para preservar os registros.")
     if drone.controles_remotos:
         raise ValueError("Transfira os controles remotos vinculados antes de remover o drone.")
     for bateria in list(drone.baterias):

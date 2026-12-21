@@ -5,6 +5,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/components/tables.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/components/buttons.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/equipamentos_manutencoes_historico.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/components/equipamentos-tabelas.css') }}">
 {% endblock %}
 
 {% block content %}
@@ -66,60 +67,66 @@
 
   <div class="card shadow-sm border-0 rounded-4 overflow-hidden manutencoes-historico-table-card">
     <div class="card-body p-0">
-      <div class="table-responsive">
-        <table class="table table-hover align-middle mb-0 manutencoes-historico-table">
+      <div class="table-responsive eq-tabela-wrap">
+        <table class="table table-hover align-middle mb-0 eq-tabela manutencoes-historico-table">
           <thead class="table-light">
             <tr>
-              <th class="ps-3">OS de manutenção / Equipamento</th>
-              <th>Situação da OS</th>
-              <th>Status do equipamento</th>
-              <th>Abertura</th>
-              <th>Encerramento</th>
-              <th>Peças</th>
-              <th>Responsáveis</th>
-              <th class="text-end pe-3">Ações</th>
+              <th scope="col" class="ps-3">OS / Equipamento</th>
+              <th scope="col">Situação da OS</th>
+              <th scope="col">Status do equipamento</th>
+              <th scope="col">Abertura</th>
+              <th scope="col">Encerramento</th>
+              <th scope="col" class="text-center">Peças</th>
+              <th scope="col" class="text-end pe-3">Ações</th>
             </tr>
           </thead>
           <tbody>
             {% for manutencao in manutencoes %}
             {% set equipment = manutencao.equipamento %}
             <tr>
-              <td class="ps-3">
-                <strong class="text-primary">{{ manutencao.numero_os }}</strong><br><span class="fw-bold text-dark">{{ equipment.placa if manutencao.veiculo_id else equipment.renomacao }}</span>
-                <div class="text-muted small">{{ equipment.modelo }}</div>
+              <td class="ps-3" data-label="OS / Equipamento">
+                <div>
+                  <strong class="text-primary">{{ manutencao.numero_os }}</strong>
+                  <div class="fw-bold text-dark">{{ equipment.placa if manutencao.veiculo_id else equipment.renomacao }}</div>
+                  <div class="text-muted small">{{ equipment.modelo }}</div>
+                </div>
               </td>
-              <td>
+              <td data-label="Situação da OS">
                 {% if manutencao.status == 'aberta' %}
-                  <span class="badge bg-danger-light text-danger px-3">Aberta</span>
+                  <span class="badge bg-danger-light text-danger">Aberta</span>
                 {% else %}
-                  <span class="badge bg-success-light text-success px-3">Encerrada</span>
+                  <span class="badge bg-success-light text-success">Encerrada</span>
                 {% endif %}
               </td>
-              <td>
-                {{ status_badge(manutencao.status_equipamento) }}
-                {% if manutencao.status_equipamento_em %}<small class="d-block text-muted mt-1">Última alteração<br>{{ manutencao.status_equipamento_em|maintenance_datetime }}</small>{% endif %}
+              <td data-label="Status do equipamento">
+                <div>
+                  {{ status_badge(manutencao.status_equipamento) }}
+                  {% if manutencao.status_equipamento_em %}<small class="d-block text-muted mt-1">Última alteração<br>{{ manutencao.status_equipamento_em|maintenance_datetime }}</small>{% endif %}
+                </div>
               </td>
-              <td class="text-muted small">{{ (manutencao.aberta_em|maintenance_datetime) if manutencao.aberta_em else '-' }}</td>
-              <td class="text-muted small">{{ (manutencao.encerrada_em|maintenance_datetime) if manutencao.encerrada_em else '-' }}</td>
-              <td><span class="badge bg-light text-dark border">{{ manutencao.pecas_usadas|sum(attribute='quantidade_usada') }}</span></td>
-              <td class="text-muted small">
-                Abertura: {{ manutencao.aberta_por.nome_uvis if manutencao.aberta_por else '-' }}<br>
-                Encerramento: {{ manutencao.encerrada_por.nome_uvis if manutencao.encerrada_por else '-' }}
+              {% for etapa, data, responsavel in [('Abertura', manutencao.aberta_em, manutencao.aberta_por), ('Encerramento', manutencao.encerrada_em, manutencao.encerrada_por)] %}
+              <td data-label="{{ etapa }}">
+                <div class="small">
+                  {{ (data|maintenance_datetime) if data else '—' }}
+                  {% if responsavel %}<div class="text-muted mt-1">Por {{ responsavel.nome_uvis }}</div>{% endif %}
+                </div>
               </td>
-              <td class="text-end pe-3">
+              {% endfor %}
+              <td class="text-center" data-label="Peças"><span class="badge bg-light text-dark border">{{ manutencao.pecas_usadas|sum(attribute='quantidade_usada') }}</span></td>
+              <td class="text-end pe-3" data-label="Ações">
                 <div class="manutencoes-historico-actions">
                   <a href="{{ url_for('main.equipamento_manutencao_detalhe', manutencao_id=manutencao.id) }}" class="btn btn-sm btn-outline-primary" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.equipamento_manutencao_detalhe', manutencao_id=manutencao.id)) if central_ti_url_allowed is defined else true) else 'false' }}">
-                    <i class="bi bi-eye me-1"></i> Ver
+                    <i class="bi bi-eye"></i> Ver
                   </a>
                   <a href="{{ url_for('main.equipamento_manutencao_historico_pdf', manutencao_id=manutencao.id) }}" class="btn btn-sm btn-outline-primary" target="_blank" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.equipamento_manutencao_historico_pdf', manutencao_id=manutencao.id)) if central_ti_url_allowed is defined else true) else 'false' }}">
-                    <i class="bi bi-file-earmark-pdf me-1"></i> PDF
+                    <i class="bi bi-file-earmark-pdf"></i> PDF
                   </a>
                 </div>
               </td>
             </tr>
             {% else %}
             <tr>
-              <td colspan="8" class="text-center text-muted py-5">{{ 'Nenhuma manutenção encontrada com os filtros selecionados.' if status_selecionado else 'Nenhuma manutenção registrada para este equipamento.' if equipamento_selecionado else 'Nenhuma manutenção registrada.' }}</td>
+              <td colspan="7" class="text-center text-muted py-5">{{ 'Nenhuma manutenção encontrada com os filtros selecionados.' if status_selecionado else 'Nenhuma manutenção registrada para este equipamento.' if equipamento_selecionado else 'Nenhuma manutenção registrada.' }}</td>
             </tr>
             {% endfor %}
           </tbody>

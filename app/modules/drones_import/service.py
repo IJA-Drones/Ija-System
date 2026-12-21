@@ -448,7 +448,9 @@ def _validate_batch_uniques(items, *, agro=False):
             seen_anac.add(registro_anac)
 
 
-def _create_urban_drone(item, prefeitura_id):
+def _create_urban_drone(item, prefeitura_id, *, user=None):
+    from app.modules.equipamentos.movimentacoes import registrar_posicao_inicial
+
     modelo = _clean_text(item.get("modelo")) or "Drone sem modelo"
     numero_serie = _clean_text(item.get("numero_serie"))
     registro_anac = _clean_text(item.get("registro_anac")) or _generate_provisional_anac(numero_serie)
@@ -457,6 +459,7 @@ def _create_urban_drone(item, prefeitura_id):
     _ensure_unique_or_raise(Equipamentos, "numero_serie", numero_serie, "Número de série")
     _ensure_unique_or_raise(Drones, "registro_anac", registro_anac, "Registro ANAC")
 
+    base = _normalize_lookup(item.get("equipe_nome")) == "base" and not _parse_int(item.get("equipe_id"))
     drone = Drones(
         tipo_equipamento="drones",
         modelo=modelo,
@@ -468,10 +471,11 @@ def _create_urban_drone(item, prefeitura_id):
         pmd_kg=_parse_float(item.get("pmd_kg"), default=0.0),
         categoria=_clean_text(item.get("categoria")),
         ano_fabricacao=_parse_int(item.get("ano_fabricacao")),
-        equipe_id=_resolve_urban_team_id(item, prefeitura_id),
+        equipe_id=None if base else _resolve_urban_team_id(item, prefeitura_id),
         prefeitura_id=prefeitura_id,
     )
     db.session.add(drone)
+    registrar_posicao_inicial(drone, user, base=base, motivo="Importação de planilha")
     return drone
 
 
@@ -498,7 +502,7 @@ def _create_agro_equipment(item, prefeitura_id):
     return equipamento
 
 
-def import_drone_spreadsheet(file_storage, *, agro=False, prefeitura_id=None):
+def import_drone_spreadsheet(file_storage, *, agro=False, prefeitura_id=None, user=None):
     if file_storage is None or not file_storage.filename:
         raise ValueError("Envie uma planilha para importar.")
     if prefeitura_id is None:
@@ -518,7 +522,7 @@ def import_drone_spreadsheet(file_storage, *, agro=False, prefeitura_id=None):
             imported.append(
                 _create_agro_equipment(item, prefeitura_id)
                 if agro
-                else _create_urban_drone(item, prefeitura_id)
+                else _create_urban_drone(item, prefeitura_id, user=user)
             )
 
         if not imported:

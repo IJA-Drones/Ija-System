@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% from "_equipamento_movimentacao.html" import cabecalho_movimentacao, posicao_atual, acoes_movimentacao, data_movimento with context %}
+
+{% block extra_styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/components/buttons.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/controles.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/equipamentos_movimentacao.css') }}">
+{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-4 mov-pagina">
+    {{ cabecalho_movimentacao('Histórico de movimentações') }}
+    <section class="card shadow-sm rounded-4 p-3 p-sm-4 mb-4">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+            <div>
+                <h3 class="h5 text-primary">Situação atual</h3>
+                {{ posicao_atual(posicao, true) }}
+            </div>
+            <div class="d-flex flex-wrap gap-2">
+                {{ acoes_movimentacao(equipamento.id, posicao, historico=false) }}
+                {% if not eh_drone %}
+                <a href="{{ url_for('main.historico_controle', controle_id=equipamento.id) }}" class="btn btn-outline-secondary btn-sm">
+                    <i class="bi bi-journal-text" aria-hidden="true"></i>Histórico de alterações
+                </a>
+                {% endif %}
+            </div>
+        </div>
+    </section>
+    <section class="card shadow-sm rounded-4 p-3 p-sm-4">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+            <h3 class="h5 text-primary mb-0">Movimentações registradas</h3>
+            <span class="small text-muted">Horário de São Paulo</span>
+        </div>
+        {% set tipos = {'inicial': 'Posição inicial', 'temporaria': 'Saída temporária', 'definitiva': 'Movimentação definitiva', 'devolucao': 'Devolução'} %}
+        {% if registros.items %}
+        <ol class="list-unstyled control-timeline mb-0">
+            {% for registro in registros.items %}
+            <li class="control-timeline-event">
+                <article>
+                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                        <h4 class="h6 fw-semibold mb-0">{{ tipos.get(registro.tipo, 'Movimentação') }}</h4>
+                        <strong class="small">{{ data_movimento(registro.ocorrido_em) }}</strong>
+                    </div>
+                    <p class="text-muted small mb-2">
+                        {{ registro.destino.equipamento }} · Registro por {{ registro.usuario_nome }}
+                        {% if registro.criado_em %}em {{ data_movimento(registro.criado_em) }}{% endif %}
+                    </p>
+                    <dl class="mov-percurso">
+                        {% for titulo, ponto in [('Origem', registro.origem), ('Destino', registro.destino)] %}
+                        <div>
+                            <dt class="text-muted small">{{ titulo }}</dt>
+                            <dd class="mb-0">
+                                <strong>{{ ponto.local }}</strong>
+                                {% if ponto.responsavel %}<div class="small">Responsável · {{ ponto.responsavel }}</div>{% endif %}
+                            </dd>
+                        </div>
+                        {% endfor %}
+                    </dl>
+                    {% if registro.motivo %}<p class="small mb-1"><strong>Motivo</strong> · {{ registro.motivo }}</p>{% endif %}
+                    {% if registro.previsto_em %}<p class="small mb-1"><strong>Previsão de retorno</strong> · {{ data_movimento(registro.previsto_em) }}</p>{% endif %}
+                    {% if itens_por_movimento.get(registro.id) %}
+                    <p class="small mb-1"><strong>Controles</strong> · {{ itens_por_movimento[registro.id]|join(', ') }}</p>
+                    {% endif %}
+                    {% if registro.observacoes %}
+                    <p class="small mb-0"><strong>Observações</strong> · <span class="mov-notas">{{ registro.observacoes }}</span></p>
+                    {% endif %}
+                </article>
+            </li>
+            {% endfor %}
+        </ol>
+        {% else %}
+        <p class="text-muted mb-0">Nenhuma movimentação registrada para este equipamento.</p>
+        {% endif %}
+        {% if registros.pages > 1 %}
+        <nav class="mt-4 d-flex flex-wrap justify-content-between align-items-center gap-2" aria-label="Páginas das movimentações">
+            <span class="small text-muted">Página {{ registros.page }} de {{ registros.pages }}</span>
+            <div class="d-flex gap-2">
+                {% if registros.has_prev %}<a class="btn btn-sm btn-outline-secondary" href="{{ url_for('main.historico_movimentacoes', equipamento_id=equipamento.id, page=registros.prev_num) }}">Anterior</a>{% endif %}
+                {% if registros.has_next %}<a class="btn btn-sm btn-outline-secondary" href="{{ url_for('main.historico_movimentacoes', equipamento_id=equipamento.id, page=registros.next_num) }}">Próxima</a>{% endif %}
+            </div>
+        </nav>
+        {% endif %}
+    </section>
+</div>
+{% endblock %}

@@ -1,0 +1,66 @@
+{% macro data_movimento(data) -%}
+    {% if data %}<time datetime="{{ data.isoformat() }}">{{ data.strftime('%d/%m/%Y %H:%M') }}</time>{% else %}—{% endif %}
+{%- endmacro %}
+
+{% macro posicao_atual(posicao, detalhada=false) %}
+    {% if posicao %}
+    <div class="mov-posicao">
+        <strong><i class="bi {{ 'bi-building' if posicao.local == 'Base' else 'bi-geo-alt' }} me-1" aria-hidden="true"></i>{{ posicao.local }}</strong>
+        {% if posicao.responsavel %}<span>Responsável · {{ posicao.responsavel }}</span>{% endif %}
+        {% if detalhada and posicao.ocorrido_em %}<span class="text-muted">Desde {{ data_movimento(posicao.ocorrido_em) }}</span>{% endif %}
+        {% if posicao.temporaria %}
+            <span class="mov-prazo {{ 'mov-vencida' if posicao.vencida }}">
+                <i class="bi {{ 'bi-exclamation-triangle' if posicao.vencida else 'bi-clock' }} me-1" aria-hidden="true"></i>
+                {{ 'Devolução vencida' if posicao.vencida else 'Devolução pendente' }}
+            </span>
+            {% if posicao.previsto_em %}<span>Previsão · {{ data_movimento(posicao.previsto_em) }}</span>{% endif %}
+            {% if posicao.acompanha_drone_id %}<span class="text-muted">Retorno junto com o drone</span>{% endif %}
+        {% endif %}
+    </div>
+    {% endif %}
+{% endmacro %}
+
+{% macro link_acao(url, icone, texto, menu) %}
+    {% if menu %}<li>{% endif %}
+    <a class="{{ 'dropdown-item py-2' if menu else 'btn btn-outline-primary btn-sm' }}" href="{{ url }}">
+        <i class="bi {{ icone }} me-1" aria-hidden="true"></i>{{ texto }}
+    </a>
+    {% if menu %}</li>{% endif %}
+{% endmacro %}
+
+{% macro acoes_movimentacao(id, posicao, menu=false, historico=true) %}
+    {% if pode_movimentar and posicao %}
+        {% if posicao.temporaria %}
+            {{ link_acao(url_for('main.devolver_equipamento', equipamento_id=posicao.acompanha_drone_id or id),
+                         'bi-arrow-return-left', 'Devolver com o drone' if posicao.acompanha_drone_id else 'Devolver', menu) }}
+        {% else %}
+            {{ link_acao(url_for('main.movimentar_equipamento', equipamento_id=id), 'bi-arrow-left-right', 'Movimentar', menu) }}
+        {% endif %}
+    {% endif %}
+    {% if historico and pode_ver_movimentacoes %}
+        {{ link_acao(url_for('main.historico_movimentacoes', equipamento_id=id), 'bi-clock-history', 'Histórico de movimentações', menu) }}
+    {% endif %}
+{% endmacro %}
+
+{% macro opcoes_equipes(equipes, escolhido, prefixo='') %}
+    {% for e in equipes %}
+        {% set valor = prefixo ~ e.id %}
+        <option value="{{ valor }}" {{ 'selected' if escolhido|string == valor }}>{{ e.rotulo_movimentacao or e.nome_equipe }}</option>
+    {% endfor %}
+{% endmacro %}
+
+{% macro cabecalho_movimentacao(titulo) %}
+<header class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+    <div>
+        <h2 class="text-dark mb-2">{{ titulo }}</h2>
+        <p class="mb-0">
+            <i class="bi {{ 'bi-airplane-engines' if eh_drone else 'bi-controller' }} me-1 text-primary" aria-hidden="true"></i>
+            <strong>{{ equipamento.renomacao }}</strong>
+            <span class="text-muted">· {{ equipamento.modelo }} · S/N {{ equipamento.numero_serie or 'não informado' }}</span>
+        </p>
+    </div>
+    <a href="{{ url_for('main.listar_drones' if eh_drone else 'main.listar_controles') }}" class="btn btn-outline-secondary">
+        <i class="bi bi-arrow-left" aria-hidden="true"></i>Voltar para {{ 'drones' if eh_drone else 'controles' }}
+    </a>
+</header>
+{% endmacro %}

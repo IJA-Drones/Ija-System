@@ -16,6 +16,5 @@
     background: var(--bs-primary);
 }
 @media (max-width: 767px) {
-    .control-table { min-width: 720px; }
     .control-page h2 { font-size: 1.65rem; }
 }

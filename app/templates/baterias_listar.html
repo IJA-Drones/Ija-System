@@ -3,7 +3,8 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/components/tables.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/components/forms.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/components/buttons.css') }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/baterias_listar.css', v='20261126-inventario') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/baterias_listar.css', v='20261221-tabelas') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/components/equipamentos-tabelas.css') }}">
 {% endblock %}
 {% block content %}
 <div class="container-fluid py-4 battery-page">
@@ -38,18 +39,72 @@
     <div class="battery-explanation mb-3"><i class="bi bi-info-circle" aria-hidden="true"></i><span>Equipe, responsáveis e veículos seguem o drone vinculado. O registro de ciclos é opcional e manual.</span></div>
     <div class="card border-0 shadow-sm rounded-4 overflow-hidden">
         <div class="p-3 p-md-4 border-bottom d-flex flex-wrap gap-2 justify-content-between align-items-center"><strong>Baterias encontradas <span class="badge bg-light text-primary ms-1">{{ total }}</span></strong><span class="small text-muted">15 registros por página</span></div>
-        <div class="table-responsive">
-            <table class="table mb-0 align-middle battery-table">
-                <thead class="table-light"><tr><th>Bateria</th><th>Drone, equipe e responsáveis</th><th>Ciclos opcionais</th><th>Última atualização</th><th>Ações</th></tr></thead>
+        <div class="table-responsive eq-tabela-wrap">
+            <table class="table mb-0 align-middle battery-table eq-tabela">
+                <thead class="table-light">
+                    <tr>
+                        <th scope="col">Bateria</th>
+                        <th scope="col">Drone, equipe e responsáveis</th>
+                        <th scope="col">Ciclos opcionais</th>
+                        <th scope="col">Última atualização</th>
+                        <th scope="col">Ações</th>
+                    </tr>
+                </thead>
                 <tbody>
                     {% for b in baterias %}
-                    <tr><td><strong>{{ b.renomacao }}</strong><div class="small text-muted mt-1">{{ b.modelo }}</div><div class="small battery-serial mt-1">S/N: {{ b.numero_serie or 'Não informado' }}</div><div class="mt-2 d-flex flex-wrap gap-1"><span class="badge bg-light text-primary border">{{ {'matrice':'Matrice','agras_t10':'Agras T10','outros':'Outros modelos'}[familias[b.id]] }}</span><span class="badge {{ 'bg-success' if b.status=='Ativo' else 'bg-secondary' }}">{{ b.status or 'Não informado' }}</span></div></td>
-                        <td>{% if drones_seguros.get(b.id) %}<div class="mb-2"><span class="badge bg-light text-primary border">{{ drones_seguros[b.id].renomacao }}</span></div>{% elif b.drone_id %}<div class="small text-muted mb-2">Vínculo do drone a revisar</div>{% else %}<div class="small text-muted mb-2">Em estoque · sem drone</div>{% endif %}{% set vinculo=responsabilidades.get(b.id) %}{% include "_equipamento_equipe.html" %}</td>
-                        <td>{% if b.ciclo is not none %}<strong>{{ b.ciclo }}</strong><div class="small text-muted">ciclos cadastrados</div>{% else %}<span class="text-muted">Não informado</span>{% endif %}<div class="small text-muted mt-2">{{ ('Conferido em ' ~ (b.ciclos_atualizados_em|maintenance_datetime)) if b.ciclos_atualizados_em else 'Sem conferência registrada' }}</div></td>
-                        <td>{% if b.atualizado_em %}<strong class="small">{{ b.atualizado_em|maintenance_datetime }}</strong><div class="small text-muted mt-1">{{ (b.atualizado_por.nome_uvis or b.atualizado_por.login) if b.atualizado_por else 'Usuário não disponível' }}</div>{% else %}<span class="small text-muted">Sem atualização registrada</span>{% endif %}</td>
-                        <td><a href="{{ url_for('main.bateria_detalhe', bateria_id=b.id) }}" class="btn btn-outline-primary btn-sm">Detalhes e histórico</a></td>
+                    <tr>
+                        <td data-label="Bateria">
+                            <div>
+                                <strong>{{ b.renomacao }}</strong>
+                                <div class="small text-muted mt-1">{{ b.modelo }}</div>
+                                <div class="small battery-serial mt-1">S/N: {{ b.numero_serie or 'Não informado' }}</div>
+                                <div class="mt-2 d-flex flex-wrap gap-1">
+                                    <span class="badge bg-light text-primary border">{{ {'matrice':'Matrice','agras_t10':'Agras T10','outros':'Outros modelos'}[familias[b.id]] }}</span>
+                                    <span class="badge {{ 'bg-success' if b.status=='Ativo' else 'bg-secondary' }}">{{ b.status or 'Não informado' }}</span>
+                                </div>
+                            </div>
+                        </td>
+                        <td data-label="Drone, equipe e responsáveis">
+                            <div>
+                                {% if drones_seguros.get(b.id) %}
+                                <div class="mb-2"><span class="badge bg-light text-primary border">{{ drones_seguros[b.id].renomacao }}</span></div>
+                                {% elif b.drone_id %}
+                                <div class="small text-muted mb-2">Vínculo do drone a revisar</div>
+                                {% else %}
+                                <div class="small text-muted mb-2">Em estoque · sem drone</div>
+                                {% endif %}
+                                {% set vinculo = responsabilidades.get(b.id) %}
+                                {% include "_equipamento_equipe.html" %}
+                            </div>
+                        </td>
+                        <td data-label="Ciclos opcionais">
+                            <div>
+                                {% if b.ciclo is not none %}
+                                <strong>{{ b.ciclo }}</strong>
+                                <div class="small text-muted">ciclos cadastrados</div>
+                                {% else %}
+                                <span class="text-muted">Não informado</span>
+                                {% endif %}
+                                <div class="small text-muted mt-2">{{ ('Conferido em ' ~ (b.ciclos_atualizados_em|maintenance_datetime)) if b.ciclos_atualizados_em else 'Sem conferência registrada' }}</div>
+                            </div>
+                        </td>
+                        <td data-label="Última atualização">
+                            <div>
+                                {% if b.atualizado_em %}
+                                <strong class="small">{{ b.atualizado_em|maintenance_datetime }}</strong>
+                                <div class="small text-muted mt-1">{{ (b.atualizado_por.nome_uvis or b.atualizado_por.login) if b.atualizado_por else 'Usuário não disponível' }}</div>
+                                {% else %}
+                                <span class="small text-muted">Sem atualização registrada</span>
+                                {% endif %}
+                            </div>
+                        </td>
+                        <td data-label="Ações">
+                            <a href="{{ url_for('main.bateria_detalhe', bateria_id=b.id) }}" class="btn btn-outline-primary btn-sm">Detalhes e histórico</a>
+                        </td>
                     </tr>
-                    {% else %}<tr><td colspan="5" class="text-center py-5 text-muted">{{ 'Nenhuma bateria encontrada para estes filtros.' if counters.total else 'Nenhuma bateria cadastrada.' }}</td></tr>{% endfor %}
+                    {% else %}
+                    <tr><td colspan="5" class="text-center py-5 text-muted">{{ 'Nenhuma bateria encontrada para estes filtros.' if counters.total else 'Nenhuma bateria cadastrada.' }}</td></tr>
+                    {% endfor %}
                 </tbody>
             </table>
         </div>

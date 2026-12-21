@@ -1,9 +1,9 @@
 {% extends "base.html" %}
-{% block content %}
 {% block extra_styles %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/components/buttons.css') }}">
 {% endblock %}
 
+{% block content %}
 <div class="container-fluid py-4" style="max-width: 1200px">
 
   {# --- Cabeçalho --- #}
@@ -17,6 +17,7 @@
   <div class="card info status-primary shadow-sm rounded-4 border-0">
     <div class="card-body p-4">
       <form method="post" action="{{ url_for('main.cadastrar_drone') }}" novalidate data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.cadastrar_drone'), 'POST') if central_ti_url_allowed is defined else true) else 'false' }}">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
 
         {# SEÇÃO 1: IDENTIFICAÇÃO #}
         <div class="d-flex align-items-center mb-3">
@@ -197,23 +198,7 @@
             <div class="form-text small">Aceita vírgula ou ponto.</div>
           </div>
 
-          <div class="col-md-4">
-            <label class="form-label fw-bold small text-muted">
-              <i class="bi bi-people-fill me-1 text-primary"></i> Equipe (opcional)
-            </label>
-            <select name="equipe_id" class="form-select {% if errors.get('equipe_id') %}is-invalid{% endif %}">
-              <option value="">— Sem equipe —</option>
-              {% set chosen = form.get('equipe_id','') %}
-              {% for e in equipes %}
-                <option value="{{ e.id }}" {{ 'selected' if chosen and chosen|int == e.id else '' }}>
-                  {{ e.nome_equipe }}
-                </option>
-              {% endfor %}
-            </select>
-            {% if errors.get('equipe_id') %}
-              <div class="invalid-feedback">{{ errors.get('equipe_id') }}</div>
-            {% endif %}
-          </div>
+          <div class="col-md-4">{% include "_drone_equipe.html" %}</div>
 
           <div class="col-md-4">
             <label class="form-label fw-bold small text-muted">
@@ -250,4 +235,8 @@
   </div>
 </div>
 
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/equipamentos-movimentacao.js') }}" defer></script>
 {% endblock %}
