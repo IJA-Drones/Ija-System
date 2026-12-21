@@ -1293,8 +1293,8 @@ def _compute_agro_cashflow_opening_balances(user, itens: list[dict], ano: int) -
 
 def build_agro_fluxo_caixa_report(user, ano: int | None = None) -> dict:
     lancamentos_contrato = build_financeiro_agro_query(user).all()
-    lancamentos_entradas = build_financeiro_agro_entrada_query(user).all()
-    lancamentos_saidas = build_financeiro_agro_saida_query(user).all()
+    lancamentos_entradas = build_financeiro_agro_entrada_query(user).filter(FinanceiroAgroEntrada.motivo_caixinha.is_(None)).all()
+    lancamentos_saidas = build_financeiro_agro_saida_query(user).filter(FinanceiroAgroSaida.motivo_caixinha.is_(None)).all()
 
     ano = _resolve_agro_report_year([*lancamentos_contrato, *lancamentos_entradas, *lancamentos_saidas], ano)
     itens = []
@@ -1337,8 +1337,8 @@ def build_agro_fluxo_caixa_report(user, ano: int | None = None) -> dict:
                 "cliente_nome": item.cliente_nome,
                 "contrato_id": item.contrato_agro_id,
                 "cultura": item.cultura,
-                "categoria": "Recebivel de contrato",
-                "descricao": "Entrada vinculada ao contrato do Agro.",
+                "categoria": "Recebível de contrato",
+                "descricao": "Entrada vinculada ao contrato.",
                 "documento_referencia": protocolo or f"Contrato #{item.contrato_agro_id}",
                 "detalhamento_imposto": "",
                 "favorecido": item.cliente_nome,
@@ -1627,9 +1627,9 @@ def build_agro_caixa_diario_report(user, data_caixa: date | None = None) -> dict
                 "data": data_caixa,
                 "documento_referencia": (item.contrato.orcamento.protocolo if item.contrato and item.contrato.orcamento else "") or f"Contrato #{item.contrato_agro_id}",
                 "descricao": item.cliente_nome,
-                "categoria": "Recebivel de contrato",
-                "categoria_grupo": "Contratos do Agro",
-                "subcategoria": "Recebivel de contrato",
+                "categoria": "Recebível de contrato",
+                "categoria_grupo": "Contratos",
+                "subcategoria": "Recebível de contrato",
                 "status": item.status,
                 "entrada": valor,
                 "saida": Decimal("0"),
@@ -1638,7 +1638,8 @@ def build_agro_caixa_diario_report(user, data_caixa: date | None = None) -> dict
             }
         )
 
-    for item in build_financeiro_agro_entrada_query(user).all():
+    entradas = build_financeiro_agro_entrada_query(user).filter(FinanceiroAgroEntrada.motivo_caixinha.is_(None))
+    for item in entradas:
         data_movimento = _resolve_agro_cashflow_date(item, realized=True)
         if data_movimento != data_caixa or _agro_report_is_cancelled(item) or not _agro_report_is_realized(item):
             continue
@@ -1662,7 +1663,8 @@ def build_agro_caixa_diario_report(user, data_caixa: date | None = None) -> dict
             }
         )
 
-    for item in build_financeiro_agro_saida_query(user).all():
+    saidas = build_financeiro_agro_saida_query(user).filter(FinanceiroAgroSaida.motivo_caixinha.is_(None))
+    for item in saidas:
         data_movimento = _resolve_agro_cashflow_date(item, realized=True)
         if data_movimento != data_caixa or _agro_report_is_cancelled(item) or not _agro_report_is_realized(item):
             continue

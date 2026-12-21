@@ -100,7 +100,7 @@
           <div class="relatorio-contas-filter-grid">
             <div class="relatorio-contas-filter-field">
               <label>Busca geral</label>
-              <input type="text" class="form-control form-control-sm" name="q" value="{{ filters.q }}" placeholder="Cliente, fornecedor, descricao, doc...">
+              <input type="text" class="form-control form-control-sm" name="q" value="{{ filters.q }}" placeholder="Cliente, fornecedor, descrição ou documento">
             </div>
             <div class="relatorio-contas-filter-field">
               <label>Movimento</label>
@@ -133,7 +133,7 @@
               <select name="tipo_saida" class="form-select form-select-sm">
                 <option value="">Todos</option>
                 {% for tipo in tipo_options %}
-                  <option value="{{ tipo }}" {% if filters.tipo_saida == tipo %}selected{% endif %}>{{ tipo }}</option>
+                  <option value="{{ tipo }}" {% if filters.tipo_saida == tipo %}selected{% endif %}>{{ tipo|financeiro_tipo_saida }}</option>
                 {% endfor %}
               </select>
             </div>
@@ -366,7 +366,7 @@
             <div class="relatorio-contas-detail-grid">
               <div class="relatorio-contas-detail-item">
                 <span class="relatorio-contas-detail-label">Movimento</span>
-                <div class="relatorio-contas-detail-value">{{ item.movimento }}</div>
+                <div class="relatorio-contas-detail-value">{{ 'SAÍDA' if item.movimento == 'SAIDA' else item.movimento }}</div>
               </div>
               <div class="relatorio-contas-detail-item">
                 <span class="relatorio-contas-detail-label">Situação</span>

@@ -1,6 +1,6 @@
 import uuid
 
-from flask import current_app, g, jsonify, render_template, request
+from flask import Response, current_app, g, jsonify, render_template, request
 from werkzeug.exceptions import HTTPException
 
 from app.extensions import db
@@ -47,6 +47,9 @@ def _render_error(code: int, titulo=None, mensagem=None):
             "code": code,
             "request_id": request_id,
         }), code
+
+    if code == 404 and request.endpoint == "static":
+        return Response("Arquivo não encontrado.\n", status=404, mimetype="text/plain")
 
     return render_template(
         "erro.html",

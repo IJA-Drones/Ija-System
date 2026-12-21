@@ -9,7 +9,7 @@ from sqlalchemy import select
 
 from app.extensions import db
 from app.models import Equipe, Pilotos, Prefeitura, Solicitacao, Usuario
-from app.modules.piloto_os.upload_queue import LEASE_SECONDS, LIMIT, UploadQueue
+from app.modules.piloto_os.upload_queue import LEASE_SECONDS, LIMIT, STOP_MESSAGE, STOP_STATES, UploadQueue
 
 HISTORY_LIMIT = 100
 PENDING = {'waiting', 'active', 'processing'}
@@ -62,7 +62,7 @@ def build_upload_monitor(root):
     senders, orders = _identities(tickets)
     items = []
     position = 0
-    counts = dict(active=0, waiting=0, inactive=0, errors=0, success=0)
+    counts = dict(active=0, waiting=0, inactive=0, errors=0, success=0, cancelled=0)
     receiving_accounts = {ticket['user_id'] for ticket in tickets
                           if ticket['state'] == 'active' and ticket['seen'] >= now - LEASE_SECONDS}
     for ticket in tickets:
@@ -82,7 +82,7 @@ def build_upload_monitor(root):
             start_label = 'Início do processamento' if started_at else 'Horário não registrado'
         state = ticket['state']
         stale = state in PENDING and ticket['seen'] < now - LEASE_SECONDS
-        if state in {'active', 'processing'}:
+        if state in {'active', 'processing', 'cancelling'}:
             counts['active'] += 1
         queue_position = None
         if state == 'waiting' and not stale:
@@ -101,7 +101,9 @@ def build_upload_monitor(root):
         progress = None
         progress_label = 'Recebimento no servidor'
         message = ''
-        if state == 'waiting':
+        if state in STOP_STATES and not job_id:
+            progress = round(100 * (received or 0) / total, 1) if total and session else None
+        elif state == 'waiting':
             message = ('Aguardando o envio atual desta conta.' if ticket['user_id'] in receiving_accounts
                        else 'Aguardando uma vaga na fila.')
             progress = round(100 * (received or 0) / total, 1) if total else None
@@ -118,7 +120,15 @@ def build_upload_monitor(root):
                 error = job.get('error')
             else:
                 message = 'Processamento registrado; detalhes indisponíveis.'
-        if state == 'error':
+        if state in STOP_STATES:
+            status = state
+            error = None
+            if state == 'cancelled':
+                counts['cancelled'] += 1
+                message = STOP_MESSAGE
+            else:
+                message = 'Aguardando o servidor encerrar a operação em andamento.'
+        elif state == 'error':
             status = 'error'
         elif state == 'success':
             status = 'success'
@@ -143,7 +153,7 @@ def build_upload_monitor(root):
         elif status == 'active' and last_part_at and received < total and last_part_at < now - LEASE_SECONDS:
             status = 'stalled'
             message = 'O aparelho continua enviando sinal. A última parte foi confirmada há mais de 2 minutos.'
-        terminal = status in {'success', 'error'}
+        terminal = status in {'success', 'error', 'cancelled'}
         finished_at = None
         if terminal:
             # Worker metadata records the terminal result before admission is

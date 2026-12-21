@@ -13,9 +13,9 @@
     <div>
       <h2 class="text-dark m-0">
         <i class="bi bi-bank me-2 text-primary"></i>
-        {{ 'Novo Banco' if modo == 'novo' else 'Editar Banco' }}
+        {{ 'Novo banco' if modo == 'novo' else 'Editar banco' }}
       </h2>
-      <p class="text-muted small mb-0">Esse banco sera usado nos lancamentos de contrato, entrada e saida da empresa.</p>
+      <p class="text-muted small mb-0">Esse banco será usado nos lançamentos de contratos, entradas e saídas da empresa.</p>
     </div>
     <a href="{{ url_for('main.agro_bancos_listar') }}" class="btn btn-outline-secondary btn-sm d-flex align-items-center gap-2" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_bancos_listar')) if central_ti_url_allowed is defined else true) else 'false' }}">
       <i class="bi bi-arrow-left"></i> Voltar
@@ -28,7 +28,7 @@
         <div class="row g-3">
           <div class="col-md-4">
             <label class="form-label fw-bold small text-muted">Nome interno *</label>
-            <input type="text" name="nome" value="{{ form.get('nome', '') }}" class="form-control {% if errors.get('nome') %}is-invalid{% endif %}" placeholder="Ex.: Banco Operacional Agro">
+            <input type="text" name="nome" value="{{ form.get('nome', '') }}" class="form-control {% if errors.get('nome') %}is-invalid{% endif %}" placeholder="Ex.: Banco operacional">
             {% if errors.get('nome') %}<div class="invalid-feedback">{{ errors.get('nome') }}</div>{% endif %}
           </div>
           <div class="col-md-4">
@@ -43,7 +43,7 @@
                   name="banco_nome"
                   value="{{ form.get('banco_nome', '') }}"
                   class="form-control {% if errors.get('banco_nome') %}is-invalid{% endif %}"
-                  placeholder="Digite o codigo ou nome do banco"
+                  placeholder="Digite o código ou o nome do banco"
                   autocomplete="off"
                   aria-expanded="false"
                   aria-controls="banco_agro_results"
@@ -68,7 +68,7 @@
               </div>
             </div>
             <div class="form-text">
-              Pesquise pelo codigo ou pelo nome do banco.
+              Pesquise pelo código ou pelo nome do banco.
             </div>
           </div>
           <div class="col-md-4">
@@ -82,7 +82,7 @@
           </div>
 
           <div class="col-md-3">
-            <label class="form-label fw-bold small text-muted">Agencia</label>
+            <label class="form-label fw-bold small text-muted">Agência</label>
             <input type="text" name="agencia" value="{{ form.get('agencia', '') }}" class="form-control">
           </div>
           <div class="col-md-3">
@@ -97,13 +97,13 @@
           <div class="col-md-3">
             <label class="form-label fw-bold small text-muted">Ativo</label>
             <select name="ativo" class="form-select">
-              <option value="SIM" {% if form.get('ativo', 'SIM') == 'SIM' %}selected{% endif %}>SIM</option>
-              <option value="NAO" {% if form.get('ativo') == 'NAO' %}selected{% endif %}>NAO</option>
+              <option value="SIM" {% if form.get('ativo', 'SIM') == 'SIM' %}selected{% endif %}>Sim</option>
+              <option value="NAO" {% if form.get('ativo') == 'NAO' %}selected{% endif %}>Não</option>
             </select>
           </div>
 
           <div class="col-12">
-            <label class="form-label fw-bold small text-muted">Observacoes</label>
+            <label class="form-label fw-bold small text-muted">Observações</label>
             <textarea name="observacoes" rows="3" class="form-control">{{ form.get('observacoes', '') }}</textarea>
           </div>
         </div>

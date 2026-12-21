@@ -1240,6 +1240,7 @@ class Notificacao(db.Model):
     __tablename__ = "notificacoes"
 
     TITULO_URGENCIA_CHECKLIST = "URGÊNCIA no checklist"
+    EVENTOS_RESPONSAVEL_QUADRO = ("atribuicao", "devolucao", "aprovacao")
 
     id = db.Column(db.Integer, primary_key=True)
 
@@ -1275,7 +1276,8 @@ class Notificacao(db.Model):
         db.Index("uq_notificacao_lembrete_checklist_semanal", "usuario_id", "semana_lembrete_checklist", unique=True),
         db.CheckConstraint(
             "(tarefa_equipe_id IS NULL AND evento_quadro IS NULL) OR "
-            "(tarefa_equipe_id IS NOT NULL AND evento_quadro IS NOT NULL AND evento_quadro IN ('atribuicao', 'revisao'))",
+            "(tarefa_equipe_id IS NOT NULL AND evento_quadro IS NOT NULL "
+            "AND evento_quadro IN ('atribuicao', 'revisao', 'devolucao', 'aprovacao'))",
             name="ck_notificacoes_evento_quadro",
         ),
     )
@@ -2197,6 +2199,7 @@ class FinanceiroAgroSaida(ValoresContaFinanceira, db.Model):
     cliente_agro_id = db.Column(db.Integer, db.ForeignKey("clientes_agro.id"), nullable=True, index=True)
     fornecedor_agro_id = db.Column(db.Integer, db.ForeignKey("fornecedores_agro.id"), nullable=True, index=True)
     banco_agro_id = db.Column(db.Integer, db.ForeignKey("banco_agro.id"), nullable=True, index=True)
+    motivo_caixinha = db.Column(db.String(1000))
 
     tipo_saida = db.Column(db.String(30), nullable=False, default=TIPO_DESPESA, index=True)
     categoria = db.Column(db.String(120), nullable=False, index=True)
@@ -2238,6 +2241,10 @@ class FinanceiroAgroSaida(ValoresContaFinanceira, db.Model):
     banco_agro = db.relationship("BancoAgro", back_populates="financeiros_agro_saidas", lazy="joined")
 
     __table_args__ = (
+        db.CheckConstraint(
+            "motivo_caixinha IS NULL OR (banco_agro_id IS NULL AND length(trim(motivo_caixinha)) BETWEEN 1 AND 1000)",
+            name="ck_financeiro_agro_saidas_caixinha",
+        ),
         db.Index("ix_financeiro_agro_saidas_competencia", "competencia_ano", "competencia_mes"),
         db.Index("ix_financeiro_agro_saidas_status_vencimento", "status", "data_vencimento"),
         db.Index("ix_financeiro_agro_saidas_tipo_status", "tipo_saida", "status"),
@@ -2273,6 +2280,7 @@ class FinanceiroAgroEntrada(ValoresContaFinanceira, db.Model):
     prefeitura_id = db.Column(db.Integer, db.ForeignKey("prefeituras.id"), nullable=True, index=True)
     cliente_agro_id = db.Column(db.Integer, db.ForeignKey("clientes_agro.id"), nullable=True, index=True)
     banco_agro_id = db.Column(db.Integer, db.ForeignKey("banco_agro.id"), nullable=True, index=True)
+    motivo_caixinha = db.Column(db.String(1000))
 
     categoria = db.Column(db.String(120), nullable=False, index=True)
     subcategoria = db.Column(db.String(120), index=True)
@@ -2311,6 +2319,10 @@ class FinanceiroAgroEntrada(ValoresContaFinanceira, db.Model):
     banco_agro = db.relationship("BancoAgro", back_populates="financeiros_agro_entradas", lazy="joined")
 
     __table_args__ = (
+        db.CheckConstraint(
+            "motivo_caixinha IS NULL OR (banco_agro_id IS NULL AND length(trim(motivo_caixinha)) BETWEEN 1 AND 1000)",
+            name="ck_financeiro_agro_entradas_caixinha",
+        ),
         db.Index("ix_financeiro_agro_entradas_competencia", "competencia_ano", "competencia_mes"),
         db.Index("ix_financeiro_agro_entradas_status_vencimento", "status", "data_vencimento"),
         db.Index("ix_financeiro_agro_entradas_categoria_status", "categoria", "status"),

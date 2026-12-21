@@ -47,23 +47,14 @@
           </div>
           <div class="col-md-4">
             <label class="form-label fw-bold small text-muted">Cliente / referência *</label>
-            <input id="cliente_nome" type="text" name="cliente_nome" value="{{ form.get('cliente_nome', '') }}" class="form-control {% if errors.get('cliente_nome') %}is-invalid{% endif %}" placeholder="Ex.: Cliente Agro / aporte / banco">
+            <input id="cliente_nome" type="text" name="cliente_nome" value="{{ form.get('cliente_nome', '') }}" class="form-control {% if errors.get('cliente_nome') %}is-invalid{% endif %}" placeholder="Ex.: nome do cliente ou referência do aporte">
             {% if errors.get('cliente_nome') %}<div class="invalid-feedback">{{ errors.get('cliente_nome') }}</div>{% endif %}
           </div>
           <div class="col-md-4">
             <label class="form-label fw-bold small text-muted">Forma de recebimento</label>
             <input type="text" name="forma_recebimento" value="{{ form.get('forma_recebimento', '') }}" class="form-control" placeholder="PIX, TED, boleto...">
           </div>
-          <div class="col-md-4">
-            <label class="form-label fw-bold small text-muted">Banco Agro *</label>
-            <select name="banco_agro_id" class="form-select {% if errors.get('banco_agro_id') %}is-invalid{% endif %}">
-              <option value="">Selecione</option>
-              {% for banco in bancos %}
-                <option value="{{ banco.id }}" {% if form.get('banco_agro_id')|string == banco.id|string %}selected{% endif %}>{{ banco.nome }} - {{ banco.banco_nome }}</option>
-              {% endfor %}
-            </select>
-            {% if errors.get('banco_agro_id') %}<div class="invalid-feedback">{{ errors.get('banco_agro_id') }}</div>{% endif %}
-          </div>
+          {% with banco_coluna='col-md-4' %}{% include '_agro_financeiro_banco_manual.html' %}{% endwith %}
         </div>
 
         <hr class="text-muted opacity-25 my-4">
@@ -106,7 +97,7 @@
             {% if errors.get('descricao') %}<div class="invalid-feedback">{{ errors.get('descricao') }}</div>{% endif %}
           </div>
           <div class="col-md-3">
-            <label class="form-label fw-bold small text-muted">NF / Doc</label>
+            <label class="form-label fw-bold small text-muted">NF / documento</label>
             <input type="text" name="documento_referencia" value="{{ form.get('documento_referencia', '') }}" class="form-control" placeholder="NF, recibo, contrato...">
           </div>
           <div class="col-md-3">
@@ -189,7 +180,7 @@
         </div>
 
         <small class="text-muted d-block mt-4">
-          Campos com <span class="text-danger">*</span> sao obrigatorios.
+          Campos com <span class="text-danger">*</span> são obrigatórios.
         </small>
 
         <div class="d-flex justify-content-end flex-wrap gap-2 mt-5">
@@ -219,6 +210,7 @@
 {% endblock %}
 
 {% block scripts %}
+  <script src="{{ url_for('static', filename='js/agro-caixinha.js') }}" defer></script>
   <script src="{{ url_for('static', filename='js/agro-competencias.js') }}" defer></script>
   {% if modo == 'novo' %}<script src="{{ url_for('static', filename='js/agro-parcelamento.js', v='20261118-1') }}" defer></script>{% endif %}
   {{ super() }}

@@ -3,6 +3,7 @@
 import hashlib
 import json
 import secrets
+from datetime import date, timedelta
 from io import BytesIO
 from pathlib import Path
 
@@ -10,8 +11,8 @@ from flask import Blueprint, abort, current_app, flash, g, jsonify, make_respons
 from flask_login import current_user, login_required
 from markupsafe import escape
 from requests import RequestException
-from sqlalchemy import case, func, or_
-from sqlalchemy.orm import joinedload
+from sqlalchemy import case, false, func, or_
+from sqlalchemy.orm import contains_eager, joinedload, load_only
 from werkzeug.wsgi import get_input_stream
 
 from app.core.errors import _render_error
@@ -20,10 +21,13 @@ from app.modules.configuracoes.service import MAX_IMAGE_BYTES, normalize_image
 from app.shared.csrf_security import CSRF_SESSION_KEY, csrf_token
 from app.shared.file_recovery import FileRecoveryError
 from app.shared.skybox import SkyboxError, SkyboxFileNotFoundError, stream_skybox_file
+from app.shared.timezone import current_brazil_date
 from . import service
-from .models import ChamadoInterno, ChamadoInternoEvento, ChamadoInternoImagem, ChamadoInternoRelatorio, TarefaEquipe
+from .models import ChamadoInterno, ChamadoInternoEvento, ChamadoInternoImagem, ChamadoInternoRelatorio, SprintEquipe, TarefaEquipe
 
 bp = Blueprint("suporte_interno", __name__, url_prefix="/suporte-interno")
+PENDENCIAS_QUADRO = {"revisao": "em_revisao", "encerrar": "concluido"}
+FILTROS_SPRINT = ("atual", "sem")
 
 
 @bp.url_value_preprocessor
@@ -103,6 +107,7 @@ def opcoes_chamado():
         "CATEGORIAS": service.CATEGORIAS,
         "PRIORIDADES": service.PRIORIDADES,
         "STATUS": service.STATUS,
+        "CHAMADOS_ENCERRADOS": service.ENCERRADOS,
         "suporte_csrf": csrf_token(required=True),
     }
 
@@ -366,15 +371,45 @@ def _tarefas_visiveis():
     return query
 
 
-def _revisao_quadro(tarefas, equipe, filtros, perfil):
-    # Uma transferência pode retirar a última tarefa visível sem alterar as demais.
-    itens = sorted((t.id, t.versao, t.responsavel_id, t.chamado_id) for t in tarefas)
-    estado = (perfil, filtros, [tuple(membro) for membro in equipe], itens)
+def _filtro_sprint():
+    valor = request.args.get("sprint", "")
+    if valor in FILTROS_SPRINT:
+        return valor
+    if len(valor) <= 10 and valor.isascii() and valor.isdecimal() and 0 < int(valor) <= 2_147_483_647:
+        return int(valor)
+    return None
+
+
+def _revisao_quadro(revisoes, equipe, filtros, perfil, hoje, sprints):
+    calendario = (
+        hoje.isoformat(),
+        [(sprint.id, sprint.inicio.isoformat(), sprint.fim.isoformat(), sprint.nome, sprint.objetivo,
+          sprint.encerrada_em.isoformat() if sprint.encerrada_em else None) for sprint in sprints],
+    )
+    estado = (perfil, filtros, [tuple(membro) for membro in equipe], calendario, sorted(tuple(linha) for linha in revisoes))
     return hashlib.sha256(json.dumps(estado).encode()).hexdigest()
 
 
 def _quadro(*, parcial=False, erro=None, codigo=200):
     query = _tarefas_visiveis()
+    hoje = current_brazil_date()
+    historico_sprints = SprintEquipe.query.order_by(SprintEquipe.inicio).all()
+    sprints = [sprint for sprint in historico_sprints if service.sprint_planejavel(sprint, hoje)]
+    sprint_atual = next((sprint for sprint in sprints if sprint.inicio <= hoje), None)
+    proxima_sprint = next((sprint for sprint in sprints if sprint.inicio > hoje), None)
+    filtro_sprint = _filtro_sprint()
+    sprint_selecionada = next((sprint for sprint in historico_sprints if sprint.id == filtro_sprint), None)
+    if filtro_sprint == "atual":
+        query = query.filter(TarefaEquipe.sprint_id == sprint_atual.id if sprint_atual else false())
+    elif filtro_sprint == "sem":
+        query = query.filter(TarefaEquipe.sprint_id.is_(None))
+    elif sprint_selecionada:
+        query = query.filter(TarefaEquipe.sprint_id == sprint_selecionada.id)
+    else:
+        filtro_sprint = None
+    pendencia = request.args.get("pendencia")
+    if pendencia not in PENDENCIAS_QUADRO:
+        pendencia = None
     origem = request.args.get("origem", "")
     canal = request.args.get("canal", "")
     if canal not in service.CANAIS_TAREFA:
@@ -395,37 +430,62 @@ def _quadro(*, parcial=False, erro=None, codigo=200):
     if canal:
         query = query.filter_by(canal_origem=canal)
 
-    filtros = {"origem": origem or None, "canal": canal or None, "minhas": atribuicao or None}
+    query = (query.outerjoin(ChamadoInterno, TarefaEquipe.chamado_id == ChamadoInterno.id)
+             .outerjoin(SprintEquipe, TarefaEquipe.sprint_id == SprintEquipe.id))
+    filtros = {"origem": origem or None, "canal": canal or None, "minhas": atribuicao or None,
+               "pendencia": pendencia, "sprint": filtro_sprint}
     sessao = (current_user.id, service.can_manage_team_board(current_user), csrf_token(required=True))
     perfil = hashlib.sha256(json.dumps(sessao).encode()).hexdigest()
     equipe = service.eligible_devs()
     if parcial and request.if_none_match:
         # Na consulta periódica, evite carregar os textos e renderizar cartões sem mudanças.
-        versoes = query.with_entities(
-            TarefaEquipe.id, TarefaEquipe.versao, TarefaEquipe.responsavel_id, TarefaEquipe.chamado_id,
+        revisoes = query.with_entities(
+            TarefaEquipe.id, TarefaEquipe.versao, TarefaEquipe.responsavel_id, TarefaEquipe.chamado_id, TarefaEquipe.sprint_id,
+            ChamadoInterno.status, SprintEquipe.nome,
         ).all()
-        revisao = _revisao_quadro(versoes, equipe, filtros, perfil)
+        revisao = _revisao_quadro(revisoes, equipe, filtros, perfil, hoje, historico_sprints)
         if request.if_none_match.contains_weak(revisao):
             return "", 304, {"ETag": f'"{revisao}"'}
 
-    tarefas = query.options(
+    tarefas = query.add_columns(ChamadoInterno.status).options(
         joinedload(TarefaEquipe.responsavel).load_only(Usuario.nome_uvis).lazyload("*"),
+        contains_eager(TarefaEquipe.sprint).load_only(SprintEquipe.nome),
     ).order_by(
         case({"high": 0, "medium": 1, "low": 2}, value=TarefaEquipe.prioridade),
         TarefaEquipe.atualizado_em.desc(), TarefaEquipe.id.desc(),
     ).all()
     colunas = {etapa: [] for etapa in service.ETAPAS_QUADRO}
-    for tarefa in tarefas:
-        colunas[tarefa.status].append(tarefa)
-    # A versão devolvida corresponde às linhas efetivamente renderizadas, mesmo
-    # se outra pessoa gravou uma alteração entre as duas consultas.
-    revisao = _revisao_quadro(tarefas, equipe, filtros, perfil)
+    pendencias = dict.fromkeys(PENDENCIAS_QUADRO, 0)
+    status_chamados = {}
+    revisoes = []
+    for tarefa, status_chamado in tarefas:
+        pendencia_tarefa = None
+        if tarefa.status == "em_revisao":
+            pendencia_tarefa = "revisao"
+        elif tarefa.status == "concluido" and status_chamado and status_chamado not in service.ENCERRADOS:
+            pendencia_tarefa = "encerrar"
+        if pendencia_tarefa:
+            pendencias[pendencia_tarefa] += 1
+        if not pendencia or pendencia == pendencia_tarefa:
+            colunas[tarefa.status].append(tarefa)
+            status_chamados[tarefa.id] = status_chamado
+        revisoes.append((
+            tarefa.id, tarefa.versao, tarefa.responsavel_id, tarefa.chamado_id, tarefa.sprint_id, status_chamado,
+            tarefa.sprint.nome if tarefa.sprint else None,
+        ))
+    # Inclua as tarefas dos dois atalhos para atualizar seus totais mesmo com um atalho ativo.
+    revisao = _revisao_quadro(revisoes, equipe, filtros, perfil, hoje, historico_sprints)
     contexto = dict(colunas=colunas, equipe=equipe, transicoes=service.team_task_transitions,
-                    filtros=filtros, filtros_ativos=sum(bool(v) for v in filtros.values()))
+                    filtros=filtros, filtros_ativos=sum(bool(filtros[campo]) for campo in ("origem", "canal", "minhas")),
+                    status_chamados=status_chamados, pendencias=pendencias, sprints=sprints,
+                    sprint_atual=sprint_atual, proxima_sprint=proxima_sprint, hoje=hoje,
+                    historico_sprints=historico_sprints, sprint_selecionada=sprint_selecionada)
     if parcial:
         resposta = jsonify(
             colunas=render_template("suporte_interno/_quadro_colunas.html", **contexto),
             progresso=render_template("suporte_interno/_quadro_progresso.html", **contexto),
+            sprints=render_template("suporte_interno/_quadro_sprints.html", **contexto),
+            pendencias=pendencias,
             perfil=perfil,
         )
         resposta.set_etag(revisao)
@@ -475,13 +535,35 @@ def avisos_quadro():
     return jsonify(_avisos_quadro())
 
 
-def _voltar_quadro(item):
+def _filtros_retorno_quadro():
     filtros = {campo: request.args[campo] for campo in ("origem", "canal", "minhas") if request.args.get(campo)}
+    pendencia = request.args.get("pendencia")
+    if pendencia in PENDENCIAS_QUADRO:
+        filtros["pendencia"] = pendencia
+    sprint = _filtro_sprint()
+    if sprint is not None:
+        filtros["sprint"] = sprint
+    return filtros
+
+
+def _voltar_quadro(item):
+    filtros = _filtros_retorno_quadro()
     visivel = service.can_manage_team_board(current_user) or item.responsavel_id == current_user.id
     if filtros.get("minhas") == "1":
         visivel = item.responsavel_id == current_user.id
     elif filtros.get("minhas") == "sem":
         visivel = item.responsavel_id is None
+    if filtros.get("pendencia"):
+        visivel = visivel and item.status == PENDENCIAS_QUADRO[filtros["pendencia"]]
+    sprint = filtros.get("sprint")
+    if sprint == "sem":
+        visivel = visivel and item.sprint_id is None
+    elif sprint == "atual":
+        hoje = current_brazil_date()
+        atual = service.sprints_planejaveis(hoje).filter(SprintEquipe.inicio <= hoje).first()
+        visivel = visivel and atual is not None and item.sprint_id == atual.id
+    elif sprint is not None:
+        visivel = visivel and item.sprint_id == sprint
     return redirect(url_for(".quadro", **filtros, _anchor=f"tarefa-{item.id}" if visivel else None), code=303)
 
 
@@ -490,6 +572,161 @@ def _confirmar_atribuicao(item):
         flash(f"Tarefa #{item.id} atribuída a {escape(item.responsavel.nome_uvis)}.", "success")
     else:
         flash(f"Tarefa #{item.id} ficou sem responsável.", "success")
+    return _voltar_quadro(item)
+
+
+@bp.route("/quadro/sprints/nova", methods=["GET", "POST"])
+def nova_sprint():
+    if not service.can_manage_team_board(current_user):
+        abort(403)
+    erro, codigo = None, 200
+    filtros = _filtros_retorno_quadro()
+    if request.method == "POST":
+        form = request.form
+        try:
+            sprint = service.create_team_sprint(current_user, form)
+        except service.ConflictError as exc:
+            erro, codigo = str(exc), 409
+        except ValueError as exc:
+            erro, codigo = str(exc), 422
+        else:
+            flash(f'Sprint “{escape(sprint.nome)}” criada. Escolha os cards no quadro.', "success")
+            return redirect(url_for(".quadro", **{**filtros, "sprint": None}), code=303)
+    else:
+        hoje = current_brazil_date()
+        inicio = hoje - timedelta(days=hoje.weekday())
+        calendario = SprintEquipe.query.filter(SprintEquipe.fim >= inicio).order_by(SprintEquipe.inicio)
+        for sprint in calendario:
+            if sprint.inicio < inicio + SprintEquipe.DURACAO and sprint.fim >= inicio:
+                inicio = sprint.fim + timedelta(days=1)
+        form = {"inicio": inicio.isoformat()}
+    return render_template("suporte_interno/nova_sprint.html", form=form, filtros=filtros, erro=erro), codigo
+
+
+@bp.route("/quadro/sprints/<int:sprint_id>/editar", methods=["GET", "POST"])
+def editar_sprint(sprint_id):
+    if not service.can_manage_team_board(current_user):
+        abort(403)
+    sprint = SprintEquipe.query.filter_by(id=sprint_id).first_or_404()
+    if sprint.encerrada_em is not None:
+        return _quadro(erro="Esta sprint já foi encerrada.", codigo=409)
+    filtros = _filtros_retorno_quadro()
+    erro, codigo = None, 200
+    form = {"nome": sprint.nome, "fim": sprint.fim.isoformat()}
+    if request.method == "POST":
+        try:
+            service.edit_team_sprint(sprint_id, current_user, request.form)
+        except service.ConflictError as exc:
+            erro, codigo = str(exc), 409
+            sprint = SprintEquipe.query.filter_by(id=sprint_id).first_or_404()
+            form = {"nome": sprint.nome, "fim": sprint.fim.isoformat()}
+        except ValueError as exc:
+            erro, codigo, form = str(exc), 422, request.form
+        else:
+            flash("Sprint atualizada.", "success")
+            return redirect(url_for(".quadro", **filtros), code=303)
+    return render_template(
+        "suporte_interno/nova_sprint.html", sprint=sprint, form=form, filtros=filtros, erro=erro,
+    ), codigo
+
+
+@bp.route("/quadro/sprints/<int:sprint_id>/cards", methods=["GET", "POST"])
+def adicionar_cards_sprint(sprint_id):
+    if not service.can_manage_team_board(current_user):
+        abort(403)
+    sprint = SprintEquipe.query.filter_by(id=sprint_id).first_or_404()
+    erro, codigo = None, 200
+    selecao = request.form.getlist("cards")
+    if request.method == "POST":
+        try:
+            total = service.add_team_tasks_to_sprint(
+                sprint_id, current_user, selecao, versao=request.form.get("versao"),
+            )
+        except service.ConflictError as exc:
+            erro, codigo = str(exc), 409
+        except ValueError as exc:
+            erro, codigo = str(exc), 422
+        else:
+            flash("Card adicionado à sprint." if total == 1 else f"{total} cards adicionados à sprint.", "success")
+            return redirect(url_for(".quadro", sprint="atual"), code=303)
+    hoje = current_brazil_date()
+    atual = sprint.inicio <= hoje and service.sprint_planejavel(sprint, hoje)
+    cards = []
+    if atual:
+        cards = (_tarefas_visiveis()
+                 .filter(or_(TarefaEquipe.sprint_id.is_(None), TarefaEquipe.sprint_id != sprint.id))
+                 .options(
+                     load_only(TarefaEquipe.id, TarefaEquipe.titulo, TarefaEquipe.status, TarefaEquipe.versao,
+                               TarefaEquipe.chamado_id, TarefaEquipe.sprint_id),
+                     joinedload(TarefaEquipe.sprint).load_only(SprintEquipe.nome),
+                 )
+                 .order_by(TarefaEquipe.status == "concluido", TarefaEquipe.titulo, TarefaEquipe.id).all())
+    elif erro is None:
+        erro, codigo = "Esta sprint já não é a atual. Abra o quadro para escolher outra sprint.", 409
+    return render_template(
+        "suporte_interno/adicionar_cards_sprint.html", sprint=sprint, cards=cards, selecao=set(selecao),
+        atual=atual, filtros=_filtros_retorno_quadro(), erro=erro,
+    ), codigo
+
+
+@bp.route("/quadro/sprints/<int:sprint_id>/encerrar", methods=["GET", "POST"])
+def encerrar_sprint(sprint_id):
+    if not service.can_manage_team_board(current_user):
+        abort(403)
+    sprint = SprintEquipe.query.filter_by(id=sprint_id).first_or_404()
+    filtros = _filtros_retorno_quadro()
+    erro, codigo = None, 200
+    selecao = request.form.getlist("cards")
+    if request.method == "POST":
+        try:
+            total = service.close_team_sprint(sprint_id, current_user, request.form, selecao)
+        except service.ConflictError as exc:
+            erro, codigo = str(exc), 409
+        except ValueError as exc:
+            erro, codigo = str(exc), 422
+        else:
+            mensagem = "Sprint encerrada."
+            if total == 1:
+                mensagem += " 1 card foi levado para a próxima sprint."
+            elif total:
+                mensagem += f" {total} cards foram levados para a próxima sprint."
+            flash(mensagem, "success")
+            return redirect(url_for(".quadro", sprint=sprint_id), code=303)
+
+    hoje = current_brazil_date()
+    if sprint.encerrada_em is not None or sprint.inicio > hoje:
+        return _quadro(erro="Esta sprint não está disponível para encerramento.", codigo=409)
+    proxima = service.proxima_sprint_para(sprint, hoje)
+    cards = (_tarefas_visiveis()
+             .filter(TarefaEquipe.sprint_id == sprint.id, TarefaEquipe.status != "concluido")
+             .options(load_only(TarefaEquipe.id, TarefaEquipe.titulo, TarefaEquipe.status, TarefaEquipe.versao,
+                                TarefaEquipe.chamado_id))
+             .order_by(TarefaEquipe.titulo, TarefaEquipe.id).all())
+    inicio = None
+    if not proxima and cards:
+        ultimo_fim = SprintEquipe.query.with_entities(func.max(SprintEquipe.fim)).scalar()
+        if ultimo_fim < date.max:
+            inicio = max(hoje, ultimo_fim + timedelta(days=1))
+    return render_template(
+        "suporte_interno/encerrar_sprint.html", sprint=sprint, proxima=proxima, cards=cards, inicio=inicio,
+        selecao=set(selecao), form=request.form, filtros=filtros, erro=erro,
+    ), codigo
+
+
+@bp.post("/quadro/tarefas/<int:tarefa_id>/sprint")
+def planejar_tarefa(tarefa_id):
+    if not service.can_manage_team_board(current_user):
+        abort(403)
+    _tarefas_visiveis().filter_by(id=tarefa_id).first_or_404()
+    try:
+        item = service.plan_team_task(
+            tarefa_id, current_user, versao=request.form.get("versao"), sprint_id=request.form.get("sprint_id"),
+        )
+    except service.ConflictError as exc:
+        return _quadro(erro=str(exc), codigo=409)
+    except ValueError as exc:
+        return _quadro(erro=str(exc), codigo=422)
+    flash("Tarefa incluída na sprint." if item.sprint_id is not None else "Tarefa retirada da sprint.", "success")
     return _voltar_quadro(item)
 
 
@@ -581,6 +818,49 @@ def mover_tarefa(tarefa_id):
     return _acao_cartao(tarefa_id, "move")
 
 
+@bp.route("/quadro/tarefas/<int:tarefa_id>/devolver", methods=["GET", "POST"])
+def devolver_tarefa(tarefa_id):
+    if not service.can_manage_team_board(current_user):
+        abort(403)
+    item = _tarefas_visiveis().filter_by(id=tarefa_id).first_or_404()
+    erro, codigo = None, 200
+    if request.method == "POST":
+        try:
+            service.update_team_task(item, current_user, request.form, action="return")
+        except service.ConflictError as exc:
+            erro, codigo = str(exc), 409
+        except ValueError as exc:
+            erro, codigo = str(exc), 422
+        else:
+            flash(f"Tarefa #{item.id} devolvida para ajustes.", "success")
+            return _voltar_quadro(item)
+        item = _tarefas_visiveis().filter_by(id=tarefa_id).first_or_404()
+    elif item.status != "em_revisao":
+        erro, codigo = "A tarefa já saiu de revisão.", 409
+    return render_template(
+        "suporte_interno/devolver_tarefa.html", tarefa=item, filtros=_filtros_retorno_quadro(),
+        limite_motivo=service.MOTIVO_DEVOLUCAO_MAX, motivo=request.form.get("motivo_devolucao", ""), erro=erro,
+    ), codigo
+
+
 @bp.post("/quadro/tarefas/<int:tarefa_id>/responsavel")
 def atribuir_tarefa(tarefa_id):
     return _acao_cartao(tarefa_id, "assign")
+
+
+@bp.post("/quadro/tarefas/<int:tarefa_id>/apagar")
+def apagar_tarefa(tarefa_id):
+    if not service.can_manage_team_board(current_user):
+        abort(403)
+    TarefaEquipe.query.filter_by(id=tarefa_id, chamado_id=None).first_or_404()
+    try:
+        service.delete_team_task(
+            tarefa_id, current_user, versao=request.form.get("versao"),
+            confirmada=request.form.get("confirmar") == "sim",
+        )
+    except service.ConflictError as exc:
+        return _quadro(erro=str(exc), codigo=409)
+    except ValueError as exc:
+        return _quadro(erro=str(exc), codigo=422)
+    flash(f"Tarefa #{tarefa_id} apagada.", "success")
+    return redirect(url_for(".quadro", **_filtros_retorno_quadro()), code=303)

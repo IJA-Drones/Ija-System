@@ -45,15 +45,18 @@ def _request(url, *, method="GET", timeout=10, headers=None, json_body=None):
         return response.status, body
 
 
-def _health_is_ok(health_url, timeout):
+def _health_status(health_url, timeout):
     try:
         status, body = _request(health_url, timeout=timeout)
-    except (OSError, urllib.error.URLError, urllib.error.HTTPError) as exc:
+    except urllib.error.HTTPError as exc:
+        print(f"Health check falhou: HTTP {exc.code}")
+        return exc.code
+    except OSError as exc:
         print(f"Health check falhou: {exc}")
-        return False
+        return 0
 
     print(f"Health check respondeu HTTP {status}: {body[:200]}")
-    return 200 <= status < 300
+    return status
 
 
 def _trigger_render_deploy(deploy_hook_url, timeout):
@@ -70,7 +73,7 @@ def _trigger_render_deploy(deploy_hook_url, timeout):
 def _wait_for_recovery(health_url, attempts, delay, timeout):
     for attempt in range(1, attempts + 1):
         print(json.dumps({"recovery_attempt": attempt, "health_url": health_url}))
-        if _health_is_ok(health_url, timeout):
+        if 200 <= _health_status(health_url, timeout) < 300:
             return True
         if attempt < attempts and delay > 0:
             time.sleep(delay)
@@ -103,8 +106,8 @@ def main():
     deploy_hook_url = (os.getenv("RENDER_DEPLOY_HOOK_URL") or "").strip()
     event_url = (os.getenv("WATCHDOG_EVENT_URL") or "").strip()
     event_token = (os.getenv("WATCHDOG_EVENT_TOKEN") or "").strip()
-    retries = _env_int("WATCHDOG_RETRIES", 3)
-    retry_delay = _env_int("WATCHDOG_RETRY_DELAY_SECONDS", 20, minimum=0)
+    retries = _env_int("WATCHDOG_RETRIES", 7)
+    retry_delay = _env_int("WATCHDOG_RETRY_DELAY_SECONDS", 30, minimum=0)
     timeout = _env_int("WATCHDOG_TIMEOUT_SECONDS", 10)
     recovery_retries = _env_int("WATCHDOG_RECOVERY_RETRIES", 45)
     recovery_delay = _env_int("WATCHDOG_RECOVERY_DELAY_SECONDS", 10, minimum=0)
@@ -117,18 +120,21 @@ def main():
         return 2
 
     started_at = _utcnow_iso()
-    failures = 0
     for attempt in range(1, retries + 1):
         print(json.dumps({"attempt": attempt, "health_url": health_url}))
-        if _health_is_ok(health_url, timeout):
+        status = _health_status(health_url, timeout)
+        if 200 <= status < 300:
             print("Aplicacao saudavel. Nenhum deploy necessario.")
             return 0
 
-        failures += 1
+        if 400 <= status < 500 and status not in {408, 429}:
+            print(f"Health check retornou HTTP {status}. Verifique WATCHDOG_HEALTH_URL e suas permissoes.")
+            return 2
+
         if attempt < retries and retry_delay > 0:
             time.sleep(retry_delay)
 
-    print(f"Aplicacao falhou {failures}/{retries} vezes. Disparando deploy do ultimo commit.")
+    print(f"Aplicacao falhou {retries}/{retries} vezes. Disparando deploy do ultimo commit.")
     if not _trigger_render_deploy(deploy_hook_url, timeout):
         return 1
 
@@ -138,7 +144,7 @@ def main():
         "status": "redeploy_triggered" if recovered else "redeploy_triggered_unconfirmed",
         "source": "github-actions",
         "health_url": health_url,
-        "failures": failures,
+        "failures": retries,
         "attempts": retries,
         "started_at": started_at,
         "recovered_at": _utcnow_iso() if recovered else None,
@@ -146,7 +152,7 @@ def main():
     if not _record_watchdog_event(event_url, event_token, event_payload, timeout):
         return 1
 
-    return 0
+    return 0 if recovered else 1
 
 
 if __name__ == "__main__":

@@ -1,0 +1,39 @@
+{% extends 'suporte_interno/base.html' %}
+{% import 'suporte_interno/_componentes.html' as ui %}
+{% set quadro = url_for('suporte_interno.quadro', **filtros) %}
+{% block title %}Adicionar cards à sprint · Quadro da equipe{% endblock %}
+{% block central %}
+{{ ui.voltar(quadro, 'Quadro da equipe') }}
+<header class="sup-page-title">
+  <h1>Adicionar cards à sprint</h1>
+  <p>{{ sprint.nome }} · {{ sprint.inicio.strftime('%d/%m/%Y') }} a {{ sprint.fim.strftime('%d/%m/%Y') }}</p>
+</header>
+{{ ui.erro(erro) }}
+{% if atual and cards %}
+<form class="sup-panel sup-pad sup-stack sup-sprint-selecao" method="post" data-sup-selecao-sprint>
+  {{ ui.csrf(suporte_csrf) }}
+  <input type="hidden" name="versao" value="{{ sprint.versao }}">
+  <label class="sup-field" data-sup-sprint-busca hidden>Buscar cards
+    <input type="search" placeholder="Título, número do card ou chamado">
+  </label>
+  {% if cards|selectattr('sprint_id')|list %}
+  <p class="sup-hint">Se você selecionar um card de outra sprint, ele será movido para esta.</p>
+  {% endif %}
+  <fieldset class="sup-fieldset sup-sprint-card-lista">
+    <legend class="visually-hidden">Cards disponíveis</legend>
+    {% set mostrar_sprint = true %}
+    {% for card in cards %}
+      {% include 'suporte_interno/_sprint_card_opcao.html' %}
+    {% endfor %}
+  </fieldset>
+  <p class="sup-hint" data-sup-sprint-busca-vazia hidden>Nenhum card encontrado.</p>
+  <div class="sup-form-actions">
+    <p class="sup-hint sup-sprint-selecionados" data-sup-sprint-selecionados aria-live="polite"></p>
+    <a class="sup-link" href="{{ quadro }}">Cancelar</a>
+    <button class="sup-button" type="submit">{{ ui.icon('plus-lg') }} Adicionar selecionados</button>
+  </div>
+</form>
+{% elif atual %}
+<div class="sup-panel sup-pad">Nenhum card disponível para adicionar.</div>
+{% endif %}
+{% endblock %}

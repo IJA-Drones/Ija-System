@@ -15,13 +15,14 @@ from alembic.operations import Operations
 from alembic.script import ScriptDirectory
 from pypdf import PdfWriter
 import pytest
+from sqlalchemy import create_engine
 
 from app import create_app
 from app.extensions import db
 from app.models import AuditoriaUsuario, FeedbackTopico, Notificacao, Usuario, UsuarioPresenca
 from app.modules.suporte_interno import azul, routes, service
 from app.modules.suporte_interno.models import (
-    ChamadoInterno, ChamadoInternoEvento, ChamadoInternoImagem, ChamadoInternoRelatorio, TarefaEquipe,
+    ChamadoInterno, ChamadoInternoEvento, ChamadoInternoImagem, ChamadoInternoRelatorio, SprintEquipe, TarefaEquipe,
 )
 from app.shared import skybox
 from config import Config
@@ -449,9 +450,356 @@ def test_quadro_avisa_gestores_a_cada_envio_para_revisao_sem_duplicar(app, board
         assert manager.get(task).status_code == 200
         assert manager.get(notices).json['total'] == 0
     for version, status in ((4, 'em_andamento'), (5, 'em_revisao')):
-        assert dev.post(move, data={'versao': version, 'status': status, '_csrf_token': TOKEN}).status_code == 303
+        assert dev.post(move, data={
+            'versao': version, 'status': status, '_csrf_token': TOKEN,
+            'motivo_devolucao': 'Repita o teste com o arquivo completo.',
+        }).status_code == 303
     assert dev.get(notices).json['total'] == 0
     assert other_dev.get(notices).json['total'] == 1
+
+
+def test_quadro_devolucao_exige_motivo_e_notifica_responsavel_ate_a_aprovacao(app, board_members):
+    intern, peer, dev = board_members
+    board = BASE + '/quadro'
+    notices = board + '/avisos'
+    task = intern.post(board + '/tarefas/nova', data={
+        'titulo': 'Validar a exportação', 'descricao': 'Conferir os totais.', '_csrf_token': TOKEN,
+    }).location
+    move, send_back = task + '/mover', task + '/devolver'
+    for version, status in enumerate(('em_andamento', 'em_revisao'), 1):
+        assert intern.post(move, data={'versao': version, 'status': status, '_csrf_token': TOKEN}).status_code == 303
+    assert f'href="{send_back}"' in dev.get(task).text
+    assert send_back + '?pendencia=revisao' in dev.get(board + '?pendencia=revisao').text
+    assert 'name="motivo_devolucao"' in dev.get(send_back).text
+    assert intern.get(send_back).status_code == 403
+    reason = 'Inclua a validação com filtros ativos.\nConfira os totais na segunda página.'
+    form = {'versao': 3, 'motivo_devolucao': reason, '_csrf_token': TOKEN}
+    assert intern.post(send_back, data=form).status_code == 403
+    assert dev.post(move, data={'versao': 3, 'status': 'em_andamento', '_csrf_token': TOKEN}).status_code == 422
+    for invalid in ('  ', 'a' * (service.MOTIVO_DEVOLUCAO_MAX + 1)):
+        assert dev.post(send_back, data={**form, 'motivo_devolucao': invalid}).status_code == 422
+    assert dev.post(send_back, data={**form, 'versao': 2}).status_code == 409
+    assert intern.get(notices).json['total'] == 0
+
+    returned = dev.post(send_back + '?pendencia=revisao', data=form)
+    assert returned.status_code == 303 and returned.location == board + '?pendencia=revisao'
+    assert dev.post(send_back, data=form).status_code == 409
+    notice = intern.get(notices).json['ultimo']
+    assert 'devolvida para ajustes' in notice['titulo'] and reason in notice['mensagem']
+    assert dev.get(notice['url']).status_code == peer.get(notice['url']).status_code == 404
+    assert intern.get(notice['url']).location == task
+    assert reason in intern.get(task).text and peer.get(task).status_code == 404
+    with app.app_context():
+        card = TarefaEquipe.query.one()
+        assert (card.status, card.versao, card.motivo_devolucao) == ('em_andamento', 4, reason)
+        assert Notificacao.query.filter_by(evento_quadro='devolucao').count() == 1
+        assert not Notificacao.query.filter_by(evento_quadro='revisao', lida_em=None).first()
+
+    assert intern.post(move, data={'versao': 4, 'status': 'em_revisao', '_csrf_token': TOKEN}).status_code == 303
+    assert dev.post(move, data={'versao': 5, 'status': 'concluido', '_csrf_token': TOKEN}).status_code == 303
+    approved = intern.get(notices).json['ultimo']
+    assert 'aprovada' in approved['titulo'] and peer.get(approved['url']).status_code == 404
+    assert reason in intern.get(task).text
+    assert dev.post(task + '/responsavel', data={
+        'versao': 6, 'responsavel_id': 2, '_csrf_token': TOKEN,
+    }).status_code == 303
+    assert all(intern.get(event['url']).status_code == 404 for event in (notice, approved))
+    assert 'atribuída a você' in peer.get(notices).json['ultimo']['titulo']
+
+
+def test_quadro_so_apaga_tarefa_interna_confirmada_por_dev_e_atualiza_as_abas(app, board_members):
+    intern, requester, dev = board_members
+    board = BASE + '/quadro'
+    updates = board + '/atualizacoes?origem=internas'
+    task = dev.post(board + '/tarefas/nova', data={
+        'titulo': 'Tarefa interna de teste', 'descricao': 'Tarefa criada para a conferência.',
+        'prioridade': 'medium', 'responsavel_id': '1', '_csrf_token': TOKEN,
+    }).location
+    ticket = open_ticket(requester, 'Falha na exportação').location
+    linked = dev.get(ticket + '/tarefas/nova').location
+    page = dev.get(board).text
+    assert f'data-url="{task}/apagar"' in page and 'Apagar tarefa interna?' in page
+    assert linked + '/apagar' not in page
+    assert 'data-sup-apagar' not in intern.get(board).text
+    assert dev.get(task + '/apagar').status_code == 405
+
+    confirm = {'_csrf_token': TOKEN, 'versao': 1, 'confirmar': 'sim'}
+    assert dev.post(task + '/apagar', data={**confirm, '_csrf_token': 'inválido'}).status_code == 403
+    assert dev.post(task + '/apagar', data={**confirm, 'confirmar': ''}).status_code == 422
+    assert dev.post(linked + '/apagar', data=confirm).status_code == 404
+    for other in (intern, logged_in(app, 4)):
+        assert other.post(task + '/apagar', data=confirm).status_code == 403
+    assert dev.post(task + '/mover', data={**confirm, 'status': 'em_andamento'}).status_code == 303
+    assert dev.post(task + '/apagar', data=confirm).status_code == 409
+    initial = intern.get(updates)
+    assert f'href="{task}"' in initial.json['colunas'] and initial.headers['X-Quadro-Avisos'].startswith('1:')
+
+    removed = dev.post(task + '/apagar?origem=internas', data={**confirm, 'versao': 2})
+    assert removed.status_code == 303 and removed.location == board + '?origem=internas'
+    assert dev.post(task + '/apagar', data=confirm).status_code == 404
+    assert dev.get(linked).status_code == requester.get(ticket).status_code == 200
+    refreshed = intern.get(updates, headers={'If-None-Match': initial.headers['ETag']})
+    assert refreshed.status_code == 200 and f'href="{task}"' not in refreshed.json['colunas']
+    assert refreshed.headers['X-Quadro-Avisos'] == '0:0'
+    with app.app_context():
+        assert TarefaEquipe.query.one().chamado_id == ChamadoInterno.query.one().id
+        assert not Notificacao.query.filter_by(tarefa_equipe_id=int(task.rsplit('/', 1)[1])).first()
+
+
+def test_sprint_semanal_permanece_filtravel_e_so_dev_pode_planejar_cards(app, dev_intern, monkeypatch):
+    intern, intern_id, token, _ = dev_intern
+    dev, requester = logged_in(app, 3), logged_in(app, 1)
+    hoje = date(2026, 12, 17)
+    monkeypatch.setattr(service, 'current_brazil_date', lambda: hoje)
+    monkeypatch.setattr(routes, 'current_brazil_date', lambda: hoje)
+    board = BASE + '/quadro'
+    create = board + '/sprints/nova'
+    current = board + '/atualizacoes?sprint=atual'
+    backlog = board + '/atualizacoes?sprint=sem'
+    internal = dev.post(board + '/tarefas/nova', data={
+        'titulo': 'Conferir anexos', 'descricao': 'Validar os arquivos.', 'prioridade': 'medium',
+        'responsavel_id': intern_id, '_csrf_token': TOKEN,
+    }).location
+    ticket = open_ticket(requester, 'Corrigir exportação').location
+    linked = dev.get(ticket + '/tarefas/nova').location
+    initial = intern.get(current)
+    assert 'Nenhuma sprint em andamento' in initial.json['sprints']
+    form = {'nome': 'Exportação', 'objetivo': 'Conferir os relatórios.', 'inicio': '2026-12-15', '_csrf_token': TOKEN}
+    assert intern.get(create).status_code == 403
+    assert intern.post(create, data={**form, '_csrf_token': token}).status_code == 403
+    assert dev.post(create, data=form).status_code == 303
+    assert dev.post(create, data={**form, 'inicio': '2026-12-21'}).status_code == 409
+    assert dev.post(create, data={**form, 'inicio': '2026-12-01'}).status_code == 422
+    assert dev.post(create, data={**form, 'nome': 'Organização', 'inicio': '2026-12-22'}).status_code == 303
+    with app.app_context():
+        now, next_week = SprintEquipe.query.order_by(SprintEquipe.inicio).all()
+        assert now.fim == date(2026, 12, 21)
+        now_id, next_id = now.id, next_week.id
+    refreshed = intern.get(current, headers={'If-None-Match': initial.headers['ETag']})
+    assert refreshed.status_code == 200 and '15/12 a 21/12' in refreshed.json['sprints']
+    assert 'Próxima sprint em 22/12' in refreshed.json['sprints']
+    assert f'href="{internal}"' not in refreshed.json['colunas']
+    assert 'Adicionar à sprint' not in intern.get(board).text
+
+    plan = {'sprint_id': now_id, 'versao': 1, '_csrf_token': TOKEN}
+    assert intern.post(internal + '/sprint', data={**plan, '_csrf_token': token}).status_code == 403
+    assert requester.post(linked + '/sprint', data=plan).status_code == 403
+    moved = dev.post(internal + '/sprint?sprint=sem&origem=internas', data=plan)
+    assert moved.status_code == 303 and moved.location == board + '?origem=internas&sprint=sem'
+    assert dev.post(linked + '/sprint', data=plan).status_code == 303
+    assert dev.post(internal + '/sprint', data={**plan, 'sprint_id': 'sem'}).status_code == 409
+    view = intern.get(current, headers={'If-None-Match': refreshed.headers['ETag']})
+    assert view.status_code == 200
+    assert all(f'href="{item}"' in view.json['colunas'] for item in (internal, linked))
+    assert all(f'href="{item}"' not in intern.get(backlog).json['colunas'] for item in (internal, linked))
+    assert f'href="{internal}"' not in intern.get(current + '&origem=chamados').json['colunas']
+    assert dev.post(internal + '/sprint', data={**plan, 'versao': 2, 'sprint_id': 'sem'}).status_code == 303
+    assert f'href="{internal}"' in intern.get(backlog).json['colunas']
+    assert dev.post(internal + '/sprint', data={**plan, 'versao': 3, 'sprint_id': next_id}).status_code == 303
+
+    hoje = date(2026, 12, 22)
+    rollover = intern.get(current, headers={'If-None-Match': view.headers['ETag']})
+    assert rollover.status_code == 200 and 'Organização' in rollover.json['sprints']
+    assert f'href="{internal}"' in rollover.json['colunas'] and f'href="{linked}"' not in rollover.json['colunas']
+    assert dev.post(linked + '/sprint', data={**plan, 'versao': 2}).status_code == 422
+    assert requester.get(ticket).status_code == 200
+    with app.app_context():
+        assert ChamadoInterno.query.one().status == 'em_analise'
+
+
+def test_dev_adiciona_cards_em_lote_e_edita_sprint_atual(app, dev_intern, monkeypatch):
+    intern, _, token, _ = dev_intern
+    dev, member = logged_in(app, 3), logged_in(app, 1)
+    hoje = date(2026, 12, 17)
+    monkeypatch.setattr(service, 'current_brazil_date', lambda: hoje)
+    monkeypatch.setattr(routes, 'current_brazil_date', lambda: hoje)
+    board = BASE + '/quadro'
+    view = board + '/atualizacoes?sprint=atual'
+    create = board + '/sprints/nova'
+    for nome, inicio in (('Sprint atual', '2026-12-14'), ('Próxima', '2026-12-24')):
+        assert dev.post(create, data={'nome': nome, 'inicio': inicio, '_csrf_token': TOKEN}).status_code == 303
+    with app.app_context():
+        atual, proxima = SprintEquipe.query.order_by(SprintEquipe.inicio).all()
+        sprint_path = board + f'/sprints/{atual.id}'
+        atual_id, proxima_id = atual.id, proxima.id
+        assert atual.fim == date(2026, 12, 20)
+    add, edit = sprint_path + '/cards', sprint_path + '/editar'
+    initial = dev.get(board + '?sprint=atual').text
+    assert 'Adicionar cards' in initial and 'Editar sprint' in initial
+    assert intern.get(add).status_code == intern.get(edit).status_code == 403
+
+    ticket = open_ticket(member, 'Validar equipamentos').location
+    linked = dev.get(ticket + '/tarefas/nova').location
+    task = dev.post(board + '/tarefas/nova', data={
+        'titulo': 'Conferir relatórios', 'descricao': 'Checar os filtros.', 'prioridade': 'medium', '_csrf_token': TOKEN,
+    }).location
+    assert dev.post(task + '/sprint', data={'sprint_id': proxima_id, 'versao': 1, '_csrf_token': TOKEN}).status_code == 303
+    id_linked, id_task = (int(path.rsplit('/', 1)[1]) for path in (linked, task))
+    assert 'Validar equipamentos' in dev.get(add).text and 'Sprint · Próxima' in dev.get(add).text
+
+    bulk = {'versao': 1, 'cards': [f'{id_linked}:1', f'{id_task}:2'], '_csrf_token': TOKEN}
+    assert intern.post(add, data={**bulk, '_csrf_token': token}).status_code == 403
+    assert dev.post(add, data={**bulk, 'cards': []}).status_code == 422
+    assert dev.post(add, data={**bulk, 'cards': [f'{id_linked}:1', f'{id_task}:1']}).status_code == 409
+    with app.app_context():
+        assert db.session.get(TarefaEquipe, id_linked).sprint_id is None
+        assert db.session.get(TarefaEquipe, id_task).sprint_id == proxima_id
+    added = dev.post(add, data=bulk)
+    assert added.status_code == 303 and added.location == board + '?sprint=atual'
+    assert 'Conferir relatórios' not in dev.get(add).text
+    previous = intern.get(view)
+    assert f'href="{linked}"' in previous.json['colunas'] and f'href="{task}"' in previous.json['colunas']
+
+    renamed = {'versao': 1, 'nome': 'Revisão dos equipamentos', 'fim': '2026-12-23', '_csrf_token': TOKEN}
+    assert intern.post(edit, data={**renamed, '_csrf_token': token}).status_code == 403
+    assert dev.post(edit, data={**renamed, 'fim': '2026-12-13'}).status_code == 422
+    assert dev.post(edit, data={**renamed, 'fim': '2026-12-24'}).status_code == 409
+    assert dev.post(edit, data=renamed).status_code == 303
+    assert dev.post(edit, data={**renamed, 'nome': 'Edição concorrente'}).status_code == 409
+    refreshed = intern.get(view, headers={'If-None-Match': previous.headers['ETag']})
+    assert refreshed.status_code == 200 and '14/12 a 23/12' in refreshed.json['sprints']
+    assert 'Revisão dos equipamentos' in refreshed.json['sprints']
+    with app.app_context():
+        sprint = db.session.get(SprintEquipe, atual_id)
+        assert (sprint.nome, sprint.inicio, sprint.fim, sprint.versao) == (
+            renamed['nome'], date(2026, 12, 14), date(2026, 12, 23), 2,
+        )
+        assert TarefaEquipe.query.filter_by(sprint_id=sprint.id).count() == 2
+    hoje = date(2026, 12, 22)
+    assert 'Revisão dos equipamentos' in intern.get(view).json['sprints']
+    hoje = date(2026, 12, 24)
+    assert dev.get(add).status_code == 409
+
+
+def test_encerrar_sprint_move_so_pendentes_selecionados_e_preserva_historico(app, dev_intern, monkeypatch):
+    intern, intern_id, token, _ = dev_intern
+    dev, requester = logged_in(app, 3), logged_in(app, 1)
+    hoje = date(2026, 12, 17)
+    monkeypatch.setattr(routes, 'current_brazil_date', lambda: hoje)
+    monkeypatch.setattr(service, 'current_brazil_date', lambda: hoje)
+    with app.app_context():
+        atual = SprintEquipe(nome='Operação de dezembro', inicio=date(2026, 12, 14), fim=date(2026, 12, 20))
+        proxima = SprintEquipe(nome='Operação de fim de ano', inicio=date(2026, 12, 21), fim=date(2026, 12, 27))
+        db.session.add_all([atual, proxima])
+        db.session.flush()
+        cards = [
+            TarefaEquipe(titulo='Levar para próxima', descricao='Teste', sprint=atual, status='em_revisao',
+                         responsavel_id=intern_id),
+            TarefaEquipe(titulo='Manter na origem', descricao='Teste', sprint=atual),
+            TarefaEquipe(titulo='Entrega aprovada', descricao='Teste', sprint=atual, status='concluido',
+                         responsavel_id=intern_id),
+            TarefaEquipe(titulo='Demanda avulsa', descricao='Teste', responsavel_id=3),
+        ]
+        db.session.add_all(cards)
+        db.session.commit()
+        atual_id, proxima_id = atual.id, proxima.id
+        levar, manter, concluido, avulso = (card.id for card in cards)
+
+    board = BASE + '/quadro'
+    close = board + f'/sprints/{atual_id}/encerrar'
+    updates = board + '/atualizacoes'
+    current = intern.get(updates + '?sprint=atual')
+    assert 'Encerrar sprint' in dev.get(board).text and 'Encerrar sprint' not in intern.get(board).text
+    page = dev.get(close)
+    assert page.status_code == 200
+    for titulo in ('Operação de fim de ano', 'Levar para próxima', 'Manter na origem'):
+        assert titulo in page.text
+    for titulo in ('Entrega aprovada', 'Demanda avulsa'):
+        assert titulo not in page.text
+
+    form = {'versao': 1, 'destino': f'{proxima_id}:1', 'cards': [f'{levar}:1'], '_csrf_token': TOKEN}
+    assert intern.get(close).status_code == requester.get(close).status_code == 403
+    assert intern.post(close, data={**form, '_csrf_token': token}).status_code == 403
+    assert dev.post(close, data={**form, 'destino': f'{proxima_id}:2'}).status_code == 409
+    assert dev.post(close, data={**form, 'cards': [f'{levar}:1', f'{concluido}:1']}).status_code == 409
+    assert dev.post(close, data={**form, 'cards': [f'{levar}:1', f'{avulso}:1']}).status_code == 409
+    assert dev.post(close, data={**form, 'cards': [f'{levar}:2']}).status_code == 409
+    with app.app_context():
+        assert db.session.get(SprintEquipe, atual_id).encerrada_em is None
+        assert db.session.get(TarefaEquipe, levar).sprint_id == atual_id
+
+    result = dev.post(close, data=form)
+    assert result.status_code == 303 and result.location == board + f'?sprint={atual_id}'
+    assert dev.post(close, data=form).status_code == 409
+    assert dev.post(board + f'/tarefas/{avulso}/sprint', data={
+        'versao': 1, 'sprint_id': atual_id, '_csrf_token': TOKEN,
+    }).status_code == 422
+    with app.app_context():
+        sprint = db.session.get(SprintEquipe, atual_id)
+        assert sprint.encerrada_em is not None and sprint.fim == date(2026, 12, 20)
+        tarefa = db.session.get(TarefaEquipe, levar)
+        assert (tarefa.sprint_id, tarefa.status, tarefa.responsavel_id) == (proxima_id, 'em_revisao', intern_id)
+        assert db.session.get(TarefaEquipe, manter).sprint_id == atual_id
+        assert db.session.get(TarefaEquipe, concluido).sprint_id == atual_id
+
+    refreshed = intern.get(updates + '?sprint=atual', headers={'If-None-Match': current.headers['ETag']})
+    assert refreshed.status_code == 200 and 'Nenhuma sprint em andamento' in refreshed.json['sprints']
+    assert 'Levar para próxima' not in refreshed.json['colunas']
+    historico = dev.get(result.location).text
+    assert all(s in historico for s in ('Encerrada em', 'Manter na origem', 'Entrega aprovada'))
+    assert 'Levar para próxima' not in historico
+    assert 'Levar para próxima' in intern.get(updates + f'?sprint={proxima_id}').json['colunas']
+    assert 'Demanda avulsa' not in intern.get(updates + '?sprint=sem').json['colunas']
+    all_cards = dev.get(updates).json['colunas']
+    assert all(s in all_cards for s in ('Levar para próxima', 'Manter na origem', 'Entrega aprovada', 'Demanda avulsa'))
+
+
+def test_encerrar_sprint_anterior_cria_destino_so_ao_confirmar(app, monkeypatch):
+    dev = logged_in(app, 3)
+    hoje = date(2026, 12, 17)
+    monkeypatch.setattr(routes, 'current_brazil_date', lambda: hoje)
+    monkeypatch.setattr(service, 'current_brazil_date', lambda: hoje)
+    with app.app_context():
+        anterior = SprintEquipe(nome='Semana anterior', inicio=date(2026, 12, 7), fim=date(2026, 12, 13))
+        pendente = TarefaEquipe(titulo='Revisar drones', descricao='Teste', sprint=anterior)
+        db.session.add(pendente)
+        db.session.commit()
+        sprint_id, card_id = anterior.id, pendente.id
+
+    board = BASE + '/quadro'
+    close = board + f'/sprints/{sprint_id}/encerrar'
+    assert 'Encerrar esta sprint' in dev.get(board + f'?sprint={sprint_id}').text
+    assert 'Criar próxima sprint' in dev.get(close).text
+    form = {'versao': 1, 'destino': '', 'cards': [f'{card_id}:1'], '_csrf_token': TOKEN}
+    assert dev.post(close, data=form).status_code == 422
+    form.update(nome='Semana seguinte', inicio='2026-12-17')
+    assert dev.post(close, data={**form, 'cards': [f'{card_id}:2']}).status_code == 409
+    with app.app_context():
+        assert SprintEquipe.query.count() == 1
+        assert db.session.get(SprintEquipe, sprint_id).encerrada_em is None
+    assert dev.post(close, data=form).status_code == 303
+    with app.app_context():
+        proxima = SprintEquipe.query.filter_by(nome='Semana seguinte').one()
+        assert proxima.inicio == hoje and proxima.fim == date(2026, 12, 23)
+        assert db.session.get(TarefaEquipe, card_id).sprint_id == proxima.id
+        proxima_id = proxima.id
+    # Também é possível encerrar uma sprint sem levar nenhum card.
+    assert dev.post(board + f'/sprints/{proxima_id}/encerrar', data={'versao': 1, '_csrf_token': TOKEN}).status_code == 303
+    with app.app_context():
+        assert db.session.get(TarefaEquipe, card_id).sprint_id == proxima_id
+
+
+def test_migracao_de_termino_preserva_relacao_de_sprint_no_sqlite():
+    revision = ScriptDirectory(str(Path(__file__).resolve().parents[1] / 'migrations')).get_revision('ac5fb3dc7e22')
+    engine = create_engine('sqlite://')
+    try:
+        with engine.begin() as conn:
+            conn.exec_driver_sql('PRAGMA foreign_keys=ON')
+            conn.exec_driver_sql('CREATE TABLE sprints_equipe (id INTEGER PRIMARY KEY, inicio DATE NOT NULL)')
+            conn.exec_driver_sql('''
+                CREATE TABLE tarefas_equipe (id INTEGER PRIMARY KEY,
+                    sprint_id INTEGER REFERENCES sprints_equipe(id) ON DELETE SET NULL)
+            ''')
+            conn.exec_driver_sql("INSERT INTO sprints_equipe VALUES (1, '2026-12-14')")
+            conn.exec_driver_sql("INSERT INTO tarefas_equipe VALUES (1, 1)")
+            with Operations.context(MigrationContext.configure(conn)):
+                revision.module.upgrade()
+                assert conn.exec_driver_sql('SELECT fim, versao FROM sprints_equipe').one() == ('2026-12-20', 1)
+                assert conn.exec_driver_sql('SELECT sprint_id FROM tarefas_equipe').scalar_one() == 1
+                revision.module.downgrade()
+                assert conn.exec_driver_sql('SELECT sprint_id FROM tarefas_equipe').scalar_one() == 1
+    finally:
+        engine.dispose()
 
 
 def test_quadro_consulta_automatica_nao_simula_atividade(app):
@@ -483,6 +831,7 @@ def test_quadro_atualizacoes_respeitam_escopo_filtros_e_transferencia(app, board
     initial = owner.get(updates + filters)
     assert initial.status_code == 200 and initial.is_json
     assert task in initial.json['colunas'] and '<progress' in initial.json['progresso']
+    assert 'sup-quadro-status' not in initial.json['colunas'] and '#triagem-chamado' not in initial.json['colunas']
     assert '<html' not in (initial.json['colunas'] + initial.json['progresso']).lower()
     assert initial.cache_control.private and initial.cache_control.no_store
     etag = initial.headers['ETag']
@@ -544,6 +893,64 @@ def test_quadro_atualizacoes_refletem_equipe_revisao_e_aprovacao(app, board_memb
     done = intern.get(updates, headers={'If-None-Match': review.headers['ETag']})
     assert done.status_code == 200 and task in done.json['colunas'].split('data-etapa="concluido"', 1)[1]
     assert 'value="1"' in done.json['progresso'] and task + '/mover' not in done.json['colunas']
+
+
+def test_quadro_atalhos_contam_pendencias_visiveis_e_preservam_filtros(app, board_members):
+    intern, peer, dev = board_members
+    board = BASE + '/quadro'
+    updates = board + '/atualizacoes'
+    review = dev.post(board + '/tarefas/nova', data={
+        'titulo': 'Revisar relatório', 'descricao': 'Conferir resultados.', 'prioridade': 'medium',
+        'responsavel_id': '1', 'canal_origem': 'email', '_csrf_token': TOKEN,
+    }).location
+    ticket = open_ticket(peer, 'Erro no cadastro').location
+    linked = dev.get(ticket + '/tarefas/nova').location
+    other = dev.post(board + '/tarefas/nova', data={
+        'titulo': 'Guardar os equipamentos', 'descricao': 'Organizar o estoque.', 'prioridade': 'low',
+        'responsavel_id': '2', '_csrf_token': TOKEN,
+    }).location
+    for task in (review, linked, other):
+        for version, status in enumerate(('em_andamento', 'em_revisao'), 1):
+            assert dev.post(task + '/mover', data={
+                'versao': version, 'status': status, '_csrf_token': TOKEN,
+            }).status_code == 303
+    assert dev.post(linked + '/responsavel', data={
+        'versao': 3, 'responsavel_id': 2, '_csrf_token': TOKEN,
+    }).status_code == 303
+    for task, version in [(linked, 4), (other, 3)]:
+        assert dev.post(task + '/mover', data={
+            'versao': version, 'status': 'concluido', '_csrf_token': TOKEN,
+        }).status_code == 303
+
+    for client, totals in ((dev, (1, 1)), (intern, (1, 0)), (peer, (0, 1))):
+        counters = client.get(updates).json['pendencias']
+        assert counters == dict(zip(('revisao', 'encerrar'), totals))
+
+    pending_path = updates + '?pendencia=encerrar'
+    pending = dev.get(pending_path)
+    assert pending.json['pendencias'] == {'revisao': 1, 'encerrar': 1}
+    assert f'href="{linked}"' in pending.json['colunas']
+    assert all(f'href="{task}"' not in pending.json['colunas'] for task in (review, other))
+
+    review_path = updates + '?pendencia=revisao'
+    awaiting_review = dev.get(review_path)
+    assert f'href="{review}"' in awaiting_review.json['colunas']
+    assert f'href="{linked}"' not in awaiting_review.json['colunas']
+    assert dev.get(review_path + '&origem=chamados').json['pendencias'] == {'revisao': 0, 'encerrar': 1}
+    filtered = dev.get(board + '?pendencia=revisao&canal=email').text
+    assert 'name="pendencia" value="revisao"' in filtered
+    assert 'data-sup-contagem-pendencia="revisao" aria-live="polite">1<' in filtered
+    assert parse_qs(urlsplit(dev.post(review + '/mover?pendencia=revisao&canal=email', data={
+        'versao': 3, 'status': 'concluido', '_csrf_token': TOKEN,
+    }).location).query) == {'pendencia': ['revisao'], 'canal': ['email']}
+
+    changed = dev.get(pending_path, headers={'If-None-Match': pending.headers['ETag']})
+    assert changed.status_code == 200 and changed.json['pendencias'] == {'revisao': 0, 'encerrar': 1}
+    assert triage(app, dev, ticket, status='concluido', resumo='Cadastro corrigido.').status_code == 303
+    done = dev.get(pending_path, headers={'If-None-Match': changed.headers['ETag']})
+    assert done.status_code == 200 and done.json['pendencias'] == {'revisao': 0, 'encerrar': 0}
+    assert f'href="{linked}"' not in done.json['colunas']
+    assert dev.get(pending_path, headers={'If-None-Match': done.headers['ETag']}).status_code == 304
 
 
 def test_quadro_transferencia_no_formulario_e_no_cartao(app, board_members):
@@ -657,6 +1064,41 @@ def test_quadro_vinculo_com_chamado_fica_interno_e_nao_duplica(app):
     assert form['descricao'] not in dev.get(path).text
 
 
+def test_quadro_mostra_etapa_e_situacao_do_chamado_e_atualiza_atalho(app, dev_intern):
+    intern, intern_id, _, _ = dev_intern
+    member, dev, peer = logged_in(app, 1), logged_in(app, 3), logged_in(app, 5)
+    path = open_ticket(member, 'Erro na importação').location
+    shortcut = f'{path}#triagem-chamado'
+    board = BASE + '/quadro'
+    updates = board + '/atualizacoes?origem=chamados'
+    task = dev.get(path + '/tarefas/nova').location
+    assert dev.post(task + '/responsavel', data={
+        'responsavel_id': intern_id, 'versao': 1, '_csrf_token': TOKEN,
+    }).status_code == 303
+    for version, status in enumerate(('em_andamento', 'em_revisao', 'concluido'), 2):
+        assert dev.post(task + '/mover', data={
+            'status': status, 'versao': version, '_csrf_token': TOKEN,
+        }).status_code == 303
+
+    cards = intern.get(board).text
+    assert '<dt>Kanban</dt>' in cards and 'data-status="concluido">Concluído</span>' in cards
+    assert '<dt>Chamado</dt>' in cards and 'data-status="em_analise">Em análise</span>' in cards
+    assert f'href="{shortcut}"' in cards and 'Dar retorno ao solicitante' in cards
+    assert 'id="triagem-chamado"' in intern.get(path).text
+    assert member.get(board).status_code == 403
+    assert 'id="triagem-chamado"' not in member.get(path).text
+
+    previous = peer.get(updates)
+    assert f'href="{shortcut}"' in previous.json['colunas']
+    assert triage(app, dev, path, status='concluido', resumo='Importação corrigida.').status_code == 303
+    refreshed = peer.get(updates, headers={'If-None-Match': previous.headers['ETag']})
+    assert refreshed.status_code == 200 and refreshed.headers['ETag'] != previous.headers['ETag']
+    assert refreshed.json['colunas'].count('data-status="concluido">Concluído</span>') == 2
+    assert shortcut not in refreshed.json['colunas']
+    assert f'href="{path}"' in refreshed.json['colunas']
+    assert peer.get(updates, headers={'If-None-Match': refreshed.headers['ETag']}).status_code == 304
+
+
 def test_triagem_conclui_card_em_revisao_somente_com_escolha_e_versao_atuais(app, dev_intern):
     intern, user_id, token, _ = dev_intern
     member, dev = logged_in(app, 1), logged_in(app, 3)
@@ -684,6 +1126,7 @@ def test_triagem_conclui_card_em_revisao_somente_com_escolha_e_versao_atuais(app
         assert (card.status, card.versao, card.revisado_por_id) == ('em_revisao', 3, None)
         assert Notificacao.query.filter_by(evento_quadro='revisao', lida_em=None).count() == 2
     assert triage(app, dev, path, **close, versao_card='3', concluir_card='sim').status_code == 303
+    assert 'aprovada' in intern.get(BASE + '/quadro/avisos').json['ultimo']['titulo']
     with app.app_context():
         card = TarefaEquipe.query.one()
         assert ChamadoInterno.query.one().status == card.status == 'concluido'

@@ -158,7 +158,7 @@
         <table class="table table-hover align-middle mb-0">
           <thead class="table-light">
             <tr>
-              <th>Cliente / Contrato</th>
+              <th>Cliente / contrato</th>
               <th>Operação</th>
               <th>Financeiro</th>
               <th>Comissões</th>
@@ -186,7 +186,7 @@
                   <div class="text-muted small">Recebido: {{ item.valor_recebido|currencybr }}</div>
                   <div class="text-muted small">Saldo em aberto: {{ item.saldo_receber|currencybr }}</div>
                   <div class="text-muted small">Data de vencimento: {{ item.data_vencimento.strftime('%d/%m/%Y') if item.data_vencimento else '-' }}</div>
-                  <div class="text-muted small">Ultimo recebimento: {{ item.data_recebimento.strftime('%d/%m/%Y') if item.data_recebimento else '-' }}</div>
+                  <div class="text-muted small">Último recebimento: {{ item.data_recebimento.strftime('%d/%m/%Y') if item.data_recebimento else '-' }}</div>
                   <div class="text-muted small">Forma de recebimento: {{ item.forma_recebimento or '-' }}</div>
                 </td>
 
@@ -238,7 +238,7 @@
             {% else %}
               <tr>
                 <td colspan="6" class="text-center py-5">
-                  <p class="text-muted mb-0">Nenhum lançamento financeiro agro encontrado.</p>
+                  <p class="text-muted mb-0">Nenhum recebível encontrado.</p>
                 </td>
               </tr>
             {% endfor %}

@@ -1,5 +1,7 @@
 """Chamados exclusivos dos colaboradores da Oceano Azul."""
 
+from datetime import timedelta
+
 from sqlalchemy import and_, case
 from sqlalchemy.ext.hybrid import hybrid_property
 
@@ -7,11 +9,31 @@ from app.extensions import db
 from app.shared.timezone import now_brazil_naive
 
 
+class SprintEquipe(db.Model):
+    __tablename__ = 'sprints_equipe'
+    DURACAO = timedelta(days=7)
+
+    id = db.Column(db.Integer, primary_key=True)
+    nome = db.Column(db.String(100), nullable=False)
+    objetivo = db.Column(db.String(280), nullable=False, default='')
+    inicio = db.Column(db.Date, nullable=False)
+    fim = db.Column(db.Date, nullable=False)
+    encerrada_em = db.Column(db.DateTime)
+    versao = db.Column(db.Integer, nullable=False, default=1, server_default='1')
+
+    __mapper_args__ = {'version_id_col': versao}
+    __table_args__ = (
+        db.UniqueConstraint('inicio', name='uq_sprints_equipe_inicio'),
+        db.CheckConstraint('fim >= inicio', name='ck_sprints_equipe_periodo'),
+    )
+
+
 class TarefaEquipe(db.Model):
     __tablename__ = 'tarefas_equipe'
 
     id = db.Column(db.Integer, primary_key=True)
     chamado_id = db.Column(db.Integer, db.ForeignKey('chamados_internos.id', ondelete='SET NULL'))
+    sprint_id = db.Column(db.Integer, db.ForeignKey('sprints_equipe.id', name='fk_tarefas_equipe_sprint_id', ondelete='SET NULL'))
     criado_por_id = db.Column(db.Integer, db.ForeignKey('usuarios.id', ondelete='SET NULL'))
     responsavel_id = db.Column(db.Integer, db.ForeignKey('usuarios.id', ondelete='SET NULL'))
     revisado_por_id = db.Column(db.Integer, db.ForeignKey('usuarios.id', ondelete='SET NULL'))
@@ -20,6 +42,7 @@ class TarefaEquipe(db.Model):
     canal_origem = db.Column(db.String(12))
     criterios = db.Column(db.Text, nullable=False, default='')
     entrega = db.Column(db.Text, nullable=False, default='')
+    motivo_devolucao = db.Column(db.Text)
     link_pr = db.Column(db.String(2048), nullable=False, default='')
     status = db.Column(db.String(16), nullable=False, default='a_fazer')
     prioridade = db.Column(db.String(8), nullable=False, default='medium')
@@ -31,6 +54,7 @@ class TarefaEquipe(db.Model):
     criador = db.relationship('Usuario', foreign_keys=[criado_por_id])
     responsavel = db.relationship('Usuario', foreign_keys=[responsavel_id])
     revisor = db.relationship('Usuario', foreign_keys=[revisado_por_id])
+    sprint = db.relationship(SprintEquipe)
 
     __mapper_args__ = {'version_id_col': versao}
     __table_args__ = (
@@ -42,6 +66,7 @@ class TarefaEquipe(db.Model):
             name='ck_tarefas_equipe_canal_origem',
         ),
         db.Index('ix_tarefas_equipe_responsavel', 'responsavel_id'),
+        db.Index('ix_tarefas_equipe_sprint_id', 'sprint_id'),
     )
 
 

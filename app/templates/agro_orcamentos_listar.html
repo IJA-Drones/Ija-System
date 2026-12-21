@@ -180,7 +180,7 @@
                 <td data-label="Valores">
                   <div class="fw-bold agro-orcamentos-value">{{ orcamento.valor_total_calculado|currencybr or "-" }}</div>
                   <div class="text-muted small agro-orcamentos-subline">
-                    {{ orcamento.area_ha_formatada ~ ' ha' if orcamento.area_ha_formatada else 'Area nao informada' }}
+                    {{ orcamento.area_ha_formatada ~ ' ha' if orcamento.area_ha_formatada else 'Área não informada' }}
                   </div>
                 </td>
 
@@ -295,7 +295,7 @@
             {% else %}
               <tr>
                 <td colspan="6" class="text-center py-5">
-                  <p class="text-muted mb-0">Nenhum orçamento agro encontrado com os filtros aplicados.</p>
+                  <p class="text-muted mb-0">Nenhum orçamento{% if not empresa_financeiro %} agro{% endif %} encontrado com os filtros aplicados.</p>
                 </td>
               </tr>
             {% endfor %}
@@ -363,10 +363,10 @@
                 </div>
                 <div>
                   <dt>Culturas</dt>
-                  <dd>{{ orcamento.culturas_formatadas or "Nao informadas" }}</dd>
+                  <dd>{{ orcamento.culturas_formatadas or "Não informadas" }}</dd>
                 </div>
                 <div>
-                  <dt>Area total</dt>
+                  <dt>Área total</dt>
                   <dd>{{ orcamento.area_ha_formatada ~ ' ha' if orcamento.area_ha_formatada else "-" }}</dd>
                 </div>
                 <div>
@@ -517,7 +517,7 @@
       const title = group.querySelector("dt");
       if (!title) return;
 
-      if (title.textContent.toLowerCase().includes("area")) {
+      if (title.textContent.toLowerCase().includes("área")) {
         const values = group.querySelectorAll("dd");
         values.forEach((value, index) => {
           if (index > 0) {
@@ -529,7 +529,7 @@
 
     document.querySelectorAll(".agro-detail-list-summary dd").forEach((value) => {
       if (value.textContent.includes("NÃ")) {
-        value.textContent = "Nao informada";
+        value.textContent = "Não informada";
       }
     });
   });

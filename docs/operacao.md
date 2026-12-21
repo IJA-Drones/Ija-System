@@ -12,6 +12,8 @@ O [Procfile](../Procfile) executa, nesta ordem:
 
 Uma falha na migração impede o início do Gunicorn. Não existe condição `IJA_AUTO_DB_MIGRATE` no Procfile atual. Não use `run.py` como servidor de produção. Configure HTTPS/proxy e bind do serviço conforme a infraestrutura; o Procfile não contém `--bind` explícito.
 
+O serviço web do Render usa seus próprios comandos. O **Pre-Deploy Command** executa `flask --app app:create_app db upgrade` em uma instância separada enquanto a versão atual ainda pode receber tráfego. Mantenha as migrações compatíveis com a versão em execução durante essa etapa. O **Start Command** inicia o Gunicorn. O disco persistente exige que o Render pare a instância anterior antes de iniciar a próxima, o que ainda pode causar uma interrupção breve. [Deploys no Render](https://render.com/docs/deploys#pre-deploy-command) · [Limites do disco persistente](https://render.com/docs/disks#disk-limitations-and-considerations)
+
 Antes de publicar uma alteração de schema:
 
 1. Identifique o commit a publicar, a revisão Alembic aplicada e o banco de destino.

@@ -70,20 +70,23 @@ def run(args):
     user_id = 900000000 + int(uuid.uuid4().hex[:6], 16)
 
     class TechnicalUser(UserMixin):
-        id = user_id
         tipo_usuario = 'piloto'
 
+        def __init__(self, uid):
+            self.id = int(uid)
+
     login = LoginManager(app)
-    login.user_loader(lambda _: TechnicalUser())
+    login.user_loader(TechnicalUser)
     orders = {}
-    no_database = SimpleNamespace(info={}, commit=lambda:None, rollback=lambda:None)
+    no_database = SimpleNamespace(info={}, get=lambda model, oid: SimpleNamespace(id=oid),
+                                  flush=lambda: None, commit=lambda: None, rollback=lambda: None)
     routes.db = SimpleNamespace(session=no_database)
     routes._build_upload_context = lambda oid: {'solicitacao': SimpleNamespace(id=oid)}
-    routes.Solicitacao = SimpleNamespace(query=SimpleNamespace(get=lambda oid: SimpleNamespace(id=oid)))
 
     def memory_only_order(context, **_):
         oid = context['solicitacao'].id
-        return orders.setdefault(oid, SimpleNamespace(video=None, quantidade_videos_registradas=0)), None
+        return orders.setdefault(oid, SimpleNamespace(video=None, quantidade_videos_registradas=0,
+                                                       versao_edicao=1)), None
 
     routes._get_or_create_ordem_for_upload = memory_only_order
     run_id = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '-' + uuid.uuid4().hex[:12]
@@ -116,10 +119,12 @@ def run(args):
     sync = threading.Lock()
     started = time.monotonic()
 
-    def client():
+    def client(n):
+        # Each account can receive only one file at a time. Use independent
+        # technical users to exercise the four global slots deterministically.
         c = app.test_client()
         with c.session_transaction() as session:
-            session['_user_id'] = str(user_id)
+            session['_user_id'] = str(user_id + n)
             session['_fresh'] = True
         return c
 
@@ -140,7 +145,7 @@ def run(args):
         # Register first so there are waiters even on a fast server.
         for n in range(1, args.count+1):
             oid = user_id + n
-            data = checked(client().post(f'/api/os/{oid}/upload-video-background/init', json={
+            data = checked(client(n).post(f'/api/os/{oid}/upload-video-background/init', json={
                 'file_name':f'teste-{n}.mp4', 'content_type':'video/mp4', 'total_bytes':size,
                 'total_chunks':(size+chunk_size-1)//chunk_size, 'client_upload_id':uuid.uuid4().hex}))
             sessions.append((n, oid, data['session_id']))
@@ -149,7 +154,7 @@ def run(args):
                 print(json.dumps({'test':n,'state':'waiting','position':data['queue_position']}, ensure_ascii=False), flush=True)
 
         def one_video(n, oid, sid):
-            c = client()
+            c = client(n)
             then = time.monotonic()
             deadline = then + 600
             complete_requested = False
@@ -157,7 +162,7 @@ def run(args):
                 while time.monotonic() < deadline:
                     state = checked(c.get(f'/api/video-upload-sessions/{sid}/status'))
                     with app.app_context(), routes._upload_queue().connection() as conn:
-                        active = conn.execute("SELECT COUNT(*) FROM tickets WHERE state IN ('active','processing')").fetchone()[0]
+                        active = conn.execute("SELECT COUNT(*) FROM tickets WHERE state IN ('active','processing','cancelling')").fetchone()[0]
                     with sync:
                         report['max_active_observed'] = max(report['max_active_observed'], active)
                     if active > 4:

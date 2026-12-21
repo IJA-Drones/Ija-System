@@ -12,12 +12,16 @@
   var resumeForm = document.getElementById('monitorResume');
   var resumeFile = document.getElementById('monitorResumeFile');
   var resumeStatus = document.getElementById('monitorResumeStatus');
+  var stopStatus = document.getElementById('monitorStopStatus');
+  var awaitingStop, confirmingStop = false;
+  var stopping = new Set();
   var selectedResume, verifying = false;
   var items = [], busy = false, timer, stopped = false, controller;
   var labels = {
     waiting: ['Na fila', 'bg-secondary'], active: ['Recebendo vídeo', 'bg-primary'],
     processing: ['Processando / Skybox', 'bg-primary'], inactive: ['Sem atualização', 'bg-warning text-dark'],
     stalled: ['Sem partes novas', 'bg-warning text-dark'],
+    cancelling: ['Interrompendo', 'bg-info text-dark'], cancelled: ['Interrompido', 'bg-secondary'],
     success: ['Concluído', 'bg-success'], error: ['Com erro', 'bg-danger']
   };
   var dates = new Intl.DateTimeFormat('pt-BR', {
@@ -51,7 +55,76 @@
       item.team_name, item.municipality, item.file_name].join(' ').toLocaleLowerCase('pt-BR');
     var state = filter.value;
     return (!term || text.indexOf(term) !== -1) && (state === 'all' ||
-      (state === 'ongoing' ? ['active', 'processing', 'stalled'].includes(item.status) : item.status === state));
+      (state === 'ongoing' ? ['active', 'processing', 'stalled', 'cancelling'].includes(item.status) : item.status === state));
+  }
+  function canStop(item) {
+    return ['waiting', 'active', 'processing'].includes(item.queue_state) &&
+      ['waiting', 'active', 'processing', 'inactive', 'stalled'].includes(item.status);
+  }
+  function showStopStatus(item, message, style) {
+    awaitingStop = style === 'info' ? item.id : null;
+    stopStatus.textContent = 'OS ' + item.os_id + ' · ' + message;
+    stopStatus.className = 'alert alert-' + style + ' mt-3 mb-0';
+    stopStatus.hidden = false;
+  }
+  function hideResume() {
+    resumeForm.hidden = true;
+    resumeFile.value = '';
+    selectedResume = null;
+  }
+  async function stopUpload(item) {
+    if (confirmingStop || stopping.has(item.id) || (verifying && selectedResume?.id === item.id)) return;
+    var title = 'Interromper o envio da OS ' + item.os_id + '?';
+    var text = (item.file_name ? 'O envio de “' + item.file_name + '”' : 'Este envio') +
+      ' não será retomado automaticamente. O servidor descartará as partes temporárias sem apagar o original no aparelho.';
+    var confirmed = false, accepted = false, timeout;
+    confirmingStop = true;
+    try {
+      confirmed = window.Swal ? (await window.Swal.fire({
+        titleText: title, text: text, icon: 'warning', showCancelButton: true,
+        confirmButtonText: 'Interromper envio', cancelButtonText: 'Voltar',
+        reverseButtons: true, focusCancel: true, buttonsStyling: false,
+        customClass: {
+          popup: document.body.classList.contains('dark-mode') ? 'swal2-dark-mode' : '',
+          confirmButton: 'btn btn-danger ms-2', cancelButton: 'btn btn-outline-secondary'
+        }
+      })).isConfirmed : window.confirm(title + '\n\n' + text);
+    } finally {
+      confirmingStop = false;
+    }
+    if (!confirmed) return;
+    stopping.add(item.id);
+    if (selectedResume?.id === item.id) hideResume();
+    showStopStatus(item, 'Solicitando interrupção…', 'info');
+    render();
+    try {
+      var abort = new AbortController();
+      timeout = setTimeout(function () { abort.abort(); }, 15000);
+      var response = await fetch(root.dataset.stopUrl.replace('SESSION_ID', encodeURIComponent(item.id)), {
+        method: 'POST', credentials: 'same-origin', mode: 'same-origin', cache: 'no-store', signal: abort.signal,
+        headers: {'Accept': 'application/json', 'X-CSRFToken': document.querySelector('meta[name="csrf-token"]')?.content || ''}
+      });
+      if (response.redirected) {
+        showStopStatus(item, 'Sua sessão expirou. Entre novamente para interromper o envio.', 'warning');
+        return;
+      }
+      var data = await response.json();
+      accepted = response.ok && data.success === true && ['cancelled', 'cancelling'].includes(data.status);
+      if (!accepted) {
+        showStopStatus(item, data.error || 'Não foi possível interromper o envio.', 'warning');
+      } else if (data.status === 'cancelling') {
+        showStopStatus(item, data.message || 'Interrupção solicitada. Aguarde a confirmação do servidor.', 'info');
+      } else {
+        showStopStatus(item, data.message || 'Envio interrompido.', 'success');
+      }
+    } catch (error) {
+      showStopStatus(item, 'Não foi possível confirmar a interrupção. Confira a situação do envio antes de tentar novamente.', 'warning');
+    } finally {
+      clearTimeout(timeout);
+      // A refresh started before this POST can still return the old row.
+      if (!accepted) { stopping.delete(item.id); render(); }
+      load();
+    }
   }
   function render() {
     var fragment = document.createDocumentFragment();
@@ -77,12 +150,12 @@
       detail(status, item.message);
       detail(status, item.error, 'monitor-error');
       detail(status, item.notice, 'monitor-notice');
-      if (resumeForm && item.status === 'inactive' && ['active', 'waiting'].includes(item.queue_state)
+      if (resumeForm && !stopping.has(item.id) && item.status === 'inactive' && ['active', 'waiting'].includes(item.queue_state)
           && Number.isFinite(item.received_bytes)) {
         var resume = element('button', 'Retomar com o arquivo original', 'btn btn-outline-primary btn-sm mt-2');
         resume.type = 'button';
         resume.addEventListener('click', function () {
-          if (verifying) return;
+          if (verifying || stopping.has(item.id)) return;
           selectedResume = item;
           resumeForm.hidden = false;
           resumeFile.value = '';
@@ -93,6 +166,15 @@
           resumeFile.focus();
         });
         status.appendChild(resume);
+      }
+      if (canStop(item)) {
+        var stop = element('button', stopping.has(item.id) ? 'Interrompendo…' : 'Interromper envio',
+          'btn btn-outline-danger btn-sm d-block mt-2');
+        stop.type = 'button';
+        stop.disabled = stopping.has(item.id) || (verifying && selectedResume?.id === item.id);
+        stop.setAttribute('aria-label', (stopping.has(item.id) ? 'Interrompendo' : 'Interromper') + ' envio da OS ' + item.os_id);
+        stop.addEventListener('click', function () { return stopUpload(item); });
+        status.appendChild(stop);
       }
       row.appendChild(status);
       var progress = element('td', undefined, 'monitor-progress');
@@ -106,6 +188,7 @@
         track.setAttribute('aria-valuemin', '0'); track.setAttribute('aria-valuemax', '100');
         track.setAttribute('aria-valuenow', String(percentage));
         var bar = element('div', undefined, 'progress-bar' + (item.status === 'error' ? ' bg-danger' : ''));
+        if (item.status === 'cancelled') bar.className += ' bg-secondary';
         bar.style.width = percentage + '%';
         track.appendChild(bar); progress.appendChild(track);
       } else detail(progress, 'Progresso indisponível');
@@ -124,6 +207,7 @@
         var elapsedLabel = 'Tempo decorrido';
         if (item.status === 'success') elapsedLabel = item.duration_scope === 'queue' ? 'Tempo total' : 'Total do processamento';
         else if (item.status === 'error') elapsedLabel = 'Até o último registro';
+        else if (item.status === 'cancelled') elapsedLabel = 'Até a interrupção';
         else if (item.status === 'inactive') elapsedLabel = 'Até a última atividade';
         detail(elapsed, elapsedLabel);
         detail(elapsed, item.duration_scope === 'queue' ? 'Inclui espera na fila' : 'Desde o processamento');
@@ -163,13 +247,24 @@
       if (!Array.isArray(data.items) || !data.counts) throw new Error('monitor_invalid');
       if (stopped) return;
       items = data.items.slice().sort(function (a, b) {
-        var aPending = ['waiting', 'active', 'processing'].indexOf(a.queue_state) !== -1;
-        var bPending = ['waiting', 'active', 'processing'].indexOf(b.queue_state) !== -1;
-        return aPending !== bPending ? (aPending ? -1 : 1) : (aPending ? a.sequence - b.sequence : b.sequence - a.sequence);
+        var aPending = ['waiting', 'active', 'processing', 'cancelling'].includes(a.queue_state);
+        var bPending = ['waiting', 'active', 'processing', 'cancelling'].includes(b.queue_state);
+        if (aPending !== bPending) return aPending ? -1 : 1;
+        if (aPending) return a.sequence - b.sequence;
+        return b.last_activity - a.last_activity || b.sequence - a.sequence;
       });
       document.getElementById('monitorActive').textContent = data.counts.active + ' / ' + data.max_active;
-      ['Waiting', 'Inactive', 'Errors', 'Success'].forEach(function (name) {
+      ['Waiting', 'Inactive', 'Errors', 'Cancelled', 'Success'].forEach(function (name) {
         document.getElementById('monitor' + name).textContent = data.counts[name.toLowerCase()];
+      });
+      items.forEach(function (item) {
+        if (!canStop(item)) {
+          stopping.delete(item.id);
+          if (!verifying && selectedResume?.id === item.id) hideResume();
+          if (awaitingStop === item.id && item.status === 'cancelled') {
+            showStopStatus(item, 'Envio interrompido.', 'success');
+          }
+        }
       });
       render();
       updated.textContent = 'Atualizado em ' + dates.format(new Date(data.generated_at * 1000)) + ' · Horário de Brasília';
@@ -190,11 +285,12 @@
   if (resumeForm) {
     var closeResume = document.getElementById('monitorResumeClose');
     var submitResume = resumeForm.querySelector('button[type="submit"]');
-    closeResume.addEventListener('click', function () { resumeForm.hidden = true; selectedResume = null; });
+    closeResume.addEventListener('click', hideResume);
     resumeForm.addEventListener('submit', async function (event) {
       event.preventDefault();
-      if (verifying || !selectedResume || !resumeFile.files.length) return;
+      if (verifying || !selectedResume || stopping.has(selectedResume.id) || !resumeFile.files.length) return;
       verifying = true;
+      render();
       resumeFile.disabled = submitResume.disabled = closeResume.disabled = true;
       resumeStatus.textContent = 'Verificando o arquivo original…';
       try {
@@ -208,6 +304,7 @@
         resumeStatus.textContent = error.message;
       } finally {
         verifying = false;
+        render();
         resumeFile.disabled = submitResume.disabled = closeResume.disabled = false;
       }
     });

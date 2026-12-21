@@ -123,7 +123,7 @@
 }
 
 .agro-contratos-table td[data-label="Contrato"],
-.agro-contratos-table td[data-label="Operacao"],
+.agro-contratos-table td[data-label="Operação"],
 .agro-contratos-table td[data-label="Fluxo"] {
   vertical-align: top;
 }

@@ -170,6 +170,38 @@
     });
   }
 
+  const selecaoSprint = document.querySelector('[data-sup-selecao-sprint]');
+  if (selecaoSprint) {
+    const busca = selecaoSprint.querySelector('[data-sup-sprint-busca]');
+    const campo = busca.querySelector('input');
+    const vazio = selecaoSprint.querySelector('[data-sup-sprint-busca-vazia]');
+    const total = selecaoSprint.querySelector('[data-sup-sprint-selecionados]');
+    const confirmar = selecaoSprint.querySelector('button[type="submit"]');
+    const nomeDestino = selecaoSprint.querySelector('[data-sup-sprint-nome-destino]');
+    const normalizar = texto => texto.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+    const cards = Array.from(selecaoSprint.querySelectorAll('[data-sup-sprint-card]'), opcao => ({
+      opcao, checkbox: opcao.querySelector('input'), texto: normalizar(opcao.textContent),
+    }));
+    busca.hidden = false;
+    campo.addEventListener('input', () => {
+      const termos = normalizar(campo.value).trim().split(/\s+/);
+      let visiveis = 0;
+      for (const { opcao, texto } of cards) {
+        opcao.hidden = !termos.every(termo => texto.includes(termo));
+        if (!opcao.hidden) visiveis++;
+      }
+      vazio.hidden = visiveis !== 0;
+    });
+    function atualizarSelecao() {
+      const selecionados = cards.filter(card => card.checkbox.checked).length;
+      total.textContent = selecionados === 1 ? '1 card selecionado' : selecionados + ' cards selecionados';
+      confirmar.disabled = selecionados === 0 && !selecaoSprint.hasAttribute('data-sup-permite-vazio');
+      if (nomeDestino) nomeDestino.required = selecionados > 0;
+    }
+    selecaoSprint.addEventListener('change', atualizarSelecao);
+    atualizarSelecao();
+  }
+
   const quadro = document.querySelector('[data-sup-quadro]');
   if (quadro) {
     const filtros = document.querySelector('.sup-quadro-expandir');
@@ -194,7 +226,10 @@
       const cartao = event.target;
       if (!cartao.matches('[data-cartao-movivel]')) return;
       cartaoAtual = cartao;
-      movimentos = new Map(Array.from(cartao.querySelectorAll('button[name="status"]'), botao => [botao.value, botao]));
+      movimentos = new Map(Array.from(
+        cartao.querySelectorAll('button[name="status"], a[data-mover-para]'),
+        controle => [controle.dataset.moverPara || controle.value, controle],
+      ));
       event.dataTransfer.setData('text/plain', cartao.id);
       event.dataTransfer.effectAllowed = 'move';
       cartao.classList.add('sup-quadro-arrastando');
@@ -212,21 +247,27 @@
     });
     quadro.addEventListener('drop', event => {
       const etapa = event.target.closest('[data-etapa]')?.dataset.etapa;
-      const botao = movimentos.get(etapa);
-      if (!botao) return;
+      const controle = movimentos.get(etapa);
+      if (!controle) return;
       event.preventDefault();
       limparArraste();
-      botao.form.requestSubmit(botao);
+      if (controle.matches('a')) window.location.assign(controle.href);
+      else controle.form.requestSubmit(controle);
     });
 
     const progresso = document.querySelector('[data-sup-progresso]');
     const aviso = document.querySelector('[data-sup-aviso-quadro]');
+    const sprints = document.querySelector('[data-sup-sprints]');
+    const atalhos = document.querySelector('[data-sup-pendencias]');
+    const contadores = atalhos?.querySelectorAll('[data-sup-contagem-pendencia]') ?? [];
+    const dialogApagar = document.querySelector('[data-sup-dialog-apagar]');
     const intervalo = 2000;
     let espera = intervalo;
     let etag = '"' + quadro.dataset.revisao + '"';
     let timer;
     let consulta = null;
     let saindo = false;
+    let conteudoSprints;
 
     function pausar() {
       clearTimeout(timer);
@@ -235,7 +276,7 @@
     }
 
     function ocupado() {
-      return cartaoAtual || quadro.querySelector('details[open]');
+      return cartaoAtual || dialogApagar?.open || quadro.querySelector('details[open]');
     }
 
     function agendar(atraso) {
@@ -250,6 +291,8 @@
       saindo = true;
       quadro.replaceChildren();
       progresso.replaceChildren();
+      sprints?.replaceChildren();
+      if (atalhos) atalhos.hidden = true;
       window.location.replace(quadro.dataset.pagina);
     }
 
@@ -257,11 +300,23 @@
       // Preserve o foco de teclado quando o mesmo controle continuar disponível.
       const foco = document.activeElement;
       const cartao = foco?.closest('.sup-quadro-cartao');
-      const controles = 'a, summary';
+      const controles = 'a, summary, [data-sup-apagar]';
       const indice = cartao ? Array.from(cartao.querySelectorAll(controles)).indexOf(foco) : -1;
       quadro.innerHTML = dados.colunas;
       progresso.innerHTML = dados.progresso;
       progresso.hidden = !progresso.querySelector('progress');
+      if (sprints && typeof dados.sprints === 'string' && dados.sprints !== conteudoSprints) {
+        const atalho = sprints.contains(foco) ? foco.id : null;
+        sprints.innerHTML = dados.sprints;
+        conteudoSprints = dados.sprints;
+        if (atalho) document.getElementById(atalho)?.focus({preventScroll: true});
+      }
+      for (const contador of contadores) {
+        const total = dados.pendencias?.[contador.dataset.supContagemPendencia];
+        if (Number.isInteger(total) && contador.textContent !== String(total)) {
+          contador.textContent = String(total);
+        }
+      }
       if (cartao) {
         const novo = document.getElementById(cartao.id);
         const controle = novo?.querySelectorAll(controles)[indice];
@@ -312,12 +367,37 @@
       }
     }
 
-    quadro.addEventListener('toggle', () => agendar(0), true);
-    quadro.addEventListener('dragend', () => agendar(0));
-    quadro.addEventListener('submit', () => {
+    function sairDoQuadro() {
       saindo = true;
       pausar();
-    });
+    }
+
+    if (dialogApagar) {
+      const form = dialogApagar.querySelector('form');
+      const titulo = dialogApagar.querySelector('[data-sup-tarefa-apagar]');
+      const cancelar = dialogApagar.querySelector('[data-sup-cancelar-apagar]');
+      let acionador;
+      quadro.addEventListener('click', event => {
+        const botao = event.target.closest('[data-sup-apagar]');
+        if (!botao) return;
+        form.action = botao.dataset.url;
+        form.elements.versao.value = botao.dataset.versao;
+        titulo.textContent = botao.dataset.tarefa;
+        acionador = botao;
+        dialogApagar.showModal();
+        pausar();
+      });
+      cancelar.addEventListener('click', () => dialogApagar.close());
+      dialogApagar.addEventListener('close', () => {
+        acionador?.focus({preventScroll: true});
+        agendar(0);
+      });
+      form.addEventListener('submit', sairDoQuadro);
+    }
+
+    quadro.addEventListener('toggle', () => agendar(0), true);
+    quadro.addEventListener('dragend', () => agendar(0));
+    quadro.addEventListener('submit', sairDoQuadro);
     document.addEventListener('visibilitychange', () => document.hidden ? pausar() : agendar(0));
     window.addEventListener('pagehide', pausar);
     window.addEventListener('pageshow', event => {

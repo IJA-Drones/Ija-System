@@ -1,4 +1,6 @@
 """Short permission-aware tours. A tour never reads or changes business records."""
+from urllib.parse import urlsplit
+
 from flask import url_for
 from app.modules.chatbot import persona
 from werkzeug.routing import BuildError
@@ -53,7 +55,11 @@ RECORDED_STEPS = {
 def build(user, page):
     context = help_context(user, page)
     fly = persona.is_agro(user, page)
-    links = [link for link in context['atalhos'] if not fly or link['modulo'].startswith('agro.')]
+    path = urlsplit(page).path
+    financeiro = path == '/financeiro' or path.startswith('/financeiro/')
+    area = 'financeiro.' if financeiro else 'agro.' if fly else ''
+    links = [link for link in context['atalhos'] if link['modulo'].startswith(area)]
+    fontes_agro = [] if financeiro else agro.allowed_sources(user)
     context['atalhos'] = links
     current = next((link for link in links if link['url'] == page), None)
     steps = []
@@ -96,7 +102,7 @@ def build(user, page):
             'A Azul apresenta a quantidade encontrada e um atalho para a lista filtrada. '
             'Esta busca cobre solicitações municipais.',
             '[data-search-guide]', question='Quero buscar solicitações municipais. Quais filtros posso informar?')
-    if agro.allowed_sources(user):
+    if fontes_agro:
         add('Consulte o Agro',
             'Peça uma busca de clientes, orçamentos, contratos, OS ou mapeamentos disponíveis no seu acesso. '
             'Informe busca, status e período. A data usada depende da fonte. Peça também resumo de uma OS ou conferência de uma OS/RD pelo ID. O piloto consulta somente sua equipe.',
@@ -104,15 +110,14 @@ def build(user, page):
         add('Pendências do Agro',
             'Confira mapeamentos pendentes, contratos aprovados sem OS e ordens ativas. O resumo inclui todas as datas.',
             question='Resumo de pendências do Agro', intent='agro_attention')
-    if agro.allowed_sources(user):
-        sources = agro.allowed_sources(user)
+    if fontes_agro:
         add('Entenda as prioridades do Agro',
             'O resumo explica o motivo de cada pendência e mostra até cinco IDs. Considera todas as datas; não é agenda do dia nem prova de atraso. No administrativo, IDs de mapeamentos são de orçamentos; no piloto, de RDs.',
             question='Quais as prioridades do Agro?')
-        if 'os' in sources:
+        if 'os' in fontes_agro:
             add('Resumo e conferência de OS',
                 'Peça “Resuma a OS” ou “Confira a OS”, informando o ID real. O resumo mostra equipe, situação e execução registrada. A conferência usa os dados salvos e as regras do formulário; relatório e mapa são opcionais. Nada é alterado pelo chat.')
-        if 'mapeamentos' in sources:
+        if 'mapeamentos' in fontes_agro:
             add('Conferência de RD',
                 'Peça “Confira a RD” com o ID da RD, não do orçamento. A Azul verifica os dados salvos pelas regras de conclusão. Alterações ainda não salvas não aparecem na conferência. Revise e conclua pela tela.')
         add('Busca por período',

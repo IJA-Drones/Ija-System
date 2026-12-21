@@ -87,6 +87,15 @@ def _consulta_url(endpoint, **values):
 
 
 def register_routes(bp):
+    @bp.app_template_filter("financeiro_tipo_saida")
+    def financeiro_tipo_saida(tipo):
+        return {
+            "DESPESA": "Despesa",
+            "IMPOSTO": "Imposto",
+            "RETENCAO": "Retenção",
+            "OUTRA_SAIDA": "Outra saída",
+        }.get(tipo, tipo)
+
     @bp.url_value_preprocessor
     def read_shared_financial_route(_endpoint, values):
         if values is not None:

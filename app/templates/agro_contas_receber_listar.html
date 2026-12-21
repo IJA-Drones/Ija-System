@@ -44,7 +44,7 @@
         </span>
         <h3 class="contas-receber-shortcut-title">Todas as contas</h3>
       </div>
-      <p class="contas-receber-shortcut-copy">Visao completa com recebiveis de contrato e entradas manuais no mesmo lugar.</p>
+      <p class="contas-receber-shortcut-copy">Visão completa com recebíveis de contrato e entradas manuais no mesmo lugar.</p>
     </a>
     <a href="{{ url_for('main.agro_contas_receber_listar', origem='recebivel') }}" class="contas-receber-shortcut {% if filters.origem == 'recebivel' %}is-active{% endif %}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_contas_receber_listar', origem='recebivel')) if central_ti_url_allowed is defined else true) else 'false' }}">
       <div class="contas-receber-shortcut-head">
@@ -53,7 +53,7 @@
         </span>
         <h3 class="contas-receber-shortcut-title">Recebíveis</h3>
       </div>
-      <p class="contas-receber-shortcut-copy">Mostra apenas os lancamentos vinculados aos contratos e ao fluxo comercial.</p>
+      <p class="contas-receber-shortcut-copy">Mostra apenas os lançamentos vinculados aos contratos e ao fluxo comercial.</p>
     </a>
     <a href="{{ url_for('main.agro_contas_receber_listar', origem='entrada') }}" class="contas-receber-shortcut {% if filters.origem == 'entrada' %}is-active{% endif %}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_contas_receber_listar', origem='entrada')) if central_ti_url_allowed is defined else true) else 'false' }}">
       <div class="contas-receber-shortcut-head">
@@ -62,7 +62,7 @@
         </span>
         <h3 class="contas-receber-shortcut-title">Entradas manuais</h3>
       </div>
-      <p class="contas-receber-shortcut-copy">Filtra somente os lancamentos avulsos cadastrados manualmente no financeiro.</p>
+      <p class="contas-receber-shortcut-copy">Filtra somente os lançamentos avulsos cadastrados manualmente no financeiro.</p>
     </a>
   </div>
 
@@ -131,7 +131,7 @@
           <div class="row g-2 align-items-end">
             <div class="col-md-4">
               <label class="small text-muted mb-1">Busca geral</label>
-              <input type="text" class="form-control form-control-sm" name="q" value="{{ filters.q }}" placeholder="Cliente, descricao, doc...">
+              <input type="text" class="form-control form-control-sm" name="q" value="{{ filters.q }}" placeholder="Cliente, descrição ou documento">
             </div>
             <div class="col-md-3">
               <label class="small text-muted mb-1">Origem</label>
@@ -201,6 +201,7 @@
                 <td>
                   <div class="fw-bold">{{ item.titulo }}</div>
                   <div class="text-muted small">{{ item.descricao or '-' }}</div>
+                  {% if item.motivo_caixinha %}<div class="text-muted small">CAIXINHA</div>{% endif %}
                   <div class="text-muted small">Doc / Ref: {{ item.documento or '-' }}</div>
                 </td>
                 <td>
