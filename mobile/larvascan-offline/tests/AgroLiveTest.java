@@ -1,10 +1,18 @@
 package br.com.ijadrones.larvascan;
 
 import android.content.Context;
+import android.hardware.display.VirtualDisplay;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.media.MediaCodec;
+import android.media.MediaCodecInfo;
+import android.media.MediaCrypto;
+import android.media.MediaFormat;
+import android.os.Handler;
 import android.os.Looper;
+import android.view.Surface;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -26,6 +34,11 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
+import org.robolectric.annotation.Implementation;
+import org.robolectric.annotation.Implements;
+import org.robolectric.shadow.api.Shadow;
+import org.robolectric.shadows.MediaCodecInfoBuilder;
+import org.robolectric.shadows.ShadowMediaCodecList;
 import org.robolectric.util.ReflectionHelpers;
 import static org.junit.Assert.*;
 
@@ -221,7 +234,7 @@ public class AgroLiveTest {
         assertEquals(Integer.valueOf(seq),fake.starts.poll(4,TimeUnit.SECONDS));
     }
 
-    @Test public void avcRequiresNegotiationAndPowerHeadroom() throws Exception {
+    @Test public void avcRequiresNegotiationAndThrottlesBeforeSevereHeat() throws Exception {
         fake.version2=true;
         open(true);
         assertFalse(live.beginVideo());
@@ -232,11 +245,14 @@ public class AgroLiveTest {
         assertTrue(live.beginVideo());
         live.limit(false,true);
         assertFalse(live.offerVideo(new byte[]{1}));
-        live.endVideo(false);
+        live.pauseVideo(null,0);
         assertTrue(live.ready());
         live.limit(true,false);
-        assertFalse(live.beginVideo());
+        assertTrue(live.reduced());
+        assertTrue(live.beginVideo());
+        live.pauseVideo(null,0);
         live.limit(false,false);
+        assertFalse(live.reduced());
         assertTrue(live.beginVideo());
         advance(4001);
         assertFalse(live.wantsVideo());
@@ -253,7 +269,7 @@ public class AgroLiveTest {
             releaseReply(i,i-1);
             assertFalse(live.wantsVideo());
         }
-        live.endVideo(false);
+        live.pauseVideo(null,0);
         assertFalse(live.ready());
         assertEquals(0,queue.size());
     }
@@ -263,7 +279,7 @@ public class AgroLiveTest {
         sendVideo(1);
         fake.response=415;
         releaseReply(1,0);
-        live.endVideo(false);
+        live.pauseVideo(null,0);
         fake.response=200;
         cycle();
         for(int i=0;i<400 && !live.ready();i++) Thread.sleep(5);
@@ -272,6 +288,132 @@ public class AgroLiveTest {
         sendBlocked(2);
         releaseReply(2,0);
         assertFalse(live.beginVideo());
+    }
+
+    @Test public void onlyAnAcceptedVideoBatchCanDisplayH264() throws Exception {
+        startVideo();
+        live.configured("OMX.qcom.video.encoder.avc",1280,720,30,false);
+        sendVideo(1);
+        assertFalse(live.diagnostic().contains("Agro · H.264"));
+        releaseReply(1,0);
+        advance(0);
+        assertEquals("Agro · H.264 720p",status.get(status.size()-1));
+        assertTrue(live.diagnostic().contains("1280 × 720"));
+        assertFalse(live.diagnostic().contains("synthetic"));
+        fake.avc=false;
+        cycle();
+        for(int i=0;i<400 && live.wantsVideo();i++) Thread.sleep(5);
+        assertFalse(live.wantsVideo());
+        assertTrue(live.diagnostic().contains("JPEG · visor"));
+    }
+
+    @Test public void transientFailuresRecoverWithoutReauthorizationWhenViewerIsStillPresent() throws Exception {
+        startVideo();
+        live.pauseVideo("rede lenta",VideoSession.recoveryDelay(1));
+        assertTrue(live.diagnostic().contains("JPEG · rede lenta"));
+        assertFalse(live.wantsVideo());
+        assertTrue(live.ready());
+        advance(1499);
+        assertFalse(live.beginVideo());
+        advance(1);
+        assertTrue(live.beginVideo());
+        live.configured("AVC",1280,720,30,true);
+        sendVideo(1);
+        releaseReply(1,0);
+        assertTrue(live.diagnostic().contains("H.264 720p · leve"));
+        live.pauseVideo("sem quadros",VideoSession.recoveryDelay(2));
+        advance(5100);
+        assertFalse(live.beginVideo()); // Both the lease and the cooldown expired.
+        assertFalse(live.ready());
+        assertEquals(60000,VideoSession.recoveryDelay(100));
+    }
+
+    @Test public void aDelayedVideoAckCannotConfirmANewerEncoder() throws Exception {
+        startVideo();
+        live.configured("old",1280,720,60,false);
+        sendVideo(1);
+        live.pauseVideo("rede lenta",0);
+        assertTrue(live.beginVideo());
+        live.configured("new",1280,720,30,true);
+        releaseReply(1,0);
+        assertFalse(live.diagnostic().contains("Agro · H.264"));
+        sendVideo(2);
+        releaseReply(2,0);
+        assertTrue(live.diagnostic().contains("Agro · H.264 720p · leve"));
+    }
+
+    @Implements(VirtualDisplay.class)
+    public static class Screen {
+        static Surface current;
+        @Implementation protected void setSurface(Surface surface) {current=surface;}
+    }
+
+    @Implements(MediaCodec.class)
+    public static class RecoveringEncoder {
+        static int attempts;
+        private int index;
+        @Implementation protected static MediaCodec createByCodecName(String name) {
+            return Shadow.newInstanceOf(MediaCodec.class);
+        }
+        @Implementation protected void configure(MediaFormat format,Surface surface,MediaCrypto crypto,int flags) {
+            if(++attempts<=3) throw new IllegalStateException("driver temporarily unavailable");
+            assertEquals(30,format.getInteger(MediaFormat.KEY_FRAME_RATE));
+            assertEquals(1600000,format.getInteger(MediaFormat.KEY_BIT_RATE));
+        }
+        @Implementation protected Surface createInputSurface() {return Shadow.newInstanceOf(Surface.class);}
+        @Implementation protected void start() {}
+        @Implementation protected int dequeueOutputBuffer(MediaCodec.BufferInfo info,long timeout) {
+            if(index>=5) {
+                java.util.concurrent.locks.LockSupport.parkNanos(1000000);
+                return MediaCodec.INFO_TRY_AGAIN_LATER;
+            }
+            info.set(0,getOutputBuffer(index).remaining(),index*33333L,0);
+            return index++;
+        }
+        @Implementation protected ByteBuffer getOutputBuffer(int number) {
+            return ByteBuffer.wrap(number==0?
+                    new byte[]{0,0,0,1,103,66,0,31,0,0,0,1,104,12,0,0,0,1,101,45}:
+                    new byte[]{0,0,0,1,65,31});
+        }
+        @Implementation protected void releaseOutputBuffer(int index,boolean render) {}
+        @Implementation protected void stop() {}
+        @Implementation protected void release() {}
+    }
+
+    @Test @Config(shadows={Screen.class,RecoveringEncoder.class}) @GraphicsMode(GraphicsMode.Mode.LEGACY)
+    public void screenSessionReopensHardwareAfterFailureThenReturnsToReaderForHeat() throws Exception {
+        fake.version2=fake.avc=true;
+        open(true);
+        Surface reader=Shadow.newInstanceOf(Surface.class);
+        Screen.current=reader;
+        RecoveringEncoder.attempts=0;
+        MediaCodecInfo.CodecCapabilities caps=MediaCodecInfoBuilder.CodecCapabilitiesBuilder.newBuilder()
+                .setMediaFormat(MediaFormat.createVideoFormat("video/avc",1280,720)).setIsEncoder(true)
+                .setColorFormats(new int[]{MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface}).build();
+        ShadowMediaCodecList.addCodec(MediaCodecInfoBuilder.newBuilder().setName("OMX.qcom.video.encoder.avc")
+                .setIsEncoder(true).setCapabilities(caps).build());
+        LiveService.cameraRequested=true;
+        try(VideoSession session=new VideoSession(new Handler(Looper.getMainLooper()),
+                Shadow.newInstanceOf(VirtualDisplay.class),reader,live,1280,720,false,null)) {
+            advance(0);
+            assertTrue(live.diagnostic(),live.diagnostic().contains("JPEG · configurar H.264"));
+            assertSame(reader,Screen.current);
+            advance(1499);
+            assertEquals(3,RecoveringEncoder.attempts);
+            advance(1);
+            assertNotSame(live.diagnostic()+" attempts="+RecoveringEncoder.attempts,reader,Screen.current);
+            assertEquals(Integer.valueOf(1),fake.starts.poll(3,TimeUnit.SECONDS));
+            releaseReply(1,0);
+            assertTrue(live.diagnostic(),live.diagnostic().contains("H.264 720p · leve"));
+            live.limit(false,true);
+            advance(250);
+            assertSame(reader,Screen.current);
+            assertTrue(live.diagnostic().contains("JPEG · temperatura"));
+        } finally {
+            LiveService.cameraRequested=false;
+            ShadowMediaCodecList.reset();
+            Screen.current=null;
+        }
     }
 
     @Test public void revocationOfVideoClearsBindingAndDisablesAllFrames() throws Exception {
@@ -367,7 +509,7 @@ public class AgroLiveTest {
         fake.viewer=true;
         cycle();
         assertTrue(live.ready());
-        assertEquals("Agro · ao vivo",status.get(status.size()-1));
+        assertEquals("Agro · JPEG · servidor",status.get(status.size()-1));
         advance(4000);
         assertFalse(live.ready());
         fake.viewer=false;
@@ -375,7 +517,7 @@ public class AgroLiveTest {
         cycle();
         assertEquals(Arrays.asList("open","ping","ping","ping"),fake.actions);
         for(byte[] body:fake.data) assertEquals(0,body.length);
-        assertEquals(Arrays.asList("Agro · aguardando","Agro · ao vivo","Agro · aguardando"),status);
+        assertEquals(Arrays.asList("Agro · aguardando","Agro · JPEG · servidor","Agro · aguardando"),status);
     }
 
     @Test public void legacyServerGetsOneJpegAtATimeWithoutPersistence() throws Exception {

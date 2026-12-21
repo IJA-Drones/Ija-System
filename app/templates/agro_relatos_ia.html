@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Relatos da IA · Agro | IJA Drones{% endblock %}
 {% block extra_styles %}
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/agro_relatos_ia.css', v='0.9.30') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/agro_relatos_ia.css', v='0.9.31') }}">
 {% endblock %}
 {% block content %}
 {% set lista_url = url_for('main.agro_relatos_ia', tipo=tipo, status=status, pagina=pagina) %}
@@ -35,6 +35,6 @@
 </div>
 {% endblock %}
 {% block scripts %}
-  <script src="{{ url_for('static', filename='js/agro-live-video.js', v='0.9.30') }}" defer></script>
-  <script src="{{ url_for('static', filename='js/agro-relatos-ia.js', v='0.9.30') }}" defer></script>
+  <script src="{{ url_for('static', filename='js/agro-live-video.js', v='0.9.31') }}" defer></script>
+  <script src="{{ url_for('static', filename='js/agro-relatos-ia.js', v='0.9.31') }}" defer></script>
 {% endblock %}

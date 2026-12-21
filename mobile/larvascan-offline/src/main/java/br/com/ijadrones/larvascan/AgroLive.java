@@ -27,7 +27,10 @@ final class AgroLive implements Closeable {
     private final ScheduledThreadPoolExecutor network=new ScheduledThreadPoolExecutor(1);
     private ScheduledFuture<?> timer;
     private boolean encoding,closed,notifyStop,opened,sequenced;
-    private boolean avcRequested,video,conserving,videoFailed;
+    private boolean avcRequested,video,conserving,hot,videoConfirmed;
+    private long retryVideoAt;
+    private int videoGeneration;
+    private String fallback,videoLabel,encoder,lastMedia,lastProblem;
     private int saturated;
     private int inFlight,sequence,issued,answered,failures;
     private long viewerUntil,retry=HEARTBEAT;
@@ -57,25 +60,69 @@ final class AgroLive implements Closeable {
     }
 
     synchronized void limit(boolean saving,boolean hot) {
+        if(this.hot==hot && conserving==(saving || hot)) return;
+        this.hot=hot;
         conserving=saving || hot;
         pace.limit(saving,hot);
+        if(hot) lastProblem="temperatura alta";
+        if(!closed && SystemClock.elapsedRealtime()<viewerUntil) showMedia();
     }
 
+    // Keep the dedicated encoder available at a lower data rate under
+    // moderate pressure. Severe heat always suspends video.
+    synchronized boolean reduced() {return conserving;}
+
     synchronized boolean wantsVideo() {
-        return !closed && !conserving && !videoFailed && sequenced && avcRequested
+        return !closed && !hot && SystemClock.elapsedRealtime()>=retryVideoAt && sequenced && avcRequested
                 && opened && SystemClock.elapsedRealtime()<viewerUntil && bound();
     }
 
     synchronized boolean beginVideo() {
         if(video || !wantsVideo() || encoding) return false;
         video=true;
+        videoGeneration++;
+        videoConfirmed=false;
+        videoLabel=null;
+        fallback=null;
         saturated=0;
+        showMedia();
         return true;
     }
 
-    synchronized void endVideo(boolean failed) {
+    synchronized void configured(String name,int width,int height,int fps,boolean reduced) {
+        if(closed || !video) return;
+        encoder=name+" · "+width+" × "+height+" · alvo "+fps+" fps";
+        videoLabel="Agro · H.264 "+Math.min(width,height)+"p"+(reduced?" · leve":"");
+        if(SystemClock.elapsedRealtime()<viewerUntil) showMedia();
+    }
+
+    synchronized void pauseVideo(String reason,long cooldown) {
         video=false;
-        if(failed) videoFailed=true;
+        videoConfirmed=false;
+        if(reason!=null) {
+            lastProblem=fallback=reason;
+            retryVideoAt=cooldown==Long.MAX_VALUE?Long.MAX_VALUE:SystemClock.elapsedRealtime()+cooldown;
+        }
+        if(!closed && SystemClock.elapsedRealtime()<viewerUntil) showMedia();
+    }
+
+    private void showMedia() {
+        String label;
+        if(hot) label="Agro · JPEG · temperatura";
+        else if(!sequenced) label="Agro · JPEG · servidor";
+        else if(!avcRequested) label="Agro · JPEG · visor";
+        else if(fallback!=null) label="Agro · JPEG · "+fallback;
+        else if(video && videoConfirmed && videoLabel!=null) label=videoLabel;
+        else label="Agro · iniciando H.264";
+        if(!label.equals("Agro · iniciando H.264")) lastMedia=label;
+        announce(label);
+    }
+
+    // Kept in memory only. Never include a URL, device id, image or token.
+    synchronized String diagnostic() {
+        return (lastMedia==null?"Agro · sem envio confirmado":lastMedia)
+                +(encoder==null?"":"\n"+encoder)
+                +(lastProblem==null?"":"\nÚltima ocorrência · "+lastProblem);
     }
 
     synchronized boolean congested() {return saturated>=3;}
@@ -90,22 +137,28 @@ final class AgroLive implements Closeable {
             return false;
         }
         if(saturated>0) saturated--;
-        int number=++sequence,order=++issued;
+        int number=++sequence,order=++issued,generation=videoGeneration;
         String id=session;
         inFlight++;
         timer.cancel(false);
         network.execute(()->{
             long start=SystemClock.elapsedRealtime();
             synchronized(this) {
-                if(!video || !wantsVideo() || !id.equals(session)) {complete();return;}
+                if(generation!=videoGeneration || !video || !wantsVideo() || !id.equals(session)) {complete();return;}
             }
             ReportGateway.Response result=null;
             try {result=gateway.video(device,id,number,batch);}
             catch(Exception | OutOfMemoryError ignored) {}
             synchronized(this) {
                 try {
-                    if(id.equals(session) && result!=null && (result.status==400 || result.status==413 || result.status==415))
-                        videoFailed=true;
+                    if(video && generation==videoGeneration && id.equals(session) && order>answered && result!=null) {
+                        int code=result.status;
+                        if(code==400 || code==413 || code==415) {
+                            pauseVideo("servidor "+code,code==415?Long.MAX_VALUE:15000);
+                        } else if(code==200 && result.data!=null && result.data.optBoolean("avc")) {
+                            videoConfirmed=true;
+                        }
+                    }
                     received(result,id,order,start,start,0,0);
                 } finally {complete();}
             }
@@ -238,7 +291,8 @@ final class AgroLive implements Closeable {
             if(response.data.optBoolean("assistindo")) viewerUntil=start+VIEWER_WINDOW;
             long now=SystemClock.elapsedRealtime();
             if(bytes>0) pace.delivered(edge,start-started,now-started,bytes);
-            announce(now<viewerUntil?"Agro · ao vivo":"Agro · aguardando");
+            if(now<viewerUntil) showMedia();
+            else announce("Agro · aguardando");
             retry=Math.max(250,HEARTBEAT-(now-start));
         } else {
             pace.failed();

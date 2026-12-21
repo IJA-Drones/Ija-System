@@ -1,6 +1,16 @@
 package br.com.ijadrones.larvascan;
 
+import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
+import android.media.MediaCrypto;
+import android.view.Surface;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import org.robolectric.annotation.Implementation;
+import org.robolectric.annotation.Implements;
+import org.robolectric.shadow.api.Shadow;
+import org.robolectric.shadows.MediaCodecInfoBuilder;
+import org.robolectric.shadows.ShadowMediaCodecList;
 import android.media.MediaFormat;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -56,46 +66,154 @@ public class AvcEncoderTest implements AvcEncoder.Sink {
         assertArrayEquals(expected,bytes);
     }
 
-    @Test public void surfaceIsBaselineCbr30WithNoRepeatsOrReordering() {
-        MediaFormat f=AvcEncoder.format(1280,720,30);
-        assertEquals("video/avc",f.getString(MediaFormat.KEY_MIME));
-        assertEquals(MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface,f.getInteger(MediaFormat.KEY_COLOR_FORMAT));
-        assertEquals(MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline,f.getInteger(MediaFormat.KEY_PROFILE));
-        assertEquals(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR,f.getInteger(MediaFormat.KEY_BITRATE_MODE));
-        assertEquals(2400000,f.getInteger(MediaFormat.KEY_BIT_RATE));
-        assertEquals(1800000,AvcEncoder.format(540,960,30).getInteger(MediaFormat.KEY_BIT_RATE));
-        assertEquals(MediaCodecInfo.CodecProfileLevel.AVCLevel31,f.getInteger(MediaFormat.KEY_LEVEL));
-        assertEquals(0,f.getInteger(MediaFormat.KEY_MAX_B_FRAMES));
-        assertEquals(30,f.getInteger(MediaFormat.KEY_FRAME_RATE));
-        assertEquals(30f,f.getFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER),0);
-        assertEquals(1,f.getInteger(MediaFormat.KEY_I_FRAME_INTERVAL));
-        assertFalse(f.containsKey(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER));
+    @Implements(MediaCodec.class)
+    public static class StrictDriver {
+        static CountDownLatch releases;
+        static int attempts;
+        static boolean failStart;
+        @Implementation protected static MediaCodec createByCodecName(String name) {
+            assertEquals("OMX.qcom.video.encoder.avc",name);
+            return Shadow.newInstanceOf(MediaCodec.class);
+        }
+        @Implementation protected void configure(MediaFormat format,Surface surface,MediaCrypto crypto,int flags) {
+            attempts++;
+            if(format.containsKey(MediaFormat.KEY_BITRATE_MODE) ||
+                    format.containsKey(MediaFormat.KEY_MAX_FPS_TO_ENCODER))
+                throw new IllegalArgumentException("Unsupported optional keys");
+            assertEquals(30,format.getInteger(MediaFormat.KEY_FRAME_RATE));
+            assertEquals(1600000,format.getInteger(MediaFormat.KEY_BIT_RATE));
+        }
+        @Implementation protected Surface createInputSurface() {return Shadow.newInstanceOf(Surface.class);}
+        @Implementation protected void start() {
+            if(failStart) throw new IllegalStateException("driver secret");
+        }
+        @Implementation protected int dequeueOutputBuffer(MediaCodec.BufferInfo info,long timeout) {
+            java.util.concurrent.locks.LockSupport.parkNanos(1000000);
+            return MediaCodec.INFO_TRY_AGAIN_LATER;
+        }
+        @Implementation protected void stop() {}
+        @Implementation protected void release() {releases.countDown();}
     }
 
-    @Test public void preferredRateUsesLevel32AndStaysBelowThreeMbps() {
-        MediaFormat f=AvcEncoder.format(1280,720,36);
-        assertEquals(MediaCodecInfo.CodecProfileLevel.AVCLevel32,f.getInteger(MediaFormat.KEY_LEVEL));
-        assertEquals(MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline,f.getInteger(MediaFormat.KEY_PROFILE));
-        assertEquals(36,f.getInteger(MediaFormat.KEY_FRAME_RATE));
-        assertEquals(36f,f.getFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER),0);
-        assertEquals(2880000,f.getInteger(MediaFormat.KEY_BIT_RATE));
-        assertEquals(2160000,AvcEncoder.format(960,540,36).getInteger(MediaFormat.KEY_BIT_RATE));
+    private static void installStrictDriver(boolean failStart) {
+        StrictDriver.failStart=failStart;
+        StrictDriver.attempts=0;
+        StrictDriver.releases=new CountDownLatch(3);
+        MediaCodecInfo.CodecCapabilities caps=MediaCodecInfoBuilder.CodecCapabilitiesBuilder.newBuilder()
+                .setMediaFormat(MediaFormat.createVideoFormat("video/avc",1280,720)).setIsEncoder(true)
+                .setColorFormats(new int[]{MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface}).build();
+        for(String name:new String[]{"OMX.google.h264.encoder","OMX.qcom.video.encoder.avc"}) {
+            ShadowMediaCodecList.addCodec(MediaCodecInfoBuilder.newBuilder().setName(name)
+                    .setIsEncoder(true).setCapabilities(caps).build());
+        }
     }
 
-    @Test public void sixtyIsOptInAndKeepsBothHardwareFallbacks() {
-        assertArrayEquals(new int[]{36,30},AvcEncoder.rates(false));
-        assertArrayEquals(new int[]{60,36,30},AvcEncoder.rates(true));
-        MediaFormat f=AvcEncoder.format(1280,720,60);
+    @Test @Config(shadows=StrictDriver.class)
+    public void unlabelledHardwareWithMinimalFormatCanStartAfterTwoRejectedConfigurations() throws Exception {
+        installStrictDriver(false);
+        try(AvcEncoder encoder=new AvcEncoder(1280,720,this,true,true)) {
+            assertEquals("OMX.qcom.video.encoder.avc",encoder.name());
+            assertEquals(30,encoder.fps());
+            assertTrue(encoder.needsPacing());
+            assertEquals(3,StrictDriver.attempts);
+            assertEquals(1,StrictDriver.releases.getCount());
+        } finally {
+            ShadowMediaCodecList.reset();
+        }
+        assertTrue(StrictDriver.releases.await(3,TimeUnit.SECONDS));
+    }
+
+    @Test @Config(shadows=StrictDriver.class)
+    public void driverStartFailureReleasesEveryAttemptAndReportsOnlyTheStage() throws Exception {
+        installStrictDriver(true);
+        try {
+            new AvcEncoder(1280,720,this,false,true).close();
+            fail("Driver rejected start");
+        } catch(IllegalStateException expected) {
+            assertEquals("iniciar H.264",AvcEncoder.reason(expected));
+            assertEquals(3,StrictDriver.attempts);
+            assertEquals(0,StrictDriver.releases.getCount());
+        } finally {
+            ShadowMediaCodecList.reset();
+        }
+    }
+
+    @Test public void defaultIsThirtyAndOffersSurfaceModesWithoutCbrOrForcedProfile() {
+        assertArrayEquals(new int[]{30},AvcEncoder.rates(false));
+        MediaFormat[] choices=AvcEncoder.formats(1280,720,30,false);
+        assertEquals(3,choices.length);
+        for(MediaFormat f:choices) {
+            assertEquals("video/avc",f.getString(MediaFormat.KEY_MIME));
+            assertEquals(1280,f.getInteger(MediaFormat.KEY_WIDTH));
+            assertEquals(720,f.getInteger(MediaFormat.KEY_HEIGHT));
+            assertEquals(MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface,f.getInteger(MediaFormat.KEY_COLOR_FORMAT));
+            assertEquals(2400000,f.getInteger(MediaFormat.KEY_BIT_RATE));
+            assertEquals(30,f.getInteger(MediaFormat.KEY_FRAME_RATE));
+            assertEquals(1,f.getInteger(MediaFormat.KEY_I_FRAME_INTERVAL));
+            assertFalse(f.containsKey(MediaFormat.KEY_LEVEL));
+            assertFalse(f.containsKey(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER));
+            assertFalse(f.containsKey(MediaFormat.KEY_MAX_B_FRAMES));
+        }
+        assertEquals(MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline,choices[0].getInteger(MediaFormat.KEY_PROFILE));
+        assertEquals(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR,choices[0].getInteger(MediaFormat.KEY_BITRATE_MODE));
+        for(int i=1;i<3;i++) {
+            assertFalse(choices[i].containsKey(MediaFormat.KEY_BITRATE_MODE));
+            assertFalse(choices[i].containsKey(MediaFormat.KEY_PROFILE));
+        }
+        assertEquals(30f,choices[0].getFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER),0);
+        assertEquals(30f,choices[1].getFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER),0);
+        assertFalse(choices[2].containsKey(MediaFormat.KEY_MAX_FPS_TO_ENCODER));
+    }
+
+    @Test public void reducedRatePreservesPixelsAndThirtyFps() {
+        for(MediaFormat f:AvcEncoder.formats(1280,720,30,true)) {
+            assertEquals(1280,f.getInteger(MediaFormat.KEY_WIDTH));
+            assertEquals(720,f.getInteger(MediaFormat.KEY_HEIGHT));
+            assertEquals(30,f.getInteger(MediaFormat.KEY_FRAME_RATE));
+            assertEquals(1600000,f.getInteger(MediaFormat.KEY_BIT_RATE));
+        }
+        assertEquals(1800000,AvcEncoder.formats(540,960,30,false)[0].getInteger(MediaFormat.KEY_BIT_RATE));
+        assertEquals(1200000,AvcEncoder.formats(540,960,30,true)[0].getInteger(MediaFormat.KEY_BIT_RATE));
+    }
+
+    @Test public void sixtyIsOptInWithThirtyAsFallback() {
+        assertArrayEquals(new int[]{60,30},AvcEncoder.rates(true));
+        MediaFormat f=AvcEncoder.formats(1280,720,60,false)[0];
         assertEquals(60,f.getInteger(MediaFormat.KEY_FRAME_RATE));
         assertEquals(60f,f.getFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER),0);
-        assertEquals(MediaCodecInfo.CodecProfileLevel.AVCLevel32,f.getInteger(MediaFormat.KEY_LEVEL));
-        assertEquals(MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline,f.getInteger(MediaFormat.KEY_PROFILE));
-        assertEquals(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR,f.getInteger(MediaFormat.KEY_BITRATE_MODE));
         assertEquals(4800000,f.getInteger(MediaFormat.KEY_BIT_RATE));
-        assertEquals(3600000,AvcEncoder.format(540,960,60).getInteger(MediaFormat.KEY_BIT_RATE));
-        assertEquals(0,f.getInteger(MediaFormat.KEY_MAX_B_FRAMES));
+        assertEquals(3600000,AvcEncoder.formats(540,960,60,false)[0].getInteger(MediaFormat.KEY_BIT_RATE));
         assertEquals(1,f.getInteger(MediaFormat.KEY_I_FRAME_INTERVAL));
         assertFalse(f.containsKey(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER));
+    }
+
+    @Test @Config(sdk=22)
+    public void olderReleasesTryOnlyKnownHardwareWithoutNewApiKeys() {
+        MediaFormat[] choices=AvcEncoder.formats(1280,720,30,false);
+        assertEquals(2,choices.length);
+        for(MediaFormat f:choices) assertFalse(f.containsKey(MediaFormat.KEY_MAX_FPS_TO_ENCODER));
+        assertTrue(AvcEncoder.hardware("OMX.qcom.video.encoder.avc",false,false));
+        assertTrue(AvcEncoder.hardware("OMX.Exynos.AVC.Encoder",false,false));
+        assertFalse(AvcEncoder.hardware("OMX.qcom.video.encoder.avc.sw",false,false));
+        assertFalse(AvcEncoder.hardware("OMX.unlisted.video.encoder.avc",false,false));
+    }
+
+    @Test public void oemMayOmitAccelerationButSoftwareIsAlwaysRefused() {
+        assertTrue(AvcEncoder.hardware("c2.qti.avc.encoder",false,false));
+        assertFalse(AvcEncoder.hardware("c2.qti.avc.encoder",true,true));
+        assertTrue(AvcEncoder.hardware("c2.vendor.other.encoder",true,false));
+        for(String name:new String[]{"OMX.google.h264.encoder","c2.android.avc.encoder",
+                "c2.google.avc.encoder","OMX.qcom.video.encoder.sw.avc"}) {
+            assertFalse(AvcEncoder.hardware(name,false,false));
+            assertFalse(AvcEncoder.hardware(name,true,false));
+        }
+    }
+
+    @Test public void diagnosticNamesAndReasonsExcludeArbitraryDriverMessages() {
+        String raw="c2.qti.avc.encoder";
+        assertEquals(raw,AvcEncoder.safeName(raw));
+        assertEquals("AVC",AvcEncoder.safeName("bad\ntext"));
+        assertEquals("falha no codificador",AvcEncoder.reason(new IllegalStateException("opaque driver data")));
     }
 
     @Test public void sixtyFramesPerSecondFitSevenCompatibleBatchesPerGop() {
@@ -156,9 +274,14 @@ public class AvcEncoderTest implements AvcEncoder.Sink {
         assertEquals(0,requests);
     }
 
-    @Test(expected=UnsupportedOperationException.class) @Config(sdk=22)
-    public void oldAndroidCannotStartAnUnverifiedEncoder() throws Exception {
-        new AvcEncoder(1280,720,this).close();
+    @Test @Config(sdk=22)
+    public void oldAndroidWithoutARecognizedCodecReportsMissingHardware() throws Exception {
+        try {
+            new AvcEncoder(1280,720,this).close();
+            fail("No hardware in this fixture");
+        } catch(IllegalStateException expected) {
+            assertEquals("sem H.264 físico",AvcEncoder.reason(expected));
+        }
     }
 
     @Test public void fiveFramesProduceOneBatchWithStrictlyIncreasingMicroseconds() {
@@ -166,13 +289,61 @@ public class AvcEncoderTest implements AvcEncoder.Sink {
         feed(annex(DELTA),1,0);
         long pts=9_013_000_111L;
         feed(annex(IDR),pts,1);
-        for(int i=1;i<=4;i++) feed(annex(DELTA),pts-i,1+i*33);
+        for(int i=1;i<=4;i++) feed(annex(DELTA),pts+i*33333,1+i*33);
         assertEquals(1,sent.size());
         ByteBuffer in=ByteBuffer.wrap(sent.get(0));
         check(in,1,pts,annex(SPS,PPS,IDR));
-        for(int i=1;i<=4;i++) check(in,0,pts+i,annex(DELTA));
+        for(int i=1;i<=4;i++) check(in,0,pts+i*33333,annex(DELTA));
         assertFalse(in.hasRemaining());
         assertEquals(0,requests);
+    }
+
+    @Test public void invalidTimestampsAreNotInventedOrPassedAsRealFrames() {
+        feed(annex(SPS,PPS,IDR),42,1);
+        try {
+            feed(annex(DELTA),41,2);
+            fail("Output was reordered");
+        } catch(IllegalStateException expected) {
+            assertEquals("tempo dos quadros",AvcEncoder.reason(expected));
+        }
+        assertTrue(sent.isEmpty());
+    }
+
+    @Test public void mainAndHighProfilesWithIPOnlyAreValid() {
+        byte[] pSlice={0x41,(byte)0xc0,33};
+        for(int profile:new int[]{77,100}) {
+            byte[] sps=SPS.clone();
+            sps[1]=(byte)profile;
+            feed(annex(sps,PPS,IDR),profile,1);
+            feed(annex(pSlice),profile+1,35);
+            packets.tick(161);
+            ByteBuffer in=ByteBuffer.wrap(sent.get(sent.size()-1));
+            check(in,1,profile,annex(sps,PPS,IDR));
+            check(in,0,profile+1,annex(pSlice));
+        }
+    }
+
+    @Test public void aBSliceIsRejectedEvenIfTimestampsLookMonotonic() {
+        byte[] sps=SPS.clone();
+        sps[1]=100;
+        feed(annex(sps,PPS,IDR),100,1);
+        try {
+            feed(annex(new byte[]{0x41,(byte)0xa0,22}),200,33);
+            fail("B slice passed through");
+        } catch(IllegalStateException expected) {
+            assertEquals("quadros B",AvcEncoder.reason(expected));
+        }
+        assertTrue(sent.isEmpty());
+    }
+
+    @Test public void truncatedAvcConfigurationCannotReadAStaleParameterSet() {
+        config();
+        try {
+            packets.configuration(ByteBuffer.wrap(new byte[]{1,66,0,31,(byte)0xff,(byte)0xe1,0}));
+            fail("Read bytes from previous record");
+        } catch(IllegalStateException expected) {
+            assertEquals("cabeçalho AVC",AvcEncoder.reason(expected));
+        }
     }
 
     @Test public void partialBatchFlushesOnDeadlineEvenOnAStaticScreen() {

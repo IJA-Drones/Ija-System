@@ -1,4 +1,4 @@
-# IJA Drones para controles DJI · 0.9.30
+# IJA Drones para controles DJI · 0.9.31
 
 ## Relatos da IA no Agro
 
@@ -26,15 +26,27 @@ Com o vínculo pronto, toque em **Ao vivo** no controle. A opção inicial é se
 2. Na conta do Agro que vinculou o drone, entre em **Operacional → Relatos da IA → Tela do controle**, escolha o drone e toque em **Assistir ao vivo**. Há opção de tela cheia. O navegador não consegue iniciar a captura no equipamento.
 3. Para sair do visor, toque em **Parar**. Ocultar a aba também fecha o visor. Enquanto a autorização do piloto estiver ativa, a mesma conta pode voltar a assistir. Para encerrar a autorização, volte ao IJA Drones ou toque na notificação de captura. Com IA ativa, a ação **Parar transmissão** da notificação, se disponível, mantém a análise local.
 
-O visor mostra a resolução e a taxa de quadros desenhados nos últimos três segundos. A imagem tem atraso e serve para acompanhamento. Use o controle para pilotar. A tela é compartilhada sem áudio ou gravação de vídeo.
+O visor mostra o formato recebido, a resolução e os quadros que o navegador desenhou por segundo nos últimos três segundos. A transmissão tem atraso e serve para acompanhamento. Use o controle para pilotar. A tela é compartilhada sem áudio ou gravação de vídeo.
 
-No [Mavic 3M Multispectral](https://ag.dji.com/pt-br/mavic-3-m/specs), a DJI especifica 1080p a 30 fps para a imagem da câmera no controle. A tela do controle atualiza a 60 fps. Para acompanhar o voo, deixe **Até 60 fps na tela** desmarcado. O app usa H.264 por hardware quando o Android 10 ou posterior e o navegador com WebCodecs aceitam o formato. Em **Só transmitir**, o alvo é 1280 × 720 numa tela 16∶9. O codificador tenta 36 fps para dar margem à captura e depois 30 fps, com cerca de 2,4 a 2,9 Mb/s em 720p.
+No [Mavic 3M Multispectral](https://ag.dji.com/pt-br/mavic-3-m/specs), a DJI especifica 1080p a 30 fps para a imagem da câmera no controle. Para o primeiro teste, deixe **Até 60 fps na tela** desmarcado. Abra uma única aba do Agro no Chrome atualizado e inicie **Só transmitir**. Quando a imagem estiver em movimento, procure **H.264 · 1280 × 720** no visor. Em seguida, experimente **IA + transmissão**.
 
-A opção **Até 60 fps na tela** vale só para a sessão atual em **Só transmitir**. Pode deixar movimentos dos menus mais fluidos, com consumo de vídeo de até 4,8 Mb/s em 720p. Se o controle ou a rede não acompanharem, o app tenta uma taxa menor. A taxa efetiva depende dos quadros que o Android entrega e das condições da rede e do navegador. A transmissão preserva os horários de apresentação dos quadros e não interpola imagens.
+O alvo dos dois modos é 1280 × 720 a 30 fps em uma tela Full HD. A taxa de vídeo configurada é 2,4 Mb/s. O perfil leve utiliza 1,6 Mb/s, preservando a resolução e o alvo de 30 fps. A taxa efetiva depende dos quadros entregues pelo Android, do processamento do aparelho e da rede. A opção **Até 60 fps na tela** vale só para a sessão atual em **Só transmitir**. Pode deixar movimentos dos menus mais fluidos, consumindo até 4,8 Mb/s de vídeo em 720p. O app não interpola imagens.
 
-Em **IA + transmissão**, a captura usa pelo menos 960 × 540 quando a tela 16∶9 comporta essa resolução. A resolução e o ritmo dos detectores permanecem independentes da taxa de vídeo. No H.264, as marcações dependem da captura da sobreposição do Android. Se a sobreposição estiver indisponível, a prévia em JPEG desenha as marcações sobre o quadro analisado. Quadros intermediários podem aparecer sem marcações.
+**Como interpretar o selo do controle**
 
-Quando há incompatibilidade, aquecimento ou economia de bateria, a prévia usa JPEG adaptativo de 480 a 1280 pixels no lado maior, com orçamento de 640 KiB/s de imagens. O limite é de cerca de 12 fps sem IA ou 10 com IA. O controle mantém até quatro envios em andamento com o servidor atualizado. Em versões antigas do servidor, os JPEGs são enviados um de cada vez.
+| Selo | Significado |
+|---|---|
+| Iniciando H.264 | O visor solicitou vídeo. O controle aguarda a primeira confirmação de recebimento pelo servidor. |
+| H.264 720p | O servidor confirmou o recebimento de vídeo do codificador. Confira os fps no navegador. |
+| H.264 720p · leve | O app reduziu a taxa de dados por economia, temperatura, congestionamento ou após uma falha. |
+| JPEG · visor | O navegador não pediu vídeo naquele momento. Confira se existe outra aba ou outro visor ligado ao mesmo drone. |
+| JPEG · temperatura | O Android sinalizou aquecimento severo. A transmissão reduz a carga enquanto o controle esfria. |
+| JPEG · sem marcações | O controle não conseguiu abrir a sobreposição. Confira a permissão de marcações antes da próxima sessão com IA. |
+| JPEG com outro motivo | O selo identifica a etapa que falhou. Ao voltar ao IJA Drones, toque no resumo se ele estiver cortado para ver o nome do codificador e a última ocorrência disponível. |
+
+O app usa apenas codificadores H.264 de hardware e tenta configurações compatíveis quando o controlador rejeita parâmetros opcionais. Com a IA ativa, a GPU reduz as amostras ao tamanho do detector antes da cópia para a CPU, com a frequência de análise original. No H.264, as marcações dependem da captura da sobreposição do Android. Sem essa sobreposição, os JPEGs podem receber marcações no quadro da análise.
+
+Se uma falha for temporária, o controle volta a tentar com intervalos crescentes enquanto o espectador estiver ativo. O navegador tenta retomar a decodificação após 5, 15 e 45 segundos. Se o problema persistir, use **Parar → Assistir ao vivo** para abrir outra sessão de visualização. Quando H.264 estiver indisponível, o controle envia JPEG adaptativo de 480 a 1280 pixels no lado maior. O limite desse modo é de cerca de 12 fps sem IA ou 10 com IA. Há um orçamento de 640 KiB/s para os JPEGs e até quatro envios em andamento.
 
 O controle verifica periodicamente se há espectador. A demanda expira após quatro segundos sem consulta. O visor retira imagens sem atualização após quatro segundos e tenta retomar enquanto a aba estiver ativa. Se a conexão cair, os quadros do ao vivo são descartados. Apenas os relatos usam a fila offline.
 
@@ -54,11 +66,11 @@ No Android 6 ou posterior, a fila e a credencial usam uma chave do Android Keyst
 
 Publique a versão correspondente do IJA-System com HTTPS e migração Alembic `9b24f7d6a10c`. O `Procfile` já executa `flask --app app:create_app db upgrade` na inicialização. Confira o endereço público em `PUBLIC_BASE_URL`, as permissões de **Relatos da IA** em Agro (consulta para assistir e edição para vincular ou enviar) e o agendador de limpeza. Cada conta acessa somente os drones que vinculou e os relatos desses vínculos.
 
-A prévia mantém em memória o último JPEG ou até oito lotes H.264 de 192 KiB cada por controle. Lotes com mais de 1,5 segundo expiram. A atualização de vídeo da versão 0.9.30 não exige uma nova migração. Direcione o controle e o navegador à mesma instância do servidor. Em Linux, use o `gunicorn.conf.py` do projeto com `/dev/shm` disponível em memória e gravável para compartilhar quadros entre os processos do mesmo servidor. Em desenvolvimento sem essa área compartilhada, execute em um único processo. A prévia não compartilha estado entre réplicas independentes.
+A prévia mantém em memória o último JPEG ou até oito lotes H.264 de 192 KiB cada por controle. Lotes com mais de 1,5 segundo expiram. A atualização de vídeo da versão 0.9.31 não exige uma nova migração. Direcione o controle e o navegador à mesma instância do servidor. Em Linux, use o `gunicorn.conf.py` do projeto com `/dev/shm` disponível em memória e gravável para compartilhar quadros entre os processos do mesmo servidor. Em desenvolvimento sem essa área compartilhada, execute em um único processo. A prévia não compartilha estado entre réplicas independentes.
 
 ## Rostos · teste com foto de referência
 
-Use o **IJA-Drones-0.9.30.apk** em área controlada, com participantes que autorizaram o teste. A referência vale para uma busca e fica apenas em memória. A comparação funciona offline.
+Use o **IJA-Drones-0.9.31.apk** em área controlada, com participantes que autorizaram o teste. A referência vale para uma busca e fica apenas em memória. A comparação funciona offline.
 
 1. Selecione **Rostos** (ou **Mais → Rostos**) e toque em **Buscar por foto → Escolher foto**. Use uma foto frontal nítida e bem iluminada de um único participante. O seletor aceita imagens locais de até 16 MiB. Em Android 5 e 6, use um arquivo já salvo na orientação correta.
 2. Escolha **Abrir vídeo** ou **Ao vivo**. Se abrir a fonte antes de escolher a foto, o app também oferece **Só detectar**. Na captura ao vivo, autorize as marcações, compartilhe a tela e depois escolha **Abrir DJI Pilot 2**. A análise ao vivo continua sem limite de tempo. Para parar, volte ao IJA Drones, toque na notificação ou encerre o compartilhamento.

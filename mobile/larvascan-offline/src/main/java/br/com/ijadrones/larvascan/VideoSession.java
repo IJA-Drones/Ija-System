@@ -1,14 +1,12 @@
 package br.com.ijadrones.larvascan;
 
 import android.hardware.display.VirtualDisplay;
-import android.os.Build;
 import android.os.Handler;
 import android.os.SystemClock;
 import android.view.Surface;
 import java.io.Closeable;
 
-/** Switch the original MediaProjection between the JPEG reader and a hardware
- * encoder. Run on the ImageReader's worker. No additional capture permission. */
+/** One projection, one encoder and one bounded retry timer on the capture worker. */
 final class VideoSession implements Closeable {
     private final Handler worker;
     private final VirtualDisplay display;
@@ -21,7 +19,9 @@ final class VideoSession implements Closeable {
     private VideoMirror mirror;
     private volatile long lastBatch;
     private volatile int generation;
-    private boolean closed,prefer60;
+    private boolean closed,prefer60,reduced,backedOff,requestedSync;
+    private int failedAttempts;
+    private long started;
 
     VideoSession(Handler worker,VirtualDisplay display,Surface reader,AgroLive live,
                  int width,int height,boolean prefer60,VideoMirror.Samples samples) {
@@ -33,52 +33,88 @@ final class VideoSession implements Closeable {
         this.height=height;
         this.samples=samples;
         this.prefer60=prefer60 && samples==null;
-        if(Build.VERSION.SDK_INT>=29) worker.post(check);
+        worker.post(check);
     }
 
     private void update() {
         if(closed) return;
-        if(encoder!=null) {
-            if(!live.wantsVideo() || !LiveService.cameraRequested) detach(false);
-            else if(live.congested() || SystemClock.elapsedRealtime()-lastBatch>4000) failed();
-        } else if(LiveService.cameraRequested && live.beginVideo()) {
-            try {
-                int id=++generation;
-                lastBatch=SystemClock.elapsedRealtime();
-                encoder=new AvcEncoder(width,height,new AvcEncoder.Sink() {
-                    public boolean send(byte[] batch) {
-                        if(id!=generation || !LiveService.cameraRequested || !live.offerVideo(batch)) return false;
-                        lastBatch=SystemClock.elapsedRealtime();
-                        return true;
-                    }
-                    public void failed() {
-                        worker.post(()->{if(!closed && generation==id) VideoSession.this.failed();});
-                    }
-                },prefer60);
-                Surface target=encoder.surface();
-                if(samples!=null) {
-                    mirror=new VideoMirror(width,height,target,worker,samples);
-                    target=mirror.surface();
-                }
-                if(live.wantsVideo() && LiveService.cameraRequested) display.setSurface(target);
-                else detach(false);
-            } catch(Exception | LinkageError | OutOfMemoryError unsupported) {
-                detach(true);
-            }
+        if(encoder==null) {
+            if(LiveService.cameraRequested && live.beginVideo()) attach();
+        } else if(!live.wantsVideo() || !LiveService.cameraRequested) {
+            detach(null,0);
+        } else if(live.reduced() && !reduced) {
+            // Reduce the bitrate once. Avoid cycling between presets as the device cools.
+            backedOff=true;
+            detach(null,0);
+        } else if(live.congested()) {
+            failed("rede lenta");
+        } else {
+            long now=SystemClock.elapsedRealtime();
+            long quiet=now-lastBatch;
+            if(quiet<2000) {
+                requestedSync=false;
+                if(now-started>15000) failedAttempts=0;
+            } else if(!requestedSync) {
+                // Static screens need no repeated frames. Ask for a clean
+                // reference when the screen next changes.
+                encoder.keyframe();
+                requestedSync=true;
+            } else if(quiet>8000) failed("sem quadros");
         }
         if(!closed) worker.postDelayed(check,250);
     }
 
-    void failed() {
-        if(closed || encoder==null) return;
-        boolean retrySlower=encoder.fps()==60;
-        prefer60=false;
-        detach(!retrySlower);
+    private void attach() {
+        int id=++generation;
+        lastBatch=started=SystemClock.elapsedRealtime();
+        requestedSync=false;
+        reduced=backedOff || live.reduced();
+        String stage=null;
+        try {
+            encoder=new AvcEncoder(width,height,new AvcEncoder.Sink() {
+                public boolean send(byte[] batch) {
+                    if(id!=generation || !LiveService.cameraRequested || !live.offerVideo(batch)) return false;
+                    lastBatch=SystemClock.elapsedRealtime();
+                    return true;
+                }
+                public void failed() {failed("codificador");}
+                public void failed(String reason) {postFailure(id,reason);}
+            },prefer60,reduced);
+            Surface target=encoder.surface();
+            // Direct Surface for the common screen-only case. Only use GL
+            // for detector sampling or when the driver lacks a rate limiter.
+            if(samples!=null || encoder.needsPacing()) {
+                stage="GPU";
+                mirror=new VideoMirror(width,height,target,worker,samples,encoder.fps(),
+                        ()->postFailure(id,"GPU"));
+                target=mirror.surface();
+            }
+            if(!live.wantsVideo() || !LiveService.cameraRequested) {detach(null,0);return;}
+            stage="captura Android";
+            display.setSurface(target);
+            live.configured(encoder.name(),width,height,encoder.fps(),reduced);
+        } catch(Exception | LinkageError | OutOfMemoryError unsupported) {
+            failed(stage==null?AvcEncoder.reason(unsupported):stage);
+        }
     }
 
-    private void detach(boolean failed) {
+    private void postFailure(int id,String reason) {
+        worker.post(()->{if(!closed && generation==id) failed(reason);});
+    }
+
+    static long recoveryDelay(int attempts) {
+        return attempts<=1?1500:attempts==2?5000:attempts==3?15000:60000;
+    }
+
+    private void failed(String reason) {
+        prefer60=false;
+        backedOff=true;
+        detach(reason,recoveryDelay(++failedAttempts));
+    }
+
+    private void detach(String reason,long cooldown) {
         generation++;
-        live.endVideo(failed);
+        live.pauseVideo(reason,cooldown);
         if(encoder!=null) {
             try {display.setSurface(reader);} catch(RuntimeException ignored) { /* Projection already closed. */ }
             if(mirror!=null) mirror.close();
@@ -86,12 +122,11 @@ final class VideoSession implements Closeable {
             encoder.close();
             encoder=null;
         }
-        if(failed) closed=true;
     }
 
     @Override public void close() {
         closed=true;
         worker.removeCallbacks(check);
-        detach(false);
+        detach(null,0);
     }
 }

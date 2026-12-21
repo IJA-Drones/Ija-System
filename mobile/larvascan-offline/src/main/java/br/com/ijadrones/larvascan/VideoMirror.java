@@ -24,10 +24,23 @@ import static android.opengl.GLES20.*;
  * and the callback run on the service's capture worker.
  */
 final class VideoMirror implements Closeable {
-    interface Samples {
-        boolean requested();
-        void accept(ByteBuffer pixels);
-        void failed();
+    abstract static class Samples {
+        final int width,height;
+        Samples(int width,int height) {this.width=width;this.height=height;}
+        abstract boolean requested();
+        abstract void accept(ByteBuffer pixels);
+    }
+
+    // Pace before drawing, never by discarding already compressed P-frames.
+    static final class Pacer {
+        private final long interval;
+        private long next;
+        Pacer(int fps) {interval=1000000000L/fps;}
+        boolean due(long stamp) {
+            if(stamp+2000000L<next) return false;
+            next=Math.max(next,stamp-2000000L)+interval;
+            return true;
+        }
     }
 
     private static final String VERTEX="attribute vec2 p; uniform mat4 matrix; uniform float flip;"
@@ -39,6 +52,8 @@ final class VideoMirror implements Closeable {
     private static final int EGL_RECORDABLE_ANDROID=0x3142;
     private final int width,height;
     private final Samples samples;
+    private final Pacer pacer;
+    private final Runnable failure;
     private final FloatBuffer quad=ByteBuffer.allocateDirect(32).order(ByteOrder.nativeOrder()).asFloatBuffer();
     private final float[] transform=new float[16];
     private EGLDisplay display=EGL14.EGL_NO_DISPLAY;
@@ -50,10 +65,12 @@ final class VideoMirror implements Closeable {
     private ByteBuffer pixels;
     private boolean closed,failed;
 
-    VideoMirror(int width,int height,Surface encoder,Handler worker,Samples samples) {
+    VideoMirror(int width,int height,Surface encoder,Handler worker,Samples samples,int fps,Runnable failure) {
         this.width=width;
         this.height=height;
         this.samples=samples;
+        this.failure=failure;
+        pacer=new Pacer(fps);
         try {
             initialize(encoder);
             texture.setOnFrameAvailableListener(this::draw,worker);
@@ -129,29 +146,33 @@ final class VideoMirror implements Closeable {
             long stamp=source.getTimestamp();
             if(stamp<=previous) return;
             previous=stamp;
+            if(!pacer.due(stamp)) return;
             source.getTransformMatrix(transform);
             glUniformMatrix4fv(matrix,1,false,transform,0);
-            if(samples.requested()) {
+            if(samples!=null && samples.requested()) {
                 // glReadPixels starts at the bottom. Render the sample upside
                 // down once so the detector receives top-left RGBA as before.
-                if(pixels==null) pixels=ByteBuffer.allocateDirect(width*height*4);
+                // Downsample in the viewport. Only the detector input crosses to the CPU.
+                int w=samples.width,h=samples.height;
+                if(pixels==null) pixels=ByteBuffer.allocateDirect(w*h*4);
+                glViewport(0,0,w,h);
                 glUniform1f(flip,-1f);
                 glDrawArrays(GL_TRIANGLE_STRIP,0,4);
                 pixels.clear();
-                glReadPixels(0,0,width,height,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
+                glReadPixels(0,0,w,h,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
                 check(glGetError()==GL_NO_ERROR);
                 samples.accept(pixels);
+                glViewport(0,0,width,height);
             }
-            // Let MediaCodec rate-limit the actual display timestamps. Never
-            // synthesize a duplicate for a stationary screen.
+            // Preserve the original timestamps. Never repeat a stationary screen.
             glUniform1f(flip,1f);
             glDrawArrays(GL_TRIANGLE_STRIP,0,4);
             check(glGetError()==GL_NO_ERROR);
             check(EGLExt.eglPresentationTimeANDROID(display,output,stamp));
             check(EGL14.eglSwapBuffers(display,output));
-        } catch(RuntimeException | OutOfMemoryError problem) {
+        } catch(RuntimeException | LinkageError | OutOfMemoryError problem) {
             failed=true;
-            samples.failed();
+            failure.run();
         }
     }
 

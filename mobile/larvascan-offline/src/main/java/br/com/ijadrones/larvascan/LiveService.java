@@ -49,7 +49,7 @@ public final class LiveService extends Service {
     private volatile int reserveMs=110;
     private final Runnable powerCheck=this::checkPower;
     private Runnable pendingMarks;
-    private String streamStatus;
+    private String streamStatus,streamSummary;
     private boolean previewOnly;
     private AnalysisClient client;
     private VehicleClient vehicles;
@@ -69,7 +69,7 @@ public final class LiveService extends Service {
     private volatile boolean wantsImage;
     private final Runnable noFrame=this::missingFrame;
     private final Runnable noCamera=()->end("Tempo para abrir a câmera esgotado.");
-    private Bitmap frame,capture;
+    private Bitmap frame,capture,previewSource;
     private int[] pixels;
     private int mode,waterFilter,frames,valid,marks;
     private long millis;
@@ -225,7 +225,7 @@ public final class LiveService extends Service {
     }
 
     static double screenScale(double detectorScale,int w,int h,boolean only) {
-        double share=Math.min(1.,(double)(only?LivePace.MAX_EDGE:LivePace.AI_EDGE)/Math.max(w,h));
+        double share=Math.min(1.,(double)LivePace.MAX_EDGE/Math.max(w,h));
         return only?share:Math.max(detectorScale,share);
     }
 
@@ -277,17 +277,13 @@ public final class LiveService extends Service {
             // annotations independently of the Android window manager.
             if(previewOnly || overlay!=null) {
                 video=new VideoSession(worker,mirror,reader.getSurface(),stream,width,height,grant.prefer60,
-                        previewOnly?null:new VideoMirror.Samples() {
+                        previewOnly?null:new VideoMirror.Samples(modelWidth,modelHeight) {
                             public boolean requested() {return !stopped && cameraRequested && wantsImage;}
                             public void accept(ByteBuffer image) {
-                                if(requested()) analyze(image,width*4,4);
-                            }
-                            public void failed() {
-                                VideoSession current=video;
-                                if(current!=null) worker.post(current::failed);
+                                if(requested()) analyze(image,modelWidth*4,4,true);
                             }
                         });
-            }
+            } else stream.pauseVideo("sem marcações",Long.MAX_VALUE);
             if(overlay==null) toast("Tela compartilhada com o Agro. Volte ao IJA Drones para parar.");
         } catch(RuntimeException | OutOfMemoryError error) {
             stopStreaming("Não foi possível iniciar a transmissão.");
@@ -321,7 +317,10 @@ public final class LiveService extends Service {
         grant=null;
         AgroLive active=stream;
         stream=null;
-        if(active!=null) active.close();
+        if(active!=null) {
+            streamSummary=active.diagnostic();
+            active.close();
+        }
         streamStatus=null;
         previewMarks=null;
         main.removeCallbacks(powerCheck);
@@ -404,25 +403,27 @@ public final class LiveService extends Service {
                 return;
             }
             Image.Plane plane=image.getPlanes()[0];
-            analyze(plane.getBuffer(),plane.getRowStride(),plane.getPixelStride());
+            analyze(plane.getBuffer(),plane.getRowStride(),plane.getPixelStride(),false);
         } catch(RuntimeException | LinkageError | OutOfMemoryError e) {fail(e);}
     }
 
-    private void analyze(ByteBuffer buffer,int pitch,int step) {
+    private void analyze(ByteBuffer buffer,int pitch,int step,boolean modelSized) {
         long captured=SystemClock.elapsedRealtime();
         // Reserve the next upload slot for this exact frame, with a bounded
         // wait so a slow model cannot stall the pilot's shared screen.
         if(stream!=null) reserveUntil=captured+reserveMs;
-        if(capture==null) capture=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);
-        if(frame==null) frame=width==modelWidth && height==modelHeight?capture:
-                Bitmap.createBitmap(modelWidth,modelHeight,Bitmap.Config.ARGB_8888);
+        if(frame==null) frame=Bitmap.createBitmap(modelWidth,modelHeight,Bitmap.Config.ARGB_8888);
+        if(!modelSized && capture==null) capture=width==modelWidth && height==modelHeight?frame:
+                Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);
+        Bitmap source=modelSized?frame:capture;
+        int w=source.getWidth(),h=source.getHeight();
         if((stream==null && mode!=Detector.FACES && !(mode==Detector.PEOPLE && aerial)) ||
-                !copyPackedRgba(buffer,pitch,step,capture)) {
-            if(pixels==null) pixels=new int[width*height];
-            readRgba(buffer,pitch,step,width,height,pixels);
-            capture.setPixels(pixels,0,width,0,0,width,height);
+                !copyPackedRgba(buffer,pitch,step,source)) {
+            if(pixels==null || pixels.length<w*h) pixels=new int[w*h];
+            readRgba(buffer,pitch,step,w,h,pixels);
+            source.setPixels(pixels,0,w,0,0,w,h);
         }
-        if(frame!=capture && faceSearch==null) ScreenPreview.scale(capture,width,frame);
+        if(frame!=source && faceSearch==null) ScreenPreview.scale(source,w,frame);
         // Leave the request pending if a GPU read fails and the ImageReader takes over.
         wantsImage=false;
         main.post(()->{
@@ -430,9 +431,10 @@ public final class LiveService extends Service {
             main.removeCallbacks(noFrame);
             try {
                 capturedAt=captured;
+                previewSource=source;
                 if(faceSearch!=null) {
-                    if(overlay!=null) overlay.excludeHistory(capture,displayWidth,displayHeight);
-                    if(frame!=capture) ScreenPreview.scale(capture,width,frame);
+                    if(overlay!=null) overlay.excludeHistory(source,displayWidth,displayHeight);
+                    if(frame!=source) ScreenPreview.scale(source,w,frame);
                     client.compare(frames+1,(int)captured,frame,false,faceSearch);
                 }
                 else client.submit(frames+1,0,mode,frame,false,false,fast,aerial,vertical);
@@ -490,7 +492,7 @@ public final class LiveService extends Service {
             if(active!=stream || !cameraRequested || capturedAt<=lastRaw || started-capturedAt>450
                     || !active.ready()) return;
             if(previewMarks==null) previewMarks=new ScanView(this,true,1f);
-            Bitmap copy=preview.marked(capture,result,previewMarks,active.edge());
+            Bitmap copy=preview.marked(previewSource,result,previewMarks,active.edge());
             active.offer(copy,preview,started);
         } catch(RuntimeException | OutOfMemoryError unavailable) {
             stopStreaming("Transmissão interrompida. Falha na prévia.");
@@ -609,6 +611,11 @@ public final class LiveService extends Service {
         try {Toast.makeText(this,message,Toast.LENGTH_LONG).show();} catch(RuntimeException ignored) {}
     }
     private String summary(String reason) {
+        String detail=stream==null?streamSummary:stream.diagnostic();
+        String report=analysisSummary(reason);
+        return detail==null?report:report+"\n"+detail;
+    }
+    private String analysisSummary(String reason) {
         if(previewOnly) return reason;
         if(frames==0) return reason+"  ·  Sem quadros analisados";
         if(valid==0) return "Tela escura. O sistema pode ter ocultado o vídeo da câmera.";

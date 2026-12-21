@@ -33,8 +33,8 @@ import static org.junit.Assert.*;
 public class ScreenPreviewTest {
     @Test public void oneProjectionCanFeedASmallerDetectorWithoutDownscalingTheStream() {
         assertEquals(1280./1920,LiveService.screenScale(.25,1920,1080,true),.00001);
-        assertEquals(.5,LiveService.screenScale(.25,1920,1080,false),.00001);
-        assertEquals(.5,LiveService.screenScale(.25,1080,1920,false),.00001);
+        assertEquals(1280./1920,LiveService.screenScale(.25,1920,1080,false),.00001);
+        assertEquals(1280./1920,LiveService.screenScale(.25,1080,1920,false),.00001);
         assertEquals(.75,LiveService.screenScale(.75,1920,1080,false),.00001);
         assertEquals(1.,LiveService.screenScale(.5,640,360,false),.00001);
         Bitmap source=Bitmap.createBitmap(960,540,Bitmap.Config.ARGB_8888);
@@ -46,6 +46,21 @@ public class ScreenPreviewTest {
         assertEquals(Color.BLUE,source.getPixel(959,539));
         model.recycle();
         source.recycle();
+    }
+
+    @Test public void gpuLimitsRealRefreshesAndDoesNotRepeatStaticFrames() {
+        for(int fps:new int[]{30,60}) {
+            VideoMirror.Pacer pacer=new VideoMirror.Pacer(fps);
+            int frames=0;
+            for(int i=0;i<600;i++) {
+                long timestamp=1000000000L+i*1000000000L/60+(i%2==0?600000L:-600000L);
+                if(pacer.due(timestamp)) frames++;
+                assertFalse(pacer.due(timestamp));
+            }
+            assertEquals(fps*10,frames);
+            assertTrue(pacer.due(999000000000L));
+            assertFalse(pacer.due(999000000000L));
+        }
     }
 
     @Test public void packedAndPaddedFramesAreIndependentAndPreserveLastRow() {

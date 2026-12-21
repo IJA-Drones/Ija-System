@@ -153,7 +153,7 @@ test('late responses, decodes and duplicate JPEGs cannot regress the image or in
   assert.deepEqual(painted, ['a', 'c']);
   assert.deepEqual(closed.sort(), ['a', 'b', 'c']);
   await advance(690);
-  assert.match(node('ri-fps').textContent, /^1280 × 720 · 1 fps$/);
+  assert.equal(node('ri-fps').textContent, 'JPEG · 1280 × 720 · 1 fps');
   node('document').hidden = true;
   node('document').emit('visibilitychange');
   assert.equal(node('canvas').width, 0);
@@ -334,7 +334,7 @@ test('AVC startup fetches the initial keyframe promptly and keeps the first half
 
 for (const fps of [30, 36, 60]) {
   test('AVC renders a ' + fps + ' fps source captured from a 60 Hz display at its original rate', async () => {
-    const { reply, advance, requests, painted, drawTimes, closed } = page({ video: true, refresh: 1000 / 60 });
+    const { reply, advance, requests, painted, drawTimes, closed, node } = page({ video: true, refresh: 1000 / 60 });
     await flush();
     for (let seq = 1; seq <= 12; seq++) {
       assert.equal(Number(requests[seq - 1].headers['X-Live-After'] || 0), seq - 1);
@@ -348,6 +348,7 @@ for (const fps of [30, 36, 60]) {
     assert.deepEqual(closed, painted);
     const measured = (drawTimes.length - 1) * 1000 / (drawTimes.at(-1) - drawTimes[0]);
     assert.ok(Math.abs(measured - fps) < 1, String(measured));
+    assert.match(node('ri-fps').textContent, /^H\.264 · 1280 × 720 · [\d,]+ fps$/);
   });
 }
 
@@ -451,5 +452,76 @@ test('a corrupt batch or decoder failure automatically retries the same drone as
     assert.equal(requests[1].headers['X-Live-Stream'], undefined);
     await reply(1, 2, 'jpeg');
     assert.deepEqual(painted, ['jpeg']);
+  }
+});
+
+test('a transient decoder failure keeps JPEG playing until AVC can resume with a fresh keyframe', async () => {
+  const { node, reply, advance, requests, decoders, painted } = page({ video: true });
+  await flush();
+  await reply(0, 1, null, { stream: 'original', data: batch(1, true) });
+  await advance(110);
+  decoders[0].error();
+  await advance(0);
+  for (let i = 1; i <= 50; i++) {
+    assert.equal(requests[i].headers['X-Live-Video'], undefined);
+    await reply(i, i + 1, 'jpeg-' + i, { interval: 114 });
+    await advance(100);
+  }
+  assert.equal(requests[51].headers['X-Live-Video'], 'avc');
+  assert.equal(requests[51].headers['X-Live-After'], undefined);
+  assert.equal(requests[51].headers['X-Live-Stream'], undefined);
+  assert.equal(painted.at(-1), 'jpeg-50');
+  assert.equal(node('canvas').width, 1280);
+  assert.match(node('ri-fps').textContent, /^JPEG · /);
+  await reply(51, 52, 'jpeg-still', { interval: 114 });
+  assert.equal(painted.at(-1), 'jpeg-still');
+  await advance(100);
+  await reply(52, 53, null, { stream: 'recovered', status: 204 });
+  assert.equal(node('canvas').width, 1280);
+  assert.match(node('ri-fps').textContent, /^JPEG · /);
+  await advance(180);
+  await reply(53, 54, null, { stream: 'recovered', data: Buffer.concat([batch(1, true), batch(2)]) });
+  await advance(700);
+  assert.equal(decoders.length, 2);
+  assert.equal(decoders[0].state, 'closed');
+  assert.equal(painted.length, 61);
+  assert.equal(node('ri-fps').textContent, 'H.264 · 1280 × 720');
+});
+
+test('repeated AVC failures increase the delay, then stay on JPEG for this session', async () => {
+  const { reply, advance, requests } = page({ video: true });
+  await flush();
+  let i = 0;
+  for (const delay of [5000, 15000, 45000, 60000]) {
+    const start = requests[i].sent;
+    assert.equal(requests[i].headers['X-Live-Video'], 'avc');
+    await reply(i, i, null, { stream: 'broken', data: Buffer.alloc(8) });
+    await advance(100);
+    i++;
+    while (requests[i].sent - start < delay) {
+      assert.equal(requests[i].headers['X-Live-Video'], undefined);
+      await reply(i, i, null, { status: 204 });
+      await advance(1000);
+      i++;
+    }
+  }
+  assert.equal(requests[i].headers['X-Live-Video'], undefined);
+});
+
+test('stopping or hiding the viewer during a JPEG fallback prevents any automatic resume', async () => {
+  for (const hidden of [true, false]) {
+    const { node, reply, advance, requests } = page({ video: true });
+    await flush();
+    await reply(0, 1, null, { stream: 'broken', data: Buffer.alloc(8) });
+    await advance(100);
+    if (hidden) {
+      node('document').hidden = true;
+      node('document').emit('visibilitychange');
+    } else node('ri-parar').emit('click');
+    await advance(18000);
+    assert.equal(requests[1].signal.aborted, true);
+    assert.equal(requests.length, 2);
+    assert.equal(node('canvas').width, 0);
+    assert.equal(node('ri-fps').textContent, '');
   }
 });

@@ -13,6 +13,7 @@ import java.io.Closeable;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
+import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Hardware only. The caller detaches the surface before closing this encoder. */
@@ -21,8 +22,10 @@ final class AvcEncoder implements Closeable {
         /** Called on the drain thread. Return false instead of waiting for upload capacity. */
         boolean send(byte[] batch);
         void failed();
+        default void failed(String reason) {failed();}
     }
 
+    static final int MIN_API=21;
     private static final String MIME="video/avc";
     private static final int MAX=192*1024;
     private final AtomicBoolean closed=new AtomicBoolean(),sync=new AtomicBoolean();
@@ -30,48 +33,78 @@ final class AvcEncoder implements Closeable {
     private final MediaCodec codec;
     private final Surface input;
     private final int rate;
+    private final String name;
+    private final boolean pace;
+
+    // Only these fixed labels may reach the UI. Driver exceptions can contain
+    // implementation details and arbitrary parameters of the session.
+    private static final class Failure extends IllegalStateException {
+        Failure(String message) {super(message);}
+    }
+
+    static String reason(Throwable error) {
+        if(error instanceof Failure) return error.getMessage();
+        if(error instanceof OutOfMemoryError) return "pouca memória";
+        if(error instanceof LinkageError) return "API de vídeo";
+        return "falha no codificador";
+    }
 
     AvcEncoder(int width,int height,Sink sink) throws Exception {
         this(width,height,sink,false);
     }
 
     AvcEncoder(int width,int height,Sink sink,boolean prefer60) throws Exception {
-        if(Build.VERSION.SDK_INT<29) throw new UnsupportedOperationException("AVC hardware requires API 29");
+        this(width,height,sink,prefer60,false);
+    }
+
+    AvcEncoder(int width,int height,Sink sink,boolean prefer60,boolean reduced) throws Exception {
+        if(Build.VERSION.SDK_INT<MIN_API) throw new Failure("Android incompatível");
         this.sink=sink;
         MediaCodec encoder=null;
         Surface surface=null;
         int selected=0;
+        String device=null,stage="sem H.264 físico";
+        boolean pacing=false;
         try {
             MediaCodecInfo[] candidates=new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos();
-            // Try slower rates even if the driver advertises a mode but rejects configure/start.
-            search: for(int fps:rates(prefer60)) {
+            search: for(int fps:rates(prefer60 && !reduced)) {
                 for(MediaCodecInfo candidate:candidates) {
-                    if(!candidate.isEncoder() || candidate.isAlias() || !candidate.isHardwareAccelerated()
-                            || candidate.isSoftwareOnly()) continue;
                     try {
-                        MediaCodecInfo.CodecCapabilities caps=candidate.getCapabilitiesForType(MIME);
-                        MediaFormat format=format(width,height,fps);
-                        if(!caps.getVideoCapabilities().areSizeAndRateSupported(width,height,fps)
-                                || !caps.getEncoderCapabilities().isBitrateModeSupported(
-                                MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
-                                || (fps>30 && !caps.isFormatSupported(format))) continue;
-                        encoder=MediaCodec.createByCodecName(candidate.getName());
-                        encoder.configure(format,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);
-                        surface=encoder.createInputSurface();
-                        encoder.start();
-                        selected=fps;
-                        break search;
-                    } catch(IOException | RuntimeException unsupported) {
-                        release(encoder,surface);
-                        encoder=null;
-                        surface=null;
+                        if(!eligible(candidate)) continue;
+                        // Only 60 fps needs an advertised performance guarantee.
+                        // Several OEMs underreport their ordinary AVC surface modes.
+                        if(fps>30 && !candidate.getCapabilitiesForType(MIME).getVideoCapabilities()
+                                .areSizeAndRateSupported(width,height,fps)) continue;
+                    } catch(RuntimeException badMetadata) {continue;}
+                    for(MediaFormat format:formats(width,height,fps,reduced)) {
+                        try {
+                            device=candidate.getName();
+                            stage="abrir codificador";
+                            encoder=MediaCodec.createByCodecName(device);
+                            stage="configurar H.264";
+                            encoder.configure(format,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);
+                            stage="entrada de vídeo";
+                            surface=encoder.createInputSurface();
+                            if(surface==null || !surface.isValid()) throw new IllegalStateException();
+                            stage="iniciar H.264";
+                            encoder.start();
+                            selected=fps;
+                            pacing=!format.containsKey(MediaFormat.KEY_MAX_FPS_TO_ENCODER);
+                            break search;
+                        } catch(IOException | RuntimeException unsupported) {
+                            release(encoder,surface);
+                            encoder=null;
+                            surface=null;
+                        }
                     }
                 }
             }
-            if(encoder==null) throw new IOException("No supported AVC encoder");
+            if(encoder==null) throw new Failure(stage);
             codec=encoder;
             input=surface;
             rate=selected;
+            pace=pacing;
+            name=safeName(device);
             new Thread(this::drain,"Agro-AVC").start();
         } catch(Exception | Error error) {
             release(encoder,surface);
@@ -79,28 +112,72 @@ final class AvcEncoder implements Closeable {
         }
     }
 
-    static int[] rates(boolean prefer60) {
-        return prefer60?new int[]{60,36,30}:new int[]{36,30};
+    static String safeName(String raw) {
+        return raw!=null && raw.matches("[a-zA-Z0-9_.-]{1,64}")?raw:"AVC";
     }
 
-    static MediaFormat format(int width,int height,int fps) {
-        MediaFormat format=MediaFormat.createVideoFormat(MIME,width,height);
-        format.setInteger(MediaFormat.KEY_COLOR_FORMAT,MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
-        int bitRate=(Math.max(width,height)>960?80000:60000)*fps;
-        format.setInteger(MediaFormat.KEY_BIT_RATE,Math.min(4800000,bitRate));
-        format.setInteger(MediaFormat.KEY_BITRATE_MODE,MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR);
-        format.setInteger(MediaFormat.KEY_PROFILE,MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline);
-        format.setInteger(MediaFormat.KEY_LEVEL,fps>30?MediaCodecInfo.CodecProfileLevel.AVCLevel32:
-                MediaCodecInfo.CodecProfileLevel.AVCLevel31);
-        format.setInteger(MediaFormat.KEY_MAX_B_FRAMES,0);
-        format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL,1);
-        format.setInteger(MediaFormat.KEY_FRAME_RATE,fps);
-        format.setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER,fps);
-        return format;
+    private static boolean eligible(MediaCodecInfo info) {
+        if(!info.isEncoder()) return false;
+        boolean avc=false;
+        for(String type:info.getSupportedTypes()) if(MIME.equalsIgnoreCase(type)) avc=true;
+        if(!avc) return false;
+        // On older releases there are no hardware/software classification APIs.
+        // Never select an unrecognized encoder by MIME or use a software fallback.
+        boolean modern=Build.VERSION.SDK_INT>=29;
+        return hardware(info.getName(),modern && info.isHardwareAccelerated(),modern && info.isSoftwareOnly());
+    }
+
+    static boolean hardware(String name,boolean accelerated,boolean software) {
+        if(name==null || software) return false;
+        String id=name.toLowerCase(Locale.ROOT);
+        if(id.startsWith("omx.google.") || id.startsWith("c2.android.") || id.startsWith("c2.google.")
+                || id.contains(".sw.") || id.contains(".sw_") || id.contains(".software.")) return false;
+        if(accelerated) return true;
+        // Some vendor registries omit the acceleration flag. Match component
+        // names exactly, so e.g. Qualcomm's software AVC component is excluded.
+        switch(id) {
+            case "omx.qcom.video.encoder.avc":
+            case "c2.qti.avc.encoder":
+            case "omx.exynos.avc.encoder":
+            case "omx.mtk.video.encoder.avc":
+            case "omx.rk.video_encoder.avc":
+            case "omx.hisi.video.encoder.avc":
+                return true;
+            default:return false;
+        }
+    }
+
+    static int[] rates(boolean prefer60) {
+        return prefer60?new int[]{60,30}:new int[]{30};
+    }
+
+    static MediaFormat[] formats(int width,int height,int fps,boolean reduced) {
+        // Try bounded-rate Baseline first, then allow the device default
+        // profile/rate control. The final attempt uses only required keys.
+        boolean limiter=Build.VERSION.SDK_INT>=29;
+        MediaFormat[] choices=new MediaFormat[limiter?3:2];
+        for(int i=0;i<choices.length;i++) {
+            MediaFormat f=MediaFormat.createVideoFormat(MIME,width,height);
+            f.setInteger(MediaFormat.KEY_COLOR_FORMAT,MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
+            boolean hd=Math.max(width,height)>960;
+            int bitrate=reduced?(hd?1600000:1200000):(hd?80000:60000)*fps;
+            f.setInteger(MediaFormat.KEY_BIT_RATE,Math.min(4800000,bitrate));
+            f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL,1);
+            f.setInteger(MediaFormat.KEY_FRAME_RATE,fps);
+            if(i==0) {
+                f.setInteger(MediaFormat.KEY_BITRATE_MODE,MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR);
+                f.setInteger(MediaFormat.KEY_PROFILE,MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline);
+            }
+            if(limiter && i<2) f.setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER,fps);
+            choices[i]=f;
+        }
+        return choices;
     }
 
     Surface surface() {return input;}
     int fps() {return rate;}
+    String name() {return name;}
+    boolean needsPacing() {return pace;}
     void keyframe() {sync.set(true);}
     @Override public void close() {closed.set(true);}
 
@@ -122,7 +199,8 @@ final class AvcEncoder implements Closeable {
                     packets.reset();
                     Bundle options=new Bundle();
                     options.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME,0);
-                    codec.setParameters(options);
+                    try {codec.setParameters(options);}
+                    catch(IllegalArgumentException ignored) { /* Wait for the next periodic IDR. */ }
                 }
                 long now=SystemClock.elapsedRealtime();
                 int index=codec.dequeueOutputBuffer(info,packets.waitMs(now)*1000L);
@@ -130,7 +208,7 @@ final class AvcEncoder implements Closeable {
                 if(index>=0) {
                     try {
                         if((info.flags&(MediaCodec.BUFFER_FLAG_END_OF_STREAM|MediaCodec.BUFFER_FLAG_PARTIAL_FRAME))!=0)
-                            throw new IllegalStateException("Incomplete AVC output");
+                            throw new Failure("quadro incompleto");
                         if(info.size>0 && info.size<=MAX) {
                             ByteBuffer buffer=codec.getOutputBuffer(index);
                             buffer.limit(info.offset+info.size).position(info.offset);
@@ -147,10 +225,10 @@ final class AvcEncoder implements Closeable {
                     if(output.containsKey("csd-1")) packets.configuration(output.getByteBuffer("csd-1"));
                 }
                 if(!closed.get() && !sync.get()) packets.tick(now);
-                if(!packets.started && now-start>4000) throw new IllegalStateException("No AVC keyframe");
+                if(!packets.started && now-start>4000) throw new Failure("sem quadro-chave");
             }
-        } catch(RuntimeException | OutOfMemoryError ignored) {
-            if(closed.compareAndSet(false,true)) sink.failed();
+        } catch(RuntimeException | LinkageError | OutOfMemoryError error) {
+            if(closed.compareAndSet(false,true)) sink.failed(reason(error));
         } finally {
             release(codec,input);
         }
@@ -168,7 +246,7 @@ final class AvcEncoder implements Closeable {
         private final int[] counts;
         private byte[] sps,pps;
         private int count,group,lengthSize=4;
-        private long deadline,lastPts;
+        private long deadline,lastPts=-1;
         private boolean idr,vcl,waiting=true,started;
 
         Packets(Sink sink,Runnable request) {
@@ -184,6 +262,7 @@ final class AvcEncoder implements Closeable {
         void configuration(ByteBuffer config) {
             if(config==null || !config.hasRemaining()) return;
             int size=config.remaining();
+            if(size>MAX-HEADER) throw new Failure("configuração inválida");
             config.duplicate().get(source,0,size);
             accept(size,0,0);
         }
@@ -239,7 +318,10 @@ final class AvcEncoder implements Closeable {
                 waiting=false;
             }
             if(count==0) deadline=now+INTERVAL_MS;
-            lastPts=Math.max(lastPts+1,pts);
+            // WebCodecs receives presentation order. Never disguise B-frame
+            // reordering or a broken driver clock by inventing timestamps.
+            if(pts<=lastPts || pts>9007199254740991L) throw new Failure("tempo dos quadros");
+            lastPts=pts;
             batch.put((byte)(idr?1:0)).putLong(lastPts).putInt(bytes);
             if(idr) {
                 batch.putInt(1).put(sps).putInt(1).put(pps);
@@ -255,11 +337,13 @@ final class AvcEncoder implements Closeable {
                 lengthSize=1+(source[4]&3);
                 int pos=6;
                 for(int group=0;group<2;group++) {
+                    if(pos>=end) throw new Failure("cabeçalho AVC");
                     int n=group==0?source[5]&31:source[pos++]&255;
                     for(int i=0;i<n;i++) {
+                        if(pos+2>end) throw new Failure("cabeçalho AVC");
                         int bytes=length(pos,2);
                         pos+=2;
-                        if(bytes<=0 || bytes>end-pos) throw new IllegalArgumentException();
+                        if(bytes<=0 || bytes>end-pos) throw new Failure("cabeçalho AVC");
                         nal(pos,pos+bytes);
                         pos+=bytes;
                     }
@@ -304,14 +388,43 @@ final class AvcEncoder implements Closeable {
             return true;
         }
 
+        // Non-IDR slices begin with unsigned Exp-Golomb values first_mb_in_slice
+        // and slice_type. Only inspect these short prefixes, never the pixels.
+        private int sliceType(int start,int end) {
+            int bit=start*8,limit=end*8;
+            for(int i=0;i<2;i++) {
+                int zeros=0;
+                while(bit<limit && (source[bit/8]&(128>>(bit&7)))==0) {
+                    bit++;
+                    if(++zeros>15) throw new Failure("fatia AVC");
+                }
+                if(++bit+zeros>limit) throw new Failure("fatia AVC");
+                if(i==0) {bit+=zeros;continue;}
+                int code=1;
+                while(zeros-->0) {
+                    code=code*2+((source[bit/8]>>(7-(bit&7)))&1);
+                    bit++;
+                }
+                if(code>10) throw new Failure("fatia AVC");
+                return code-1;
+            }
+            throw new Failure("fatia AVC");
+        }
+
         private void nal(int start,int end) {
             int kind=source[start]&31;
             if(kind==7) {
-                if(end-start<4 || source[start+1]!=66) throw new IllegalArgumentException("Not baseline AVC");
+                if(end-start<4) throw new Failure("cabeçalho AVC");
+                int profile=source[start+1]&255;
+                if(profile!=66 && profile!=77 && profile!=100) throw new Failure("perfil AVC");
                 sps=Arrays.copyOfRange(source,start,end);
             } else if(kind==8) {
                 pps=Arrays.copyOfRange(source,start,end);
             } else {
+                // Main and High are valid low-latency AVC profiles when the
+                // encoder did not insert B slices. The browser only needs IP.
+                if(kind==1 && sps!=null && sps[1]!=66 && sliceType(start+1,end)%5==1)
+                    throw new Failure("quadros B");
                 if(kind==5) idr=true;
                 if(kind==5 || kind==1) vcl=true;
                 frame.putInt(1).put(source,start,end-start);

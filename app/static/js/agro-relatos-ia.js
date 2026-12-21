@@ -20,15 +20,17 @@
   const enlarge = document.getElementById('ri-ampliar');
   const state = document.getElementById('ri-live-estado');
   const fps = document.getElementById('ri-fps');
+  const avcRetryDelays = [5000, 15000, 45000];
   const paints = [];
   let fpsTimer;
   let session;
 
   // Count canvas draws only, never requests or the sender's nominal rate.
-  function measureFps() {
+  function measureFps(format) {
     const now = performance.now();
     if (!fpsTimer) {
-      fps.textContent = screen.width + ' × ' + screen.height;
+      const details = () => format + ' · ' + screen.width + ' × ' + screen.height;
+      fps.textContent = details();
       const start = now;
       fpsTimer = setInterval(() => {
         const end = performance.now();
@@ -36,7 +38,7 @@
         if (end - from < 1000) return;
         while (paints.length && paints[0] <= from) paints.shift();
         const rate = 1000 * paints.length / (end - from);
-        fps.textContent = screen.width + ' × ' + screen.height + ' · '
+        fps.textContent = details() + ' · '
           + rate.toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' fps';
       }, 500);
     }
@@ -127,13 +129,13 @@
     loseSignal(current);
   }
 
-  function paint(image) {
+  function paint(image, format) {
     const width = image.displayWidth || image.width;
     const height = image.displayHeight || image.height;
     if (screen.width !== width) screen.width = width;
     if (screen.height !== height) screen.height = height;
     screen.getContext('2d').drawImage(image, 0, 0);
-    measureFps();
+    measureFps(format);
     liveStatus('ativo');
   }
 
@@ -150,6 +152,10 @@
   function fallbackToJpeg(current) {
     if (current !== session || !current.avc) return;
     current.avc = false;
+    // Keep polling for JPEGs. A transient decode error can recover without
+    // asking the pilot to restart. Bound retries for incompatible decoders.
+    const delay = avcRetryDelays[current.avcFailures++];
+    current.avcRetryAt = delay ? performance.now() + delay : Infinity;
     cancelFrames(current);
     loseSignal(current);
     current.cadence = 100;
@@ -159,12 +165,26 @@
   async function receiveVideo(current, stream, response, sent, age, request) {
     if (!current.avc) return;
     const rtt = performance.now() - sent;
+    // The server can announce AVC before a keyframe is available. Keep a
+    // fresh JPEG on screen in the meantime, without extending its expiry.
+    if (!current.video && !screen.hidden && response.status === 204) {
+      current.cadence = 180;
+      return;
+    }
     if (current.video?.stream !== stream) {
       cancelFrames(current, request);
       if (current.video || !screen.hidden) loseSignal(current);
       current.etag = current.target = null;
+      let firstPaint;
       const player = new window.AgroLiveVideo(stream, image => {
-        if (current === session && current.video === player && !document.hidden) paint(image);
+        if (current !== session || current.video !== player || document.hidden) return;
+        paint(image, 'H.264');
+        // Only a sustained stream earns another set of automatic attempts.
+        if (current.avcFailures) {
+          const now = performance.now();
+          if (firstPaint === undefined) firstPaint = now;
+          if (now - firstPaint >= 30000) current.avcFailures = 0;
+        }
       }, () => {
         if (current.video === player) fallbackToJpeg(current);
       });
@@ -193,10 +213,18 @@
 
   async function nextFrame(current) {
     if (current !== session || document.hidden) return;
+    // Renegotiate on an ordinary poll only. A hidden or stopped viewer never
+    // owns a retry timer that could resume the session after the user leaves.
+    const sent = current.sent = performance.now();
+    if (sent >= current.avcRetryAt) {
+      cancelFrames(current);
+      current.avcRetryAt = Infinity;
+      current.avc = true;
+      current.warmUntil = sent + 4000;
+    }
     const request = new AbortController();
     const timeout = setTimeout(() => request.abort(), 3800);
     current.requests.set(request, timeout);
-    const sent = current.sent = performance.now();
     // The first IDR can arrive just after the viewer handshake. Check for
     // it promptly, then return to a slow idle poll if the pilot stays offline.
     if (screen.hidden && !current.video) current.cadence = current.avc && sent < current.warmUntil ? 180 : 1000;
@@ -263,7 +291,7 @@
         const remaining = 4000 - age - (performance.now() - sent);
         if (current !== session || document.hidden || request.signal.aborted || remaining <= 0
             || tag !== current.target || tag === current.etag) return;
-        paint(frame);
+        paint(frame, 'JPEG');
         current.etag = tag;
         clearTimeout(current.expiry);
         current.expiry = setTimeout(() => expireLive(current), remaining);
@@ -289,6 +317,7 @@
     session = {
       url: drone.value, requests: new Map(), decoding: new Map(),
       revision: null, cadence: 1000, retryAt: 0, warmUntil: performance.now() + 4000,
+      avcRetryAt: Infinity, avcFailures: 0,
     };
     watch.hidden = true;
     viewer.hidden = false;

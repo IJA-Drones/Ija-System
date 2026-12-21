@@ -123,7 +123,7 @@ body:has(#ri-live .ri-visor:not([hidden])) .azul-launcher[aria-expanded="false"]
 #ri-live-estado { color: #ffda95; font-weight: 600; }
 #ri-live-estado::before { content: ""; display: inline-block; width: .5rem; height: .5rem; background: currentColor; border-radius: 50%; margin-right: .4rem; }
 .ri-visor[data-sinal="ativo"] #ri-live-estado { color: #78e4a4; }
-#ri-live-nome { margin-right: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+#ri-live-nome { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 #ri-fps { color: #bfd2d6; font-size: .76rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
 #ri-fps:empty { display: none; }
 .ri-visor button { background: transparent; border: 0; color: #fff; padding: .55rem; border-radius: .45rem; gap: .35rem; }
