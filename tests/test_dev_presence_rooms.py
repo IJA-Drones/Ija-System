@@ -43,6 +43,7 @@ from app.modules.usuarios.service import ADMIN_USER_TYPES
     ("agro_orcamentos_template_mapeamento", "agro_maps"),
     ("agro_checklists_semanais", "agro_fleet"),
     ("agro_logs_voo", "flights"),
+    ("agro_relatos_ia", "flights"),
     ("agro_os_listar", "agro_orders"),
     ("agro_pilotos_listar", "agro_team"),
     ("agro_contas_pagar_listar", "accounts"),
@@ -160,6 +161,12 @@ def test_last_page_takes_priority_and_login_and_logout_use_hall(dashboard_reques
     assert presence_room(None, None, "https://example.test/piloto/os", "piloto") == "orders"
     assert presence_room(None, None, "https://example.test/relatorios/dji-logs", "piloto") == "flights"
     assert presence_room(None, None, "https://other.test/relatorios/dji-logs", "piloto") == "orders"
+
+
+@pytest.mark.parametrize("endpoint", ["main.agro_ia_ao_vivo", "main.agro_ia_imagem"])
+def test_agro_media_requests_keep_the_referring_room(dashboard_request, endpoint):
+    assert presence_room(endpoint, None, "https://example.test/dev") == "tech"
+    assert presence_room(endpoint, None, None) == "hall"
 
 
 def test_polling_uses_referring_page_without_changing_recorded_activity(dashboard_request):
