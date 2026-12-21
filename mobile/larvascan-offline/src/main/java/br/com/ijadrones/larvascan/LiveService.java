@@ -39,7 +39,7 @@ public final class LiveService extends Service {
     private VirtualDisplay mirror;
     private ImageReader reader;
     private ScanView overlay;
-    private LiveSetup.Grant grant;
+    private volatile LiveSetup.Grant grant;
     private volatile AgroLive stream;
     // Constructed on the main thread. Capture and teardown run on the worker.
     private volatile VideoSession video;
@@ -56,7 +56,10 @@ public final class LiveService extends Service {
     private String carCount="";
     private final LarvaAlert alert=new LarvaAlert();
     private FaceSearch faceSearch;
-    private final MatchReport faceReports=new MatchReport();
+    // Re-read the current grant on delayed OCR replies and on the storage
+    // worker. Stopping the stream immediately leaves only local alerts.
+    private final MatchReport reports=new MatchReport(
+            ()->cameraRequested && !this.stopped && stream!=null?grant:null);
     private PlateSearch plateSearch;
     private int plateAlerts;
     private final FaceCadence cadence=new FaceCadence();
@@ -535,7 +538,7 @@ public final class LiveService extends Service {
         }
         if(faceSearch!=null) {
             result=faceSearch.observe(result,capturedAt);
-            faceReports.face(this,frame,result,true,capturedAt);
+            reports.face(this,frame,result,capturedAt);
         }
         offerAnalysis(result);
         boolean review=result.face==FaceSearch.State.REVIEW;
@@ -579,7 +582,7 @@ public final class LiveService extends Service {
                     if(overlay==null) toast("Placa compatível · Confira a leitura");
                     updateNotice("Placa compatível · Confira a leitura");
                 } else updateNotice(s.isEmpty()?carCount:"Recorte · "+s+" · "+carCount);
-            },plateSearch,true);
+            },plateSearch,reports);
             if(overlay!=null) overlay.show(null,result,label);
             vehicles.offer(frame,result,"Ao vivo");
             if(vehicles.latest()!=null) label=vehicles.latest().target?"Placa compatível · Confira a leitura":

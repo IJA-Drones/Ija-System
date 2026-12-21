@@ -36,7 +36,7 @@ final class PlateSetup {
         body.addView(beep);
         TextView note=new TextView(activity);
         note.setText("Use somente em buscas autorizadas. Confira a placa após duas leituras iguais. Prefira uma vista de frente ou de trás."
-                +(ReportSync.linked(activity)?"\n\nRelatos ativos. A placa compatível e seu recorte vão para o Agro, inclusive após a reconexão.":
+                +(ReportSync.linked(activity)?"\n\nSó no controle mantém a busca local. Em IA + Agro ou Abrir vídeo, a placa compatível e seu recorte seguem para o Agro, inclusive após a reconexão.":
                    "\n\nBusca local. Para enviar os achados ao Agro, vincule o controle em Relatos."));
         body.addView(note);
         ScrollView scroll=new ScrollView(activity);

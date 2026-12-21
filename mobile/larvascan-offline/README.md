@@ -1,12 +1,14 @@
-# IJA Drones para controles DJI · 0.9.31
+# IJA Drones para controles DJI · 0.9.32
 
 ## Relatos da IA no Agro
 
-O envio vem desligado. A análise continua no controle em **Ao vivo** e **Abrir vídeo**, mesmo sem internet. Vincule o controle antes de iniciar uma busca autorizada se quiser enviar os próximos achados. Os relatos guardam possíveis correspondências para conferência humana. A transmissão da tela depende de uma escolha separada do piloto a cada sessão.
+Para usar a IA sem internet ou sem vínculo, abra **Ao vivo → Só no controle → Iniciar IA local**. O Android pede permissão para capturar a tela que a IA vai analisar no aparelho. Autorize a captura e abra o DJI Pilot 2. A escolha vale para uma sessão e volta ao modo local na próxima abertura.
+
+Para compartilhar a tela ou enviar relatos de uma busca autorizada, vincule o controle uma única vez.
 
 1. No IJA-System, abra **Agro → Operacional → Relatos da IA**. Em **Vincular drone**, informe uma identificação única, por exemplo **Mavic 3 · IJA 01**, e toque em **Gerar código**. Essa identificação é manual, sem vínculo com OS ou leitura automática do número de série. Se trocar a aeronave usada com o controle, confira o vínculo e refaça-o com o nome correto.
-2. Com internet, abra **Relatos** na tela inicial do APK. Confira o endereço HTTPS exibido no Agro e digite esse endereço e o código de uso único. Toque em **Vincular** em até dez minutos. A cor verde do botão **Relatos** indica que existe um vínculo salvo no controle.
-3. Escolha **Rostos → Buscar por foto** ou **Carros → Buscar placa**. Detecções comuns, leituras incompletas e resultados ambíguos ficam fora dos relatos. Uma possível correspondência de rosto em verde gera o recorte do rosto selecionado. Uma placa compatível gera o recorte da placa com os sete caracteres lidos.
+2. Com internet, abra **Relatos** no APK. O app já usa `https://www.system.oceanoazuldrones.com.br`. Digite apenas o código de uso único, com ou sem espaços, e toque em **Vincular** em até dez minutos. A cor verde de **Relatos** indica que existe um vínculo salvo. A atualização preserva os vínculos anteriores com o respectivo servidor.
+3. Para enviar relatos de uma busca, selecione **Rostos → Buscar por foto** ou **Carros → Buscar placa** e escolha **Ao vivo → IA + Agro**. Em **Abrir vídeo**, os relatos continuam automáticos com o controle vinculado. Detecções comuns, leituras incompletas e resultados ambíguos ficam fora dos relatos.
 4. Abra **Relatos da IA** na mesma conta que vinculou o controle. Filtre por tipo ou situação, abra o recorte e confira o horário da captura, a origem e o recebimento. Marcar como revisado registra a conferência. A IA pode errar mesmo com duas leituras iguais.
 5. Em **Relatos** no controle, confira a fila, tente **Reenviar**, apague pendências ou desconecte. Desconectar apaga a fila do aparelho. Para bloquear o acesso no servidor, use **Revogar** no Agro. Quando o controle tentar enviar e receber a recusa do servidor, ele removerá o vínculo e as pendências. Um envio em andamento pode já ter chegado. Apague no Agro os relatos recebidos que quiser remover.
 
@@ -14,21 +16,25 @@ O relato inclui o tipo, a origem, a hora de análise no controle, um identificad
 
 ### Tela do controle ao vivo
 
-Com o vínculo pronto, toque em **Ao vivo** no controle. A opção inicial é sempre **IA sem transmitir**. Selecione o que deseja para a sessão atual.
+Toque em **Ao vivo** e escolha o que o app deve fazer. Os dois modos de transmissão exigem vínculo.
 
-| Opção | O que acontece |
+| Modo | Efeito durante a sessão |
 |---|---|
-| IA sem transmitir | O piloto vê a análise local e os relatos compatíveis continuam habilitados se o controle estiver vinculado. A tela fica fora da transmissão. |
-| IA + transmissão | O Agro pode acompanhar a tela com as marcações do modo selecionado. Os relatos continuam funcionando. |
-| Só transmitir | Mostra a tela sem iniciar os detectores ou criar relatos. |
+| Só no controle | A IA analisa a tela e mostra os alertas no aparelho. Nenhuma imagem ou relato desta sessão vai para o Agro ou para a fila. |
+| IA + Agro | A IA analisa a tela, que pode incluir as marcações, e o Agro recebe a transmissão. As possíveis correspondências geram relatos privados para quem fez o vínculo. |
+| Só transmitir | A equipe vê a tela sem iniciar os detectores nem gerar relatos. |
+
+Pendências autorizadas em outras sessões continuam na fila e podem sincronizar quando a internet voltar.
 
 1. Para compartilhar, confira a identificação do drone e o endereço do Agro. Toque em **Transmitir ao Agro**, autorize a captura no Android e abra o **DJI Pilot 2**. O Android pode incluir outros aplicativos, mensagens, menus, miniaturas e notificações que apareçam na tela. Encerre antes de abrir conteúdo particular.
-2. Na conta do Agro que vinculou o drone, entre em **Operacional → Relatos da IA → Tela do controle**, escolha o drone e toque em **Assistir ao vivo**. Há opção de tela cheia. O navegador não consegue iniciar a captura no equipamento.
-3. Para sair do visor, toque em **Parar**. Ocultar a aba também fecha o visor. Enquanto a autorização do piloto estiver ativa, a mesma conta pode voltar a assistir. Para encerrar a autorização, volte ao IJA Drones ou toque na notificação de captura. Com IA ativa, a ação **Parar transmissão** da notificação, se disponível, mantém a análise local.
+2. Quem tem acesso de consulta a **Agro → Operacional → Relatos da IA** pode selecionar um drone disponível em **Tela do controle** e tocar em **Assistir ao vivo**. O piloto precisa autorizar cada transmissão. A equipe pode acompanhar o que aparece na tela, inclusive miniaturas de alertas. A lista de relatos e os recortes salvos são privados da conta que vinculou o controle.
+3. Para sair do visor, toque em **Parar**. Ocultar a aba também fecha o visor. Os demais espectadores continuam assistindo. Para encerrar o envio para todos, volte ao IJA Drones ou toque na notificação de captura. Com IA ativa, **Parar transmissão** na notificação, quando disponível, mantém a análise local e interrompe a criação de novos relatos da sessão.
+
+O controle envia uma única transmissão para o servidor. Se um espectador precisar de JPEG, todos recebem JPEG para evitar trocas contínuas de formato. Quatro segundos após o último pedido exclusivo de JPEG, o servidor pode voltar a solicitar H.264 se houver um visor compatível ativo.
 
 O visor mostra o formato recebido, a resolução e os quadros que o navegador desenhou por segundo nos últimos três segundos. A transmissão tem atraso e serve para acompanhamento. Use o controle para pilotar. A tela é compartilhada sem áudio ou gravação de vídeo.
 
-No [Mavic 3M Multispectral](https://ag.dji.com/pt-br/mavic-3-m/specs), a DJI especifica 1080p a 30 fps para a imagem da câmera no controle. Para o primeiro teste, deixe **Até 60 fps na tela** desmarcado. Abra uma única aba do Agro no Chrome atualizado e inicie **Só transmitir**. Quando a imagem estiver em movimento, procure **H.264 · 1280 × 720** no visor. Em seguida, experimente **IA + transmissão**.
+No [Mavic 3M Multispectral](https://ag.dji.com/pt-br/mavic-3-m/specs), a DJI especifica 1080p a 30 fps para a imagem da câmera no controle. Para o primeiro teste, deixe **Até 60 fps na tela** desmarcado. Abra uma única aba do Agro no Chrome atualizado e inicie **Só transmitir**. Quando a imagem estiver em movimento, procure **H.264 · 1280 × 720** no visor. Em seguida, experimente **IA + Agro**.
 
 O alvo dos dois modos é 1280 × 720 a 30 fps em uma tela Full HD. A taxa de vídeo configurada é 2,4 Mb/s. O perfil leve utiliza 1,6 Mb/s, preservando a resolução e o alvo de 30 fps. A taxa efetiva depende dos quadros entregues pelo Android, do processamento do aparelho e da rede. A opção **Até 60 fps na tela** vale só para a sessão atual em **Só transmitir**. Pode deixar movimentos dos menus mais fluidos, consumindo até 4,8 Mb/s de vídeo em 720p. O app não interpola imagens.
 
@@ -64,13 +70,13 @@ No Android 6 ou posterior, a fila e a credencial usam uma chave do Android Keyst
 
 ### Ativação no servidor
 
-Publique a versão correspondente do IJA-System com HTTPS e migração Alembic `9b24f7d6a10c`. O `Procfile` já executa `flask --app app:create_app db upgrade` na inicialização. Confira o endereço público em `PUBLIC_BASE_URL`, as permissões de **Relatos da IA** em Agro (consulta para assistir e edição para vincular ou enviar) e o agendador de limpeza. Cada conta acessa somente os drones que vinculou e os relatos desses vínculos.
+Publique a versão correspondente do IJA-System com HTTPS e migração Alembic `9b24f7d6a10c`. O `Procfile` já executa `flask --app app:create_app db upgrade` na inicialização. Confira o endereço público em `PUBLIC_BASE_URL`, as permissões de **Relatos da IA** em Agro (consulta para assistir e edição para vincular ou enviar) e o agendador de limpeza. A equipe vê os vínculos ativos no seu escopo do Agro, inclusive os anteriores à atualização. O filtro usa a conta que vinculou o controle e respeita as permissões e o escopo municipal. Apenas essa conta, com permissão de edição, pode revogar o vínculo.
 
-A prévia mantém em memória o último JPEG ou até oito lotes H.264 de 192 KiB cada por controle. Lotes com mais de 1,5 segundo expiram. A atualização de vídeo da versão 0.9.31 não exige uma nova migração. Direcione o controle e o navegador à mesma instância do servidor. Em Linux, use o `gunicorn.conf.py` do projeto com `/dev/shm` disponível em memória e gravável para compartilhar quadros entre os processos do mesmo servidor. Em desenvolvimento sem essa área compartilhada, execute em um único processo. A prévia não compartilha estado entre réplicas independentes.
+A prévia mantém em memória o último JPEG ou até oito lotes H.264 de 192 KiB cada por controle. Lotes com mais de 1,5 segundo expiram. A atualização de vídeo da versão 0.9.32 não exige uma nova migração. Direcione o controle e o navegador à mesma instância do servidor. Em Linux, use o `gunicorn.conf.py` do projeto com `/dev/shm` disponível em memória e gravável para compartilhar quadros entre os processos do mesmo servidor. Em desenvolvimento sem essa área compartilhada, execute em um único processo. A prévia não compartilha estado entre réplicas independentes.
 
 ## Rostos · teste com foto de referência
 
-Use o **IJA-Drones-0.9.31.apk** em área controlada, com participantes que autorizaram o teste. A referência vale para uma busca e fica apenas em memória. A comparação funciona offline.
+Use o **IJA-Drones-0.9.32.apk** em área controlada, com participantes que autorizaram o teste. A referência vale para uma busca e fica apenas em memória. A comparação funciona offline.
 
 1. Selecione **Rostos** (ou **Mais → Rostos**) e toque em **Buscar por foto → Escolher foto**. Use uma foto frontal nítida e bem iluminada de um único participante. O seletor aceita imagens locais de até 16 MiB. Em Android 5 e 6, use um arquivo já salvo na orientação correta.
 2. Escolha **Abrir vídeo** ou **Ao vivo**. Se abrir a fonte antes de escolher a foto, o app também oferece **Só detectar**. Na captura ao vivo, autorize as marcações, compartilhe a tela e depois escolha **Abrir DJI Pilot 2**. A análise ao vivo continua sem limite de tempo. Para parar, volte ao IJA Drones, toque na notificação ou encerre o compartilhamento.

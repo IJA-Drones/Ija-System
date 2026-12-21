@@ -26,9 +26,9 @@ MAX_VIDEO_BATCHES = 8
 VIDEO_TTL = 1.5
 _RECORD = struct.Struct("!BQI")  # key flag, presentation time (us), access unit length
 _BATCH = struct.Struct("!II")    # upload sequence, byte length
-# Fixed-size viewer expiry, then a JSON metadata line and raw JPEG or AVC bytes.
-# An ordinary refresh changes just the first eight bytes under the worker lock.
-_VIEWER = struct.Struct("!d")
+# Deadlines for any viewer and for JPEG-only viewers, then metadata and pixels.
+# An ordinary refresh updates only these two timestamps under the worker lock.
+_VIEWER = struct.Struct("!dd")
 
 
 class VideoBatch(NamedTuple):
@@ -142,20 +142,21 @@ class LivePreview:
             finally:
                 os.close(fd)
 
-    def _load(self, device, *, skip_pixels=False, known=None, wants_avc=False):
+    def _load(self, device, *, skip_pixels=False, known=None):
         if not self.directory:
             return self.memory.get(device, {}).copy()
         path = self.directory / device
         try:
             with path.open("rb") as source:
-                viewer, = _VIEWER.unpack(source.read(_VIEWER.size))
+                viewer, jpeg_until = _VIEWER.unpack(source.read(_VIEWER.size))
                 state = json.loads(source.readline())
                 if viewer:
                     state["viewer"] = viewer
+                if jpeg_until:
+                    state["jpeg_until"] = jpeg_until
                 length = state.pop("length")
                 # Do not copy pixels about to be replaced or already in the browser.
-                same_mode = bool(state.get("avc")) == wants_avc
-                if length and not skip_pixels and not (same_mode and known and known.contains(state["tag"])):
+                if length and not skip_pixels and not (known and known.contains(state["tag"])):
                     jpeg = source.read()
                     if len(jpeg) != length:
                         raise ValueError
@@ -182,7 +183,7 @@ class LivePreview:
             if not state:
                 path.unlink(missing_ok=True)
                 return
-            viewer = _VIEWER.pack(state.pop("viewer", 0.0))
+            viewer = _VIEWER.pack(state.pop("viewer", 0.0), state.pop("jpeg_until", 0.0))
             if renew_only:
                 with path.open("r+b") as target:
                     target.write(viewer)
@@ -222,7 +223,8 @@ class LivePreview:
     def _expire(state, now):
         if state.get("viewer", 0) <= now:
             state.pop("viewer", None)
-            state.pop("avc", None)
+        if state.get("jpeg_until", 0) <= now:
+            state.pop("jpeg_until", None)
         if "pilot" in state and state["until"] <= now:
             state.setdefault("closed", {})[state.pop("pilot")] = now + 60
             del state["until"]
@@ -231,7 +233,7 @@ class LivePreview:
             LivePreview._drop_jpeg(state)
         batches = state.get("batches")
         if batches:
-            if "pilot" not in state or not state.get("avc") or batches[-1].received + VIDEO_TTL <= now:
+            if "pilot" not in state or "viewer" not in state or batches[-1].received + VIDEO_TTL <= now:
                 LivePreview._drop_video(state)
             else:
                 # A retry of an expired batch must not reinsert its bytes.
@@ -274,7 +276,7 @@ class LivePreview:
             self._save(str(UUID(device)), {})
 
     def publish(self, device, session, action, body, sequence=None):
-        """Return the format requested by the active viewer, or None."""
+        """Return the common format for all active viewers, or None."""
         device = str(UUID(device))
         with self._locked():
             state = self._load(device, skip_pixels=action == "frame")
@@ -286,7 +288,7 @@ class LivePreview:
                 abort(409, "Sessão indisponível.")
             demand = None
             if "viewer" in state:
-                demand = "avc" if state.get("avc") else "jpeg"
+                demand = "jpeg" if "jpeg_until" in state else "avc"
 
             # A late JPEG cannot replace a more recent picture or a video.
             # A late video batch may fill a gap only in its current series.
@@ -362,23 +364,22 @@ class LivePreview:
         wants_avc = request.headers.get("X-Live-Video") == "avc"
         after = _sequence(request.headers.get("X-Live-After", "0"), minimum=0) if wants_avc else 0
         with self._locked():
-            state = self._load(device, known=known, wants_avc=wants_avc)
+            state = self._load(device, known=known)
             # The host monotonic clock orders snapshots across workers, even
             # when the browser receives their HTTP responses in reverse order.
             revision = monotonic_ns()
             now = monotonic()
-            same_mode = bool(state.get("avc")) == wants_avc
             previous = state.get("batches")
             self._expire(state, now)
             state["viewer"] = now + FRAME_TTL
-            if wants_avc:
-                state["avc"] = True
-            else:
-                state.pop("avc", None)
+            # One upload serves every browser. An AVC-capable viewer can also
+            # render JPEG, so its polls must never cancel a peer's JPEG lease.
+            if not wants_avc:
+                state["jpeg_until"] = state["viewer"]
                 self._drop_video(state)
             tag, at, jpeg = state.get("tag"), state.get("at"), state.get("jpeg")
             stream, batches = state.get("stream"), state.get("batches")
-            renew_only = same_mode and (bool(tag) or (bool(batches) and previous == batches))
+            renew_only = bool(tag) or (bool(batches) and previous == batches)
             self._save(device, state, renew_only=renew_only)
         response = Response(status=204)
         response.headers["X-Live-Revision"] = str(revision)

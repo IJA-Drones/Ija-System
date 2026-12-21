@@ -12,7 +12,7 @@ final class VehicleClient implements Closeable {
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final Listener listener;
     private final PlateSearch search;
-    private final boolean live;
+    private final MatchReport reports;
     private long pendingFrame;
     private Rect pendingRegion,recheck;
     interface Listener {void update(String text);}
@@ -57,9 +57,9 @@ final class VehicleClient implements Closeable {
     private int turn,ticket;
     private long next;
     private boolean busy,closed;
-    VehicleClient(Context c,Listener notify) {this(c,notify,null,false);}
-    VehicleClient(Context c,Listener notify,PlateSearch search,boolean live) {
-        context=c;listener=notify;this.search=search;this.live=live;
+    VehicleClient(Context c,Listener notify) {this(c,notify,null,new MatchReport());}
+    VehicleClient(Context c,Listener notify,PlateSearch search,MatchReport reports) {
+        context=c;listener=notify;this.search=search;this.reports=reports;
     }
     boolean ready() {return !closed && !busy && SystemClock.uptimeMillis()>=next;}
     static Bitmap preview(Bitmap original) {
@@ -187,9 +187,9 @@ final class VehicleClient implements Closeable {
                     ui.postDelayed(expire,9000);
                     listener.update(latest.title());
                     int[] area=b.getIntArray("plateArea");
-                    if(area!=null && area.length==4 && ReportSync.linked(context)) {
+                    if(area!=null && area.length==4) {
                         // Coordinates belong to this OCR request, not to a later video frame.
-                        MatchReport.send(context,crop,new Rect(area[0],area[1],area[2],area[3]),plate,live);
+                        reports.send(context,crop,new Rect(area[0],area[1],area[2],area[3]),plate);
                     }
                 }
                 return true;

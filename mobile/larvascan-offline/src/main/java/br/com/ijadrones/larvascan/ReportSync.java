@@ -40,11 +40,11 @@ final class ReportSync {
         sync.resume(null);
         sync.notifyUi(onReady);
     }
-    static void enqueue(Context context,String type,String plate,boolean live,Bitmap crop) {
+    static void enqueue(MatchReport reports,String plate,Bitmap crop) {
         if(crop==null || crop.isRecycled()) return;
         ReportSync sync=current;
         if(sync==null) crop.recycle();
-        else sync.save(type,plate,live,crop,System.currentTimeMillis());
+        else sync.save(plate==null?"rosto":"placa",plate,reports,crop,System.currentTimeMillis());
     }
 
     interface Completion {void finish(boolean retry);}
@@ -109,7 +109,7 @@ final class ReportSync {
         status="";
         requests.execute(()->{
             ReportQueue.Device linked=null;
-            String error="Falha na conexão. Confira a internet e o endereço HTTPS.";
+            String error="Falha na conexão com o Agro. Confira a internet.";
             try {
                 byte[] data=new JSONObject().put("codigo",code).toString().getBytes(StandardCharsets.UTF_8);
                 ReportGateway.Response reply=gateway.post(base,ReportGateway.PAIR,null,data);
@@ -119,7 +119,7 @@ final class ReportSync {
                         linked=new ReportQueue.Device(base,name,token);
                 } else if(reply.status==429) error="Muitas tentativas. Aguarde e tente novamente.";
                 else if(reply.status>=400 && reply.status<500)
-                    error="Confira o endereço e o código. Se expirou, gere outro no Agro.";
+                    error="Confira o código. Se expirou, gere outro no Agro.";
             } catch(Exception ignored) {}
             final ReportQueue.Device result=linked;
             final String message=error;
@@ -148,13 +148,14 @@ final class ReportSync {
         });
     }
 
-    void save(String type,String plate,boolean live,Bitmap crop,long at) {
+    void save(String type,String plate,MatchReport reports,Bitmap crop,long at) {
         ReportQueue.Device owner=device;
-        if(owner==null) {crop.recycle();return;}
+        if(!reports.allowed(owner)) {crop.recycle();return;}
         disk.execute(()->{
             try {
-                if(device!=owner) return;
-                byte[] bytes=ReportGateway.body(type,plate,live,crop,at);
+                if(device!=owner || !reports.allowed(owner)) return;
+                byte[] bytes=ReportGateway.body(type,plate,reports.live(),crop,at);
+                if(!reports.allowed(owner)) return;
                 if(!queue.add(bytes,at)) {status="Fila cheia. Novo relato não salvo.";return;}
             } catch(Exception | OutOfMemoryError failure) {
                 status="Não foi possível salvar o recorte.";

@@ -94,6 +94,10 @@ public class MatchReportTest {
     // Capture only synthetic messages. Tests never connect to an external service.
     static final class Sink extends ReportGateway {
         final BlockingQueue<JSONObject> posts=new LinkedBlockingQueue<>();
+        @Override Response live(ReportQueue.Device device,String session,String action,byte[] bytes)
+                throws org.json.JSONException {
+            return new Response(200,new JSONObject().put("assistindo",false));
+        }
         @Override Response post(String base,String path,String token,byte[] bytes) throws org.json.JSONException {
             JSONObject payload=new JSONObject(new String(bytes,StandardCharsets.UTF_8));
             posts.add(payload);
@@ -109,6 +113,82 @@ public class MatchReportTest {
     private static void waitForDisk(ReportSync sync) throws Exception {
         java.util.concurrent.ExecutorService disk=ReflectionHelpers.getField(sync,"disk");
         disk.submit(()->{}).get(5,TimeUnit.SECONDS);
+    }
+
+    @Test public void linkedLocalCaptureAndLateOcrKeepAlertsWithoutSharingCrops() throws Exception {
+        Context app=RuntimeEnvironment.getApplication();
+        ReportQueue queue=new ReportQueue(app,new SecretKeySpec(new byte[32],"AES"));
+        queue.clear(true);
+        queue.pair(new ReportQueue.Device("https://example.invalid","Teste","test"));
+        Sink sink=new Sink();
+        ReportSync sync=new ReportSync(app,queue,sink);
+        waitForDisk(sync);
+        ReportSync old=ReflectionHelpers.getStaticField(ReportSync.class,"current");
+        ReflectionHelpers.setStaticField(ReportSync.class,"current",sync);
+        java.util.concurrent.ExecutorService requests=ReflectionHelpers.getField(sync,"requests");
+        org.robolectric.android.controller.ServiceController<LiveService> controller=
+                Robolectric.buildService(LiveService.class).create();
+        LiveService service=controller.get();
+        Bitmap frame=Bitmap.createBitmap(400,200,Bitmap.Config.ARGB_8888);
+        try {
+            LiveService.running=LiveService.cameraRequested=true;
+            assertNotNull(sync.device);
+            ReflectionHelpers.callInstanceMethod(service,"startStreaming");
+            assertNull(ReflectionHelpers.getField(service,"stream"));
+            MatchReport reports=ReflectionHelpers.getField(service,"reports");
+            FrameAnalyzer.Result face=new FrameAnalyzer.Result(Collections.singletonList(
+                    new Detector.Box(4,.99f,.2f,.2f,.4f,.6f)),20,false,Detector.FACES);
+            reports.face(service,frame,face.withFace(FaceSearch.State.REVIEW,0),1000);
+            FrameAnalyzer.Result cars=new FrameAnalyzer.Result(Collections.singletonList(
+                    new Detector.Box(Detector.CAR_BOX,.8f,.1f,.1f,.9f,.9f)),30,false,Detector.CARS);
+            List<Message> jobs=new ArrayList<>();
+            Messenger worker=new Messenger(new Handler(Looper.getMainLooper(),msg->{
+                jobs.add(Message.obtain(msg));return true;
+            }));
+            Shadows.shadowOf(RuntimeEnvironment.getApplication()).setComponentNameAndServiceForBindService(
+                    new ComponentName(app,VehicleService.class),worker.getBinder());
+            for(boolean stopBeforeReply:new boolean[]{false,true}) {
+                if(stopBeforeReply) {
+                    ReflectionHelpers.setField(service,"grant",new LiveSetup.Grant(sync.device,false,false));
+                    ReflectionHelpers.setField(service,"stream",new AgroLive(sync.device,s->{},true,sink));
+                    assertTrue(reports.allowed(sync.device));
+                }
+                List<String> alerts=new ArrayList<>();
+                try(VehicleClient client=new VehicleClient(app,alerts::add,new PlateSearch("TST1234"),reports)) {
+                    for(int i=0;i<2;i++) {
+                        client.offer(frame,cars,"Ao vivo",i);
+                        advance(120);
+                        Message request=jobs.remove(0);
+                        if(stopBeforeReply && i==1) {
+                            service.onStartCommand(new Intent(LiveService.STOP_STREAM),0,2);
+                            assertTrue(LiveService.running);
+                            assertFalse(reports.allowed(sync.device));
+                        }
+                        Message reply=Message.obtain(null,1,request.arg1,0);
+                        reply.getData().putString("plate","TST1234");
+                        reply.getData().putIntArray("plateArea",new int[]{20,30,110,55});
+                        request.replyTo.send(reply);
+                        advance(1450);
+                    }
+                    assertEquals(1,alerts.size());
+                    assertTrue(client.latest().target);
+                }
+            }
+            waitForDisk(sync);
+            requests.submit(()->{}).get(5,TimeUnit.SECONDS);
+            waitForDisk(sync);
+            assertTrue(sink.posts.isEmpty());
+            assertEquals(0,queue.size());
+            assertNotNull(sync.device);
+        } finally {
+            controller.destroy();
+            LiveService.lastReport=null;
+            frame.recycle();
+            ReflectionHelpers.setStaticField(ReportSync.class,"current",old);
+            requests.shutdownNow();
+            ((java.util.concurrent.ExecutorService)ReflectionHelpers.getField(sync,"disk")).shutdownNow();
+            queue.close();
+        }
     }
 
     @Test public void onlySelectedReviewFaceAndConfirmedOcrCropCanReachTheQueue() throws Exception {
@@ -131,16 +211,17 @@ public class MatchReportTest {
             Detector.Box selected=new Detector.Box(4,.91f,.5f,.2f,.7f,.6f);
             FrameAnalyzer.Result faces=new FrameAnalyzer.Result(Arrays.asList(first,selected),20,false,Detector.FACES);
             FrameAnalyzer.Result review=faces.withFace(FaceSearch.State.REVIEW,1);
-            new MatchReport().face(app,frame,review,true,10);
+            new MatchReport().face(app,frame,review,10);
             waitForDisk(sync);
             assertTrue(sink.posts.isEmpty());
             sync.device=new ReportQueue.Device("https://example.invalid","Controle de teste","test");
-            MatchReport reports=new MatchReport();
-            reports.face(app,frame,faces,true,100);
-            reports.face(app,frame,faces.withFace(FaceSearch.State.CANDIDATE,1),true,500);
-            reports.face(app,frame,faces.withFace(FaceSearch.State.AMBIGUOUS),true,800);
-            reports.face(app,frame,review,true,1200);
-            reports.face(app,frame,review,true,1700);
+            LiveSetup.Grant grant=new LiveSetup.Grant(sync.device,false,false);
+            MatchReport reports=new MatchReport(()->grant);
+            reports.face(app,frame,faces,100);
+            reports.face(app,frame,faces.withFace(FaceSearch.State.CANDIDATE,1),500);
+            reports.face(app,frame,faces.withFace(FaceSearch.State.AMBIGUOUS),800);
+            reports.face(app,frame,review,1200);
+            reports.face(app,frame,review,1700);
             frame.eraseColor(Color.RED);
             JSONObject face=sink.posts.poll(5,TimeUnit.SECONDS);
             assertNotNull(face);
@@ -160,7 +241,7 @@ public class MatchReportTest {
             List<String> alerts=new ArrayList<>();
             FrameAnalyzer.Result cars=new FrameAnalyzer.Result(Collections.singletonList(
                     new Detector.Box(Detector.CAR_BOX,.8f,.1f,.1f,.9f,.9f)),30,false,Detector.CARS);
-            try(VehicleClient client=new VehicleClient(app,alerts::add,new PlateSearch("TST1234"),false)) {
+            try(VehicleClient client=new VehicleClient(app,alerts::add,new PlateSearch("TST1234"),new MatchReport())) {
                 for(int i=0;i<4;i++) {
                     client.offer(frame,cars,"Vídeo",i);
                     advance(120);

@@ -15,7 +15,7 @@
     <div class="ri-live-barra">
       <div>
         <h2 id="ri-live-titulo"><i class="bi bi-display" aria-hidden="true"></i> Tela do controle</h2>
-        <p>O piloto autoriza a transmissão no app a cada sessão.</p>
+        <p>A equipe do Agro pode assistir quando o piloto autorizar a transmissão no app.</p>
       </div>
       <div class="ri-live-acoes">
         <select id="ri-drone" aria-label="Drone" {% if not controles or not pode_assistir %}hidden{% endif %}>
@@ -49,7 +49,7 @@
     </div>
   </section>
   <section id="ri-caixa" class="ri-painel" aria-label="Relatos recebidos"
-    data-versao="{{ total }}-{{ pendentes }}-{{ pode_revisar }}-{{ pode_apagar }}-{{ controles|length }}{% for r in relatos %}-{{ r.id }}.{{ r.status }}{% endfor %}">
+    data-versao="{{ total }}-{{ pendentes }}-{{ pode_revisar }}-{{ pode_apagar }}-{{ pode_vincular }}-{{ tem_controle_proprio }}-{{ controles|length }}{% for r in relatos %}-{{ r.id }}.{{ r.status }}{% endfor %}">
     <div class="ri-filtros">
       <nav class="ri-abas" aria-label="Filtrar por situação">
         {% for valor, nome in [('', 'Todos'), ('pendente', 'Pendentes'), ('revisado', 'Revisados')] %}
@@ -117,16 +117,17 @@
           <h2>Nenhum relato nesta seleção</h2>
           <a href="{{ url_for('main.agro_relatos_ia') }}" class="ri-acao" data-ti-allowed="true">Ver todos os relatos</a>
         {% else %}
-          <h2>Aguardando o primeiro relato</h2>
+          <h2>Nenhum relato na sua conta</h2>
           <p>
-            {% if controles %}
+            {% if tem_controle_proprio %}
               No app, abra <strong>Rostos → Buscar por foto</strong> ou <strong>Carros → Buscar placa</strong>.
+            {% elif controles %}
+              Você pode acompanhar o ao vivo. Os relatos salvos ficam na conta que vinculou cada drone.
             {% elif pode_vincular %}
               Vincule um drone e inicie uma busca no app.
             {% else %}
-              Ainda não há drones vinculados a esta conta.
+              Ainda não há drones disponíveis no Agro.
             {% endif %}
-            Se estiver sem conexão, o controle enviará os relatos quando a internet voltar.
           </p>
         {% endif %}
       </div>
@@ -144,7 +145,7 @@
     {% endif %}
     <footer class="ri-retencao">
       <i class="bi bi-shield-lock" aria-hidden="true"></i>
-      <span>Recortes privados por até 7 dias. Horários de Brasília.</span>
+      <span>Recortes privados da sua conta por até 7 dias. Horários de Brasília.</span>
     </footer>
   </section>
 
@@ -154,18 +155,17 @@
         <h2><i class="bi bi-link-45deg" aria-hidden="true"></i> Vincular drone</h2>
         {% if codigo %}
           <div id="ri-codigo" data-controle="{{ codigo_controle_id }}" data-expira="{{ codigo_expira_em.isoformat() }}">
-            <p>No controle do drone <strong>{{ nome_controle }}</strong>, abra <strong>Relatos</strong> no app IJA Drones e informe os dados abaixo.</p>
+            <p>No controle do drone <strong>{{ nome_controle }}</strong>, abra <strong>Relatos</strong> no app IJA Drones e digite o código.</p>
             <div class="ri-credencial">
-              <span>Endereço HTTPS do sistema</span>
-              <strong>{{ servidor }}</strong>
               <span>Código do Agro · uso único</span>
               <code>{{ codigo[:4] }} {{ codigo[4:8] }} {{ codigo[8:] }}</code>
               <small>Válido até {{ codigo_expira_em.strftime('%H:%M') }} (Brasília)</small>
+              <small>Se o app pedir o endereço, use {{ servidor }}</small>
             </div>
             <p>Toque em <strong>Vincular</strong> no controle. O código fica visível apenas nesta tela.</p>
           </div>
         {% else %}
-          <p>Identifique o drone e use o código no app IJA Drones do controle.</p>
+          <p>A equipe com acesso a Relatos da IA poderá ver o drone e assistir às transmissões autorizadas pelo piloto.</p>
           {% set url = url_for('main.agro_ia_controle', tipo=tipo, status=status, pagina=pagina) %}
           <form method="post" action="{{ url }}" data-ti-allowed="{{ 'true' if central_ti_url_allowed is not defined or central_ti_url_allowed(url, 'POST') else 'false' }}">
             {{ csrf() }}
@@ -176,20 +176,20 @@
         {% endif %}
       </section>
     {% endif %}
-    <section class="ri-painel" id="ri-controles" data-versao="{{ pode_vincular }}-{{ controles|map(attribute='id')|join(',') }}">
+    <section class="ri-painel" id="ri-controles" data-versao="{{ pode_revogar }}-{{ controles|map(attribute='id')|join(',') }}">
       <h2><i class="bi bi-broadcast-pin" aria-hidden="true"></i> Drones vinculados</h2>
       {% for controle in controles %}
         <div class="ri-dispositivo" data-vinculo="{{ controle.id }}">
           <span>
             <strong>{{ controle.nome }}</strong>
-            <small>Desde {{ controle.vinculado_em.strftime('%d/%m/%Y') }}</small>
+            <small>{{ 'Vinculado por você' if controle.proprio else 'Compartilhado pelo Agro' }} · {{ controle.vinculado_em.strftime('%d/%m/%Y') }}</small>
           </span>
-          {% if pode_vincular %}
+          {% if controle.proprio and pode_revogar %}
             {{ acao(url_for('main.agro_ia_revogar', controle_id=controle.id, tipo=tipo, status=status, pagina=pagina), 'Revogar', 'ri-perigo', 'revogar') }}
           {% endif %}
         </div>
       {% else %}
-        <p>Nenhum drone vinculado à sua conta.</p>
+        <p>Nenhum drone disponível no Agro.</p>
       {% endfor %}
     </section>
   </aside>

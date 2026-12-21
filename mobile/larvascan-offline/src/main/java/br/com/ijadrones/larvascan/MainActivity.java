@@ -522,7 +522,7 @@ public final class MainActivity extends Activity {
                 new AlertDialog.Builder(this).setMessage(status.getText()).setPositiveButton("Fechar",null).show();
         });
         foot.addView(status,weight(tight?35:42));
-        version=text("v0.9.31",tight?11:12,MUTED,false);
+        version=text("v0.9.32",tight?11:12,MUTED,false);
         version.setPadding(dp(8),0,0,0);
         foot.addView(version);
         review=button("Ver detecção",true,v->reviewFrame());
@@ -787,22 +787,8 @@ public final class MainActivity extends Activity {
         pause();
         pendingGrant=null;
         boolean needsOverlay=Build.VERSION.SDK_INT>=23 && !Settings.canDrawOverlays(this);
-        ReportQueue.Device device=ReportSync.linkedDevice();
-        if(device!=null) {
-            String analysis="IA · "+Detector.TITLES[mode]+".";
-            if(faceSearch!=null || plateSearch!=null) analysis+=" Recortes compatíveis seguem para o Agro.";
-            new LiveSetup(this,device,analysis,needsOverlay?this::overlayPermission:null,this::askConsent);
-            return;
-        }
-        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("Análise ao vivo")
-            .setMessage("Após autorizar, aguarde a captura e escolha o aplicativo da câmera.\n\n"
-                +"O Android pode compartilhar a tela inteira, inclusive notificações. A análise é local. Para transmitir ao Agro, vincule o drone em Relatos.\n\n"
-                +(faceSearch!=null?"Com as marcações ativas, confira os três últimos alertas à esquerda. As miniaturas ficam na memória até você limpar ou encerrar.\n\n":"")
-                +(plateSearch!=null?"Busca por placa. Confira o recorte após o aviso.\n\n":mode==Detector.CARS?"Em Carros, até 60 anotações de texto ficam no controle. Confira ou apague em Registros.\n\n":"")
-                +"Sem limite de tempo. Para parar, volte ao IJA Drones ou toque na notificação.")
-            .setNegativeButton("Cancelar",null).setPositiveButton("Compartilhar tela",(d,b)->askConsent(null));
-        if(needsOverlay) dialog.setNeutralButton("Permitir marcações",(d,b)->overlayPermission());
-        dialog.show();
+        new LiveSetup(this,ReportSync.linkedDevice(),Detector.TITLES[mode],
+                faceSearch!=null || plateSearch!=null,needsOverlay?this::overlayPermission:null,this::askConsent);
     }
 
     private void askConsent(LiveSetup.Grant grant) {
@@ -849,7 +835,8 @@ public final class MainActivity extends Activity {
         LiveService.lastReport=null;
         final int session=++liveSession;
         mark("compartilhamento de tela");
-        message("Compartilhamento autorizado. Verificando a captura…");
+        message(grant==null?"IA local · preparando a captura no controle…":
+                "Transmissão ao Agro autorizada. Verificando a captura…");
         showWaiting("Preparando captura","Aguardando a primeira imagem do controle…");
         ResultReceiver reply=new ResultReceiver(ui) {
             @Override protected void onReceiveResult(int state,Bundle details) {
@@ -1101,7 +1088,7 @@ public final class MainActivity extends Activity {
         if(faceSearch!=null) {
             nextAnalysis=requestedAt+FaceSearch.gapMs(result);
             result=faceSearch.observe(result,at);
-            faceReports.face(this,frame,result,false,SystemClock.elapsedRealtime());
+            faceReports.face(this,frame,result,SystemClock.elapsedRealtime());
             if(video!=null && result.face==FaceSearch.State.REVIEW) {
                 try {video.remember(frame,result,at,clock(at));}
                 catch(OutOfMemoryError e) {disableAnalysis("I03 · Memória insuficiente para a miniatura.");return;}
@@ -1115,7 +1102,7 @@ public final class MainActivity extends Activity {
         }
         if(mode==Detector.CARS) carCount=result.label();
         if(sentVehicleFrame && frame!=null && result.stage==Detector.CARS && !result.boxes.isEmpty()) {
-            if(vehicles==null) vehicles=new VehicleClient(this,this::vehicleUpdate,plateSearch,false);
+            if(vehicles==null) vehicles=new VehicleClient(this,this::vehicleUpdate,plateSearch,new MatchReport());
             vehicles.offer(frame,result,"Vídeo "+clock(at),sentSerial);
         }
         processed++;

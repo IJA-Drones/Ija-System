@@ -21,7 +21,7 @@ from PIL import Image
 
 from app.extensions import db
 from app.models import (AgroControleIA, AgroRelatoIA, AuditoriaUsuario, CentralTiUsuarioConfiguracao,
-                        CentralTiUsuarioSelecao, Usuario)
+                        CentralTiUsuarioSelecao, Prefeitura, Usuario)
 from app.modules.agro import ao_vivo, relatos_ia as reports
 from app.modules.auditoria.recorder import register_audit
 from app.modules.auth.routes import bp as auth_bp
@@ -246,13 +246,102 @@ def frame(size=(800, 450)):
     return base64.b64decode(jpeg(size)).removesuffix(b"metadata")
 
 
-def test_live_demand_private_no_writes_and_revoke(app):
+def test_shared_controls_keep_pairing_codes_reports_and_revocation_private(app):
+    owner, android, device = linked(app)
+    face, plate = payload(), payload(tipo="placa", placa="ABC1234")
+    for event in (face, plate):
+        assert android.post(UPLOAD, json=event).status_code == 201
+    other = browser(app, 2)
+    watch = f"{HOME}/controles/{device}/ao-vivo"
+    revoke = f"{HOME}/controles/{device}/revogar"
+    assert revoke in owner.get(HOME).text
+    pending = form(owner, HOME + "/controles", nome="Vínculo pendente")
+    code = re.search(r"<code>([A-Z0-9 ]{14})</code>", pending.text)[1]
+    for headers in ({}, {"X-Requested-With": "RelatosIA"}):
+        page = other.get(HOME, headers=headers)
+        assert page.status_code == 200 and page.cache_control.no_store
+        assert "Compartilhado pelo Agro" in page.text and watch in page.text
+        assert "RC de teste" in page.text and revoke not in page.text
+        assert "Vínculo pendente" not in page.text and code not in page.text
+        assert android.environ_base["HTTP_AUTHORIZATION"].split()[1] not in page.text
+        assert "0 relatos" in page.text and "0 pendentes" in page.text
+        assert face["id"] not in page.text and plate["placa"] not in page.text
+    for event in (face, plate):
+        assert other.get(f"{HOME}/{event['id']}/imagem").status_code == 404
+    assert form(other, revoke).status_code == 404
+    assert other.get(watch).status_code == 204
+    assert form(owner, revoke).status_code == 303
+    assert other.get(watch).status_code == 404
+    assert device not in other.get(HOME).text
+    assert owner.get(f"{HOME}/{face['id']}/imagem").status_code == 200
+
+
+def test_read_only_agro_viewer_and_loss_of_permission(app):
+    _, android, device = linked(app)
+    watch = f"{HOME}/controles/{device}/ao-vivo"
+    with app.app_context():
+        db.session.get(Usuario, 2).tipo_usuario = "visualizador"
+        db.session.add(CentralTiUsuarioConfiguracao(usuario_id=2))
+        for code in ("area:agro", "agro.relatos_ia.consultar"):
+            db.session.add(CentralTiUsuarioSelecao(usuario_id=2, codigo=code))
+        db.session.commit()
+    reader = browser(app, 2)
+    page = reader.get(HOME)
+    assert watch in page.text and "Gerar código" not in page.text and "Revogar" not in page.text
+    assert reader.get(watch).status_code == 204
+    assert form(reader, HOME + "/controles", nome="Sem edição").status_code == 403
+    assert form(reader, f"{HOME}/controles/{device}/revogar").status_code == 403
+    session = str(uuid4())
+    assert send_live(android, session, "open").json["assistindo"]
+    assert send_live(android, session, "frame", frame()).status_code == 200
+    assert reader.get(watch).data == frame()
+    with app.app_context():
+        CentralTiUsuarioSelecao.query.filter_by(usuario_id=2, codigo="agro.relatos_ia.consultar").delete()
+        db.session.commit()
+    assert reader.get(HOME).status_code == reader.get(watch).status_code == 403
+
+
+@pytest.mark.parametrize("owner_city,viewer_city,visible", [
+    (None, None, True), (1, 1, True), (1, 2, False), (1, None, False), (None, 1, False),
+])
+def test_live_scope_respects_municipal_and_corporate_boundaries(app, owner_city, viewer_city, visible):
+    with app.app_context():
+        for n in (1, 2):
+            db.session.add(Prefeitura(id=n, nome=f"Cidade {n}", slug=f"cidade-{n}"))
+        owner, reader = (db.session.get(Usuario, n) for n in (1, 2))
+        owner.tipo_usuario = "operario"
+        reader.tipo_usuario = "visualizador"
+        owner.trabalha_agro = reader.trabalha_agro = True
+        owner.prefeitura_id, reader.prefeitura_id = owner_city, viewer_city
+        db.session.commit()
+    owner, _, device = linked(app)
+    reader = browser(app, 2)
+    watch = f"{HOME}/controles/{device}/ao-vivo"
+    assert watch in owner.get(HOME).text
+    assert (watch in reader.get(HOME).text) is visible
+    assert reader.get(watch).status_code == (204 if visible else 404)
+
+
+def test_permission_alone_does_not_make_unassigned_municipal_viewer_corporate(app):
+    _, _, device = linked(app)
+    with app.app_context():
+        db.session.add(CentralTiUsuarioConfiguracao(usuario_id=3))
+        for code in ("area:agro", "agro.relatos_ia.consultar"):
+            db.session.add(CentralTiUsuarioSelecao(usuario_id=3, codigo=code))
+        db.session.commit()
+    reader = browser(app, 3)
+    page = reader.get(HOME)
+    assert page.status_code == 200 and device not in page.text
+    assert reader.get(f"{HOME}/controles/{device}/ao-vivo").status_code == 404
+
+
+def test_live_demand_shared_no_writes_and_revoke(app):
     web, android, device = linked(app)
     session = str(uuid4())
     watch = f"{HOME}/controles/{device}/ao-vivo"
     assert android.get(watch).status_code == 401
     assert send_live(app.test_client(), session, "open").status_code == 401
-    assert browser(app, 2).get(watch).status_code == 404
+    other = browser(app, 2)
     assert browser(app, 3).get(watch).status_code == 403
     assert web.get(watch, headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
     with app.app_context():
@@ -273,10 +362,11 @@ def test_live_demand_private_no_writes_and_revoke(app):
     with app.app_context():
         assert AuditoriaUsuario.query.count() == count
         assert not AgroRelatoIA.query.count()
-    assert browser(app, 2).get(watch).status_code == 404
+    assert other.get(watch).data == jpeg_data
     assert form(web, f"{HOME}/controles/{device}/revogar").status_code == 303
     assert send_live(android, session, "ping").status_code == 401
     assert web.get(watch).status_code == 404
+    assert other.get(watch).status_code == 404
     assert device not in app.extensions["agro_live"].memory
 
 
@@ -435,9 +525,10 @@ def test_live_ten_fps_etag_interval_and_expiry(app, monkeypatch, tmp_path, share
         assert same.status_code == 204 and same.data == b""
         assert same.headers.get("X-Frame-Interval-Ms") == interval
         if shared:
-            # The deadline advances; all metadata and JPEG bytes are unchanged.
+            # Both deadlines advance. All metadata and JPEG bytes are unchanged.
             after = (tmp_path / device).read_bytes()
-            assert before[:8] != after[:8] and before[8:] == after[8:]
+            header = ao_vivo._VIEWER.size
+            assert before[:header] != after[:header] and before[header:] == after[header:]
     now += 1.1
     app.extensions["agro_live"].sweep()
     assert web.get(watch).data == frames[1]
@@ -682,11 +773,70 @@ def test_avc_bidirectional_negotiation_reorder_and_jpeg_fallback(app, monkeypatc
     assert video(android, session, 9, delta).json == jpeg_only
     assert send_live(android, session, "frame", frame(), version=2, seq=10).json == jpeg_only
     assert web.get(watch).data == frame()
+    now += ao_vivo.FRAME_TTL / 2
     assert web.get(watch, headers=AVC).data == frame()
+    assert send_live(android, session, "ping", version=2).json == jpeg_only
+    now += ao_vivo.FRAME_TTL / 2
     assert video(android, session, 11, key).json == AVC_READY
     assert send_live(android, session, "stop", version=2).status_code == 200
     stopped = web.get(watch, headers=AVC)
     assert stopped.status_code == 204 and "X-Live-Stream" not in stopped.headers
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_live_mixed_viewers_share_one_format_until_last_jpeg_poll_expires(app, monkeypatch, tmp_path, shared):
+    now = 100
+    monkeypatch.setattr(ao_vivo, "monotonic", lambda: now)
+    monkeypatch.setattr(mobile, "time", SimpleNamespace(time=lambda: now))
+    viewer, android, device = linked(app)
+    legacy = browser(app, 2)
+    if shared:
+        app.extensions["agro_live"] = ao_vivo.LivePreview(tmp_path)
+    watch = f"{HOME}/controles/{device}/ao-vivo"
+    session = str(uuid4())
+    jpeg_only = {"assistindo": True, "sequencia": True}
+    key = avc_record(0, 1)
+    assert viewer.get(watch, headers=AVC).status_code == 204
+    assert send_live(android, session, "open", version=2).json == AVC_READY
+    assert video(android, session, 1, key).json == AVC_READY
+    first = viewer.get(watch, headers=AVC)
+    assert packets(first) == [(1, key)]
+
+    # A JPEG-only viewer joins. Alternating polls must not keep switching the encoder.
+    assert legacy.get(watch).status_code == 204
+    if shared:
+        app.extensions["agro_live"] = ao_vivo.LivePreview(tmp_path)
+    assert viewer.get(watch, headers=AVC).status_code == 204
+    raw = frame()
+    assert send_live(android, session, "frame", raw, version=2, seq=2).json == jpeg_only
+    jpeg = legacy.get(watch)
+    assert jpeg.data == viewer.get(watch, headers=AVC).data == raw
+    cached = {"If-None-Match": jpeg.headers["ETag"]}
+    now += 3
+    assert legacy.get(watch, headers=cached).status_code == 204
+    if shared:
+        before = (tmp_path / device).read_bytes()
+        app.extensions["agro_live"] = ao_vivo.LivePreview(tmp_path)
+    now += 0.5
+    assert viewer.get(watch, headers={**AVC, **cached}).status_code == 204
+    if shared:
+        after = (tmp_path / device).read_bytes()
+        assert ao_vivo._VIEWER.unpack_from(after) == (now + ao_vivo.FRAME_TTL, now - 0.5 + ao_vivo.FRAME_TTL)
+        assert after[ao_vivo._VIEWER.size:] == before[ao_vivo._VIEWER.size:]
+
+    # Only AVC polls remain. The last conditional JPEG read extended its lease.
+    now += 1
+    assert send_live(android, session, "frame", raw, version=2, seq=3).json == jpeg_only
+    assert viewer.get(watch, headers=AVC).data == raw
+    now += 2.5
+    assert send_live(android, session, "ping", version=2).json == AVC_READY
+    assert viewer.get(watch, headers=AVC).data == raw
+    assert video(android, session, 4, key).json == AVC_READY
+    resumed = viewer.get(watch, headers=AVC)
+    assert packets(resumed) == [(4, key)]
+    assert resumed.headers["X-Live-Stream"] != first.headers["X-Live-Stream"]
+    now += ao_vivo.FRAME_TTL
+    assert send_live(android, session, "ping", version=2).json == {"assistindo": False, "sequencia": True}
 
 
 def test_avc_window_size_ttl_demand_revocation_and_access(app, tmp_path, monkeypatch):
@@ -706,7 +856,8 @@ def test_avc_window_size_ttl_demand_revocation_and_access(app, tmp_path, monkeyp
     assert [seq for seq, data in packets(received)] == list(range(3, 11))
     assert len(received.data) == 8 * (192 * 1024 + 8)
     assert (tmp_path / device).read_bytes().count(payload) == 8
-    assert browser(app, uid=2).get(watch, headers=AVC).status_code == 404
+    assert browser(app, uid=2).get(watch, headers=AVC).data == received.data
+    assert browser(app, uid=3).get(watch, headers=AVC).status_code == 403
     assert app.test_client().get(watch, headers=AVC).status_code == 401
     now += 1.5
     store.sweep()

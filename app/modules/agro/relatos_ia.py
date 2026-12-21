@@ -1,4 +1,4 @@
-"""Private, account-scoped review of matching crops uploaded by paired controllers."""
+"""Shared Agro live previews and account-private review of uploaded crops."""
 
 import base64
 import binascii
@@ -21,10 +21,13 @@ from sqlalchemy.orm import lazyload, load_only
 from werkzeug.exceptions import HTTPException
 
 from app.extensions import db, scheduler
-from app.models import AgroControleIA, AgroRelatoIA, Usuario
+from app.models import AgroControleIA, AgroRelatoIA, PilotoAgro, Usuario
 from app.modules.agro.ao_vivo import LivePreview, preview, read_action
 from app.modules.agro.service import can_access_agro_panel, can_edit_agro_panel
 from app.modules.gestao_ti.permissions import can_access_endpoint
+from app.shared.access import (AGRO_CORPORATE_USER_TYPES, GLOBAL_ADMIN_USER_TYPES,
+                               apply_prefeitura_scope, get_user_prefeitura_ids,
+                               is_admin_global_user, is_covisa_user, normalize_role)
 from app.shared.csrf_security import CSRF_SESSION_KEY
 from app.shared.login_protection import client_ip
 from app.shared.timezone import BRAZIL_TZ
@@ -168,6 +171,35 @@ def _owned():
                     AgroRelatoIA.capturado_em > _now() - RETENTION))
 
 
+def _visible_controls():
+    """The selector and each frame request share the same read scope."""
+    active = AgroControleIA.query.filter(
+        AgroControleIA.token_hash.is_not(None),
+        AgroControleIA.vinculado_em.is_not(None),
+        AgroControleIA.revogado_em.is_(None),
+    )
+    if is_admin_global_user(current_user):
+        return active
+
+    # Pairings have no OS or equipment record. Use the linking account's
+    # scope. A missing municipality alone does not confer corporate access.
+    owner = db.session.query(Usuario.id).filter(Usuario.id == AgroControleIA.usuario_id)
+    if (not get_user_prefeitura_ids(current_user)
+            and normalize_role(current_user.tipo_usuario) in AGRO_CORPORATE_USER_TYPES
+            and not is_covisa_user(current_user)):
+        owner = owner.filter(
+            Usuario.prefeitura_id.is_(None),
+            Usuario.tipo_usuario.in_(AGRO_CORPORATE_USER_TYPES | GLOBAL_ADMIN_USER_TYPES),
+            ~((Usuario.tipo_usuario == "visualizar")
+              & (db.func.upper(db.func.trim(db.func.coalesce(Usuario.regiao, ""))) == "COVISA")),
+            ~((Usuario.tipo_usuario == "piloto_agro")
+              & Usuario.piloto_agro.has(PilotoAgro.prefeitura_id.is_not(None))),
+        )
+    else:
+        owner = apply_prefeitura_scope(owner, current_user, Usuario.prefeitura_id)
+    return active.filter((AgroControleIA.usuario_id == current_user.id) | owner.exists())
+
+
 def _filters():
     return dict(tipo=request.args.get("tipo", ""), status=request.args.get("status", ""),
                 pagina=max(1, request.args.get("pagina", 1, type=int)))
@@ -196,9 +228,12 @@ def _page(*, codigo=None, controle=None):
              capturado_em=_local(row.capturado_em), recebido_em=_local(row.recebido_em))
         for row, name in rows
     ]
-    devices = (AgroControleIA.query.filter_by(usuario_id=current_user.id)
-               .filter(AgroControleIA.token_hash.is_not(None))
-               .order_by(AgroControleIA.vinculado_em.desc()))
+    devices = (_visible_controls()
+               .with_entities(AgroControleIA.id, AgroControleIA.nome, AgroControleIA.vinculado_em,
+                              AgroControleIA.usuario_id)
+               .order_by(AgroControleIA.vinculado_em.desc(), AgroControleIA.id))
+    controls = [dict(id=c.id, nome=c.nome, vinculado_em=_local(c.vinculado_em),
+                     proprio=c.usuario_id == current_user.id) for c in devices]
     # The Android client accepts an HTTPS origin, with no path or query string.
     public = urlsplit(current_app.config.get("PUBLIC_BASE_URL") or "")
     host = public.netloc if public.hostname and not public.username else request.host
@@ -206,13 +241,14 @@ def _page(*, codigo=None, controle=None):
     template = "agro/_relatos_recebidos.html" if partial else "agro_relatos_ia.html"
     response = make_response(render_template(
         template, **filters, paginas=pages, total=total, pendentes=pending, relatos=reports,
-        controles=[dict(id=c.id, nome=c.nome, vinculado_em=_local(c.vinculado_em)) for c in devices],
+        controles=controls, tem_controle_proprio=any(c["proprio"] for c in controls),
         servidor="https://" + host,
         codigo=codigo, nome_controle=controle.nome if controle else None,
         codigo_controle_id=controle.id if controle else None,
         codigo_expira_em=_local(controle.codigo_expira_em) if controle else None,
         pode_assistir=_allowed(current_user, "agro_ia_ao_vivo"),
         pode_vincular=_allowed(current_user, "agro_ia_controle"),
+        pode_revogar=_allowed(current_user, "agro_ia_revogar"),
         pode_revisar=_allowed(current_user, "agro_ia_revisar"),
         pode_apagar=_allowed(current_user, "agro_ia_apagar"),
     ))
@@ -346,9 +382,8 @@ def register_routes(bp):
             abort(403)
         if not _rate_ok(f"agro-watch:{current_user.id}", 30, 1):
             abort(429)
-        (AgroControleIA.query.with_entities(AgroControleIA.id)
-         .filter_by(id=controle_id, usuario_id=current_user.id, revogado_em=None)
-         .filter(AgroControleIA.token_hash.is_not(None)).with_for_update(read=True).first_or_404())
+        (_visible_controls().with_entities(AgroControleIA.id).filter_by(id=controle_id)
+         .with_for_update(read=True, of=AgroControleIA).first_or_404())
         return preview().watch(controle_id)
 
     @bp.post("/api/mobile/agro/ao-vivo")

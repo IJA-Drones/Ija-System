@@ -8,7 +8,21 @@ import android.graphics.Rect;
 
 /** Per-search debounce. The asynchronous queue only ever owns a small, independent crop. */
 final class MatchReport {
+    interface LiveSession {LiveSetup.Grant current();}
+    private final LiveSession session;
     private long lastSeen=-1,lastReport=-1;
+
+    // Imported videos keep their existing pairing-based reporting. A live
+    // search also needs the pilot's consent for this specific pairing.
+    MatchReport() {session=null;}
+    MatchReport(LiveSession session) {this.session=java.util.Objects.requireNonNull(session);}
+    boolean live() {return session!=null;}
+    boolean allowed(ReportQueue.Device device) {
+        if(device==null) return false;
+        if(!live()) return true;
+        LiveSetup.Grant grant=session.current();
+        return grant!=null && !grant.only && grant.device==device && grant.valid();
+    }
 
     // Continuing matches or brief flicker are one sighting, even after a minute.
     boolean firstInEpisode(long now) {
@@ -19,15 +33,15 @@ final class MatchReport {
         return fresh;
     }
 
-    void face(Context c,Bitmap frame,FrameAnalyzer.Result result,boolean live,long now) {
+    void face(Context c,Bitmap frame,FrameAnalyzer.Result result,long now) {
         if(result.face!=FaceSearch.State.REVIEW || result.dark || frame==null ||
                 result.faceIndex<0 || result.faceIndex>=result.boxes.size() ||
-                !firstInEpisode(now) || !ReportSync.linked(c)) return;
+                !firstInEpisode(now)) return;
         Detector.Box b=result.boxes.get(result.faceIndex);
         int w=frame.getWidth(),h=frame.getHeight();
         Rect region=new Rect(Math.round(w*b.left),Math.round(h*b.top),
                 Math.round(w*b.right),Math.round(h*b.bottom));
-        send(c,frame,region,null,live);
+        send(c,frame,region,null);
     }
 
     static Bitmap crop(Bitmap frame,Rect region) {
@@ -44,10 +58,11 @@ final class MatchReport {
         return copy;
     }
 
-    static void send(Context c,Bitmap frame,Rect region,String plate,boolean live) {
+    void send(Context c,Bitmap frame,Rect region,String plate) {
+        if(!allowed(ReportSync.linkedDevice())) return;
         try {
             Bitmap image=crop(frame,region);
-            if(image!=null) ReportSync.enqueue(c,plate==null?"rosto":"placa",plate,live,image);
+            if(image!=null) ReportSync.enqueue(this,plate,image);
         } catch(RuntimeException | OutOfMemoryError error) {
             // The pilot's local analysis must continue if saving an optional report fails.
             android.widget.Toast.makeText(c,"Não foi possível guardar o relato.",android.widget.Toast.LENGTH_SHORT).show();

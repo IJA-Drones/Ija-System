@@ -974,7 +974,7 @@ public class ScreenTest {
             lookup(top,"Ao vivo").performClick();
             AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
             assertTrue(dialog.isShowing());
-            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+            lookup(dialog.getWindow().getDecorView(),"Cancelar").performClick();
             assertFalse(LiveService.running);
             a.onActivityResult(12,Activity.RESULT_CANCELED,null);
             assertFalse(LiveService.running);

@@ -143,6 +143,39 @@ public class ScreenPreviewTest {
         return null;
     }
 
+    @Test public void localCaptureNeverPassesAnAgroGrantEvenAfterChangingTheSelection() throws Exception {
+        for(boolean paired:new boolean[]{false,true}) {
+            try(ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup()) {
+                MainActivity activity=controller.get();
+                ReportSync sync=ReflectionHelpers.getStaticField(ReportSync.class,"current");
+                ExecutorService disk=ReflectionHelpers.getField(sync,"disk");
+                disk.submit(()->{}).get(5,TimeUnit.SECONDS);
+                ReportQueue.Device original=sync.device;
+                sync.device=paired?new ReportQueue.Device("https://example.invalid","IJA 01","synthetic"):null;
+                try {
+                    button(activity.getWindow().getDecorView(),"Ao vivo").performClick();
+                    View panel=ShadowAlertDialog.getLatestAlertDialog().getWindow().getDecorView();
+                    assertTrue(button(panel,"Só no controle").isSelected());
+                    assertEquals(paired,button(panel,"IA + Agro").isEnabled());
+                    assertEquals(paired,button(panel,"Só transmitir").isEnabled());
+                    if(paired) {
+                        button(panel,"IA + Agro").performClick();
+                        button(panel,"Só no controle").performClick();
+                    }
+                    button(panel,"Iniciar IA local").performClick();
+                    assertNull(ReflectionHelpers.getField(activity,"pendingGrant"));
+                    assertNull(Shadows.shadowOf(activity).getNextStartedService());
+                    activity.onActivityResult(12,Activity.RESULT_OK,new Intent());
+                    Shadows.shadowOf(Looper.getMainLooper()).idle();
+                    Intent next=Shadows.shadowOf(activity).getNextStartedService();
+                    assertEquals(LiveService.class.getName(),next.getComponent().getClassName());
+                    assertFalse(next.hasExtra(LiveSetup.GRANT));
+                    assertFalse((boolean)ReflectionHelpers.getField(activity,"previewOnly"));
+                } finally {sync.device=original;}
+            }
+        }
+    }
+
     @Test public void sharingRequiresANewChoiceAndSameLinkedDeviceEveryTime() throws Exception {
         try(ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup()) {
             MainActivity a=controller.get();
@@ -157,7 +190,7 @@ public class ScreenPreviewTest {
                 live.performClick();
                 AlertDialog first=ShadowAlertDialog.getLatestAlertDialog();
                 View panel=first.getWindow().getDecorView();
-                assertTrue(button(panel,"IA sem transmitir").isSelected());
+                assertTrue(button(panel,"Só no controle").isSelected());
                 String fast="Até 60 fps na tela · maior consumo de bateria e dados";
                 assertEquals(View.GONE,button(panel,fast).getVisibility());
                 button(panel,"Só transmitir").performClick();
@@ -165,7 +198,7 @@ public class ScreenPreviewTest {
                 assertEquals(View.VISIBLE,toggle.getVisibility());
                 assertFalse(toggle.isChecked());
                 toggle.performClick();
-                button(panel,"IA + transmissão").performClick();
+                button(panel,"IA + Agro").performClick();
                 assertFalse(toggle.isChecked());
                 assertEquals(View.GONE,toggle.getVisibility());
                 button(panel,"Transmitir ao Agro").performClick();
@@ -177,7 +210,7 @@ public class ScreenPreviewTest {
 
                 live.performClick();
                 panel=ShadowAlertDialog.getLatestAlertDialog().getWindow().getDecorView();
-                assertTrue(button(panel,"IA sem transmitir").isSelected());
+                assertTrue(button(panel,"Só no controle").isSelected());
                 button(panel,"Só transmitir").performClick();
                 button(panel,"Transmitir ao Agro").performClick();
                 sync.device=new ReportQueue.Device("https://example.invalid","IJA 02","other");

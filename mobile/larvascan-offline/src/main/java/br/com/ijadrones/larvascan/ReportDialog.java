@@ -20,13 +20,13 @@ import static br.com.ijadrones.larvascan.ScanStyle.*;
 
 /** Only a deliberate action in this dialog can authorize uploads. */
 final class ReportDialog {
+    private static final String AGRO="https://www.system.oceanoazuldrones.com.br";
     private final Activity activity;
     private final ReportSync sync;
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final AlertDialog dialog;
     private final TextView guide,status;
-    private final LinearLayout inputs;
-    private final EditText server,code;
+    private final EditText code;
     private final Button close,action,erase,disconnect;
     private boolean paired;
 
@@ -53,11 +53,18 @@ final class ReportDialog {
         guide.setPadding(0,dp(5),0,dp(6));
         panel.addView(guide);
 
-        inputs=row(panel);
-        server=input("Endereço HTTPS do sistema",200,InputType.TYPE_TEXT_VARIATION_URI);
-        code=input("Código do Agro",20,InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
-        inputs.addView(server,new LinearLayout.LayoutParams(0,dp(43),2));
-        inputs.addView(code,new LinearLayout.LayoutParams(0,dp(43),1));
+        code=new EditText(a);
+        code.setHint("Código do Agro");
+        code.setSingleLine();
+        code.setTextSize(16);
+        code.setTextColor(INK);
+        code.setHintTextColor(MUTED);
+        code.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                |InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+        code.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI|EditorInfo.IME_ACTION_DONE);
+        code.setFilters(new InputFilter[]{new InputFilter.LengthFilter(20)});
+        code.setSaveEnabled(false);
+        panel.addView(code,new LinearLayout.LayoutParams(-1,dp(43)));
         code.setOnEditorActionListener((v,id,event)->{
             if(id!=EditorInfo.IME_ACTION_DONE) return false;
             submit();
@@ -101,18 +108,6 @@ final class ReportDialog {
         text.setTextColor(color);
         return text;
     }
-    private EditText input(String hint,int max,int flags) {
-        EditText value=new EditText(activity);
-        value.setHint(hint);
-        value.setSingleLine();
-        value.setTextSize(14);
-        value.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS|flags);
-        value.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI|
-                (max==20?EditorInfo.IME_ACTION_DONE:EditorInfo.IME_ACTION_NEXT));
-        value.setFilters(new InputFilter[]{new InputFilter.LengthFilter(max)});
-        value.setSaveEnabled(false);
-        return value;
-    }
     private Button button(String title,boolean primary,View.OnClickListener click) {
         Button b=new Button(activity);
         b.setText(title);
@@ -128,11 +123,9 @@ final class ReportDialog {
     private void submit() {
         if(sync.loading || sync.pairing || sync.locked) return;
         if(sync.device!=null) {sync.resume(null);return;}
-        String base=ReportGateway.origin(server.getText().toString());
-        if(base.isEmpty()) {server.setError("Use o endereço HTTPS exibido no Agro.");return;}
         String pin=ReportGateway.code(code.getText().toString());
         if(pin.isEmpty()) {code.setError("Use o código de 12 caracteres do Agro.");return;}
-        sync.pair(base,pin);
+        sync.pair(AGRO,pin);
         refresh();
     }
     private void confirm(boolean unlink) {
@@ -150,12 +143,10 @@ final class ReportDialog {
         boolean connected=device!=null;
         if(connected!=paired) {
             code.setText("");
-            server.setText("");
             paired=connected;
         }
         boolean linked=connected || sync.locked;
-        inputs.setVisibility(linked?View.GONE:View.VISIBLE);
-        server.setEnabled(!sync.pairing);
+        code.setVisibility(linked?View.GONE:View.VISIBLE);
         code.setEnabled(!sync.pairing);
         erase.setVisibility(connected?View.VISIBLE:View.GONE);
         disconnect.setVisibility(linked?View.VISIBLE:View.GONE);
@@ -165,9 +156,9 @@ final class ReportDialog {
         action.setEnabled(!sync.loading && !sync.pairing && (!connected || (!sync.sending() && sync.pending>0)));
         erase.setEnabled(sync.pending>0);
         guide.setText(connected?"Drone · "+device.name+"  ·  "+device.base+
-                "\nRelatos automáticos de rosto e placa. Use Ao vivo para autorizar a transmissão nesta sessão.":
+                "\nEm Ao vivo, escolha Só no controle para analisar sem enviar. IA + Agro e Abrir vídeo podem enviar relatos para a conta vinculada.":
                 sync.locked?"O controle não consegue abrir a fila local.":
-                "Identifique o drone e gere o código em Agro → Relatos da IA. O vínculo envia recortes de possíveis correspondências com horário e origem. A transmissão da tela exige autorização a cada uso.");
+                AGRO+"\nDigite o código de uso único gerado em Agro → Relatos da IA. A equipe autorizada pode assistir quando você transmitir.");
         String message=sync.loading?"Abrindo…":sync.pairing?"Vinculando…":sync.sending()?"Enviando…":sync.status;
         if(connected) message=sync.pending+" de "+ReportQueue.LIMIT+" na fila"+(message.isEmpty()?"":" · "+message);
         if(message.isEmpty()) message="Sem conexão, os recortes aguardam até 7 dias no controle.";

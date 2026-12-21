@@ -30,14 +30,17 @@ final class LiveSetup {
     }
     interface Start {void consent(Grant grant);}
     private final Button[] options=new Button[3];
-    private final TextView description;
-    private final String analysis;
+    private final TextView destination,description;
+    private final String analysis,agro;
+    private final boolean search;
     private final Button start;
     private final CheckBox smooth;
     private int selected;
 
-    LiveSetup(Activity a,ReportQueue.Device device,String analysis,Runnable overlay,Start onStart) {
+    LiveSetup(Activity a,ReportQueue.Device device,String analysis,boolean search,Runnable overlay,Start onStart) {
         this.analysis=analysis;
+        this.search=search;
+        agro=device==null?null:device.name+"  ·  "+device.base;
         float density=a.getResources().getDisplayMetrics().density;
         boolean small=a.getResources().getConfiguration().screenHeightDp<330;
         int pad=Math.round((small?9:14)*density),gap=Math.round((small?4:6)*density),height=Math.round((small?38:40)*density);
@@ -62,17 +65,17 @@ final class LiveSetup {
             permission.setOnClickListener(v->{dialog.dismiss();overlay.run();});
             top.addView(permission,new LinearLayout.LayoutParams(-2,height));
         }
-        TextView drone=new TextView(a);
-        drone.setText("Drone · "+device.name+"   /   "+device.base);
-        drone.setTextSize(13);
-        drone.setTextColor(MINT);
-        drone.setPadding(0,gap,0,pad);
-        body.addView(drone);
+        destination=new TextView(a);
+        destination.setTextSize(13);
+        destination.setTextColor(MINT);
+        destination.setPadding(0,gap,0,pad);
+        body.addView(destination);
         LinearLayout modes=row(a,body);
-        String[] labels={"IA sem transmitir","IA + transmissão","Só transmitir"};
+        String[] labels={"Só no controle","IA + Agro","Só transmitir"};
         for(int i=0;i<labels.length;i++) {
             int index=i;
             Button option=options[i]=button(a,labels[i]);
+            option.setEnabled(index==0 || device!=null);
             option.setOnClickListener(v->select(index));
             LinearLayout.LayoutParams slot=new LinearLayout.LayoutParams(0,height,1);
             if(i>0) slot.leftMargin=gap;
@@ -99,6 +102,7 @@ final class LiveSetup {
         primary.leftMargin=gap;
         actions.addView(start,primary);
         start.setOnClickListener(v->{
+            if(selected!=0 && device==null) return;
             dialog.dismiss();
             onStart.consent(selected==0?null:new Grant(device,selected==2,smooth.isChecked()));
         });
@@ -127,6 +131,7 @@ final class LiveSetup {
     }
 
     private void select(int choice) {
+        if(choice!=0 && agro==null) return;
         selected=choice;
         boolean showRate=choice==2 && Build.VERSION.SDK_INT>=29;
         smooth.setVisibility(showRate?View.VISIBLE:View.GONE);
@@ -134,13 +139,21 @@ final class LiveSetup {
         for(int i=0;i<options.length;i++) {
             options[i].setSelected(i==choice);
             paint(options[i],i==choice);
-            options[i].setTextColor(i==choice?BG:INK);
+            if(i==choice) options[i].setTextColor(BG);
         }
-        String text=choice==0?analysis+" A tela fica no controle.":
-                (choice==1?analysis+" As marcações dependem da captura do Android.":
-                        "Até 720p, sem IA. A câmera do Mavic 3M fornece até 30 fps.")+
-                " O Agro verá a tela inteira, inclusive outros apps e notificações. Sem áudio ou gravação. Até 5,3 Mb/s de imagens.";
-        description.setText(text+" Volte ao IJA Drones para parar.");
-        start.setText(choice==0?"Iniciar análise":"Transmitir ao Agro");
+        if(choice==0) {
+            destination.setText("IA local · "+analysis+" · Funciona sem internet");
+            description.setText("Autorize a captura no Android para a IA analisar a tela aqui. "+
+                    "Esta sessão não envia vídeo nem relatos ao Agro."+
+                    (agro==null?" Para transmitir, vincule o drone em Relatos.":""));
+            start.setText("Iniciar IA local");
+            return;
+        }
+        destination.setText(agro);
+        String mode=choice==1?"IA · "+analysis+". "+(search?"Os recortes de possíveis correspondências vão para a conta vinculada. ":""):
+                "Sem IA e sem novos relatos. ";
+        description.setText(mode+"A equipe do Agro verá a tela inteira, inclusive notificações. "+
+                "Sem áudio ou gravação. Volte ao IJA Drones para parar.");
+        start.setText("Transmitir ao Agro");
     }
 }

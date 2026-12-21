@@ -10,6 +10,10 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.os.Looper;
 import android.util.Base64;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
+import android.widget.EditText;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -18,6 +22,7 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import org.json.JSONException;
@@ -48,6 +53,7 @@ public class ReportSyncTest {
     private ReportQueue queue;
     private SecretKey key;
     private ReportSync sync;
+    private ReportSync previous;
     private Fake server;
 
     private static class Fake extends ReportGateway {
@@ -79,6 +85,8 @@ public class ReportSyncTest {
         server=new Fake();
         queue=new ReportQueue(app,key);
         sync=new ReportSync(app,queue,server);
+        previous=ReflectionHelpers.getStaticField(ReportSync.class,"current");
+        ReflectionHelpers.setStaticField(ReportSync.class,"current",sync);
         settle();
     }
     private ExecutorService worker(String name) {return ReflectionHelpers.getField(sync,name);}
@@ -98,7 +106,12 @@ public class ReportSyncTest {
         image.eraseColor(0xff012345);
         return image;
     }
+    private MatchReport live() {
+        LiveSetup.Grant grant=new LiveSetup.Grant(sync.device,false,false);
+        return new MatchReport(()->grant);
+    }
     @After public void finish() {
+        ReflectionHelpers.setStaticField(ReportSync.class,"current",previous);
         worker("requests").shutdownNow();
         worker("disk").shutdownNow();
         queue.close();
@@ -116,7 +129,7 @@ public class ReportSyncTest {
 
     @Test public void unpairedNeverStoresAndCancelledBindingCannotEnableUploads() throws Exception {
         Bitmap sample=sample();
-        sync.save("rosto",null,true,sample,System.currentTimeMillis());
+        sync.save("rosto",null,live(),sample,System.currentTimeMillis());
         assertTrue(sample.isRecycled());
         server.delay=new CountDownLatch(1);
         sync.pair(BASE,CODE);
@@ -129,12 +142,50 @@ public class ReportSyncTest {
         assertTrue(server.sent.isEmpty());
     }
 
+    @Test public void stoppingSharingBeforeDiskWriteCannotLeakAReportAtReconnection() throws Exception {
+        pair();
+        // An authorized report from a previous session is still offline.
+        server.result=0;
+        sync.save("rosto",null,live(),sample(),System.currentTimeMillis());
+        settle();
+        assertEquals(1,queue.size());
+        AtomicReference<LiveSetup.Grant> active=new AtomicReference<>(new LiveSetup.Grant(sync.device,false,false));
+        MatchReport reports=new MatchReport(active::get);
+        CountDownLatch unblock=new CountDownLatch(1);
+        worker("disk").submit(()->unblock.await(5,TimeUnit.SECONDS));
+        Bitmap late=sample();
+        try {
+            sync.save("placa","TST1234",reports,late,System.currentTimeMillis());
+            active.set(null);
+        } finally {unblock.countDown();}
+        settle();
+        assertTrue(late.isRecycled());
+        // No grant, screen-only grant, or a stale pairing with the same name.
+        for(LiveSetup.Grant denied:new LiveSetup.Grant[]{null,new LiveSetup.Grant(sync.device,true,false),
+                new LiveSetup.Grant(new ReportQueue.Device(BASE,sync.device.name,TOKEN),false,false)}) {
+            active.set(denied);
+            Bitmap local=sample();
+            sync.save("rosto",null,reports,local,System.currentTimeMillis());
+            assertTrue(local.isRecycled());
+        }
+        settle();
+        assertEquals(1,queue.size());
+        assertEquals(1,server.sent.size());
+        server.result=201;
+        sync.resume(null);
+        settle();
+        assertEquals(0,queue.size());
+        assertEquals(2,server.sent.size());
+        assertArrayEquals(server.sent.get(0),server.sent.get(1));
+        assertNotNull(sync.device);
+    }
+
     @SuppressWarnings("deprecation")
     @Test public void lostAcknowledgementResendsSameIdAndBytesAfterRestart() throws Exception {
         pair();
         server.result=0;
         Bitmap image=sample();
-        sync.save("rosto","ABC1234",true,image,System.currentTimeMillis());
+        sync.save("rosto","ABC1234",live(),image,System.currentTimeMillis());
         settle();
         assertTrue(image.isRecycled());
         assertEquals(1,sync.pending);
@@ -175,11 +226,11 @@ public class ReportSyncTest {
 
     @Test public void plateIsOnlyAcceptedInTheAgreedFormatAndRevocationErasesTheQueue() throws Exception {
         pair();
-        sync.save("placa","ABC12",false,sample(),System.currentTimeMillis());
+        sync.save("placa","ABC12",new MatchReport(),sample(),System.currentTimeMillis());
         settle();
         assertEquals(0,server.sent.size());
         server.result=202; // The server replied with the wrong id.
-        sync.save("placa","ABC1D23",false,sample(),System.currentTimeMillis());
+        sync.save("placa","ABC1D23",new MatchReport(),sample(),System.currentTimeMillis());
         settle();
         assertEquals(1,sync.pending);
         JSONObject body=new JSONObject(new String(server.sent.get(0),StandardCharsets.UTF_8));
@@ -214,7 +265,7 @@ public class ReportSyncTest {
     @Test public void pairedQueueAcceptsCropsWhileAnotherIsBeingSent() throws Exception {
         pair();
         server.delay=new CountDownLatch(1);
-        for(int i=0;i<2;i++) sync.save("rosto",null,true,sample(),System.currentTimeMillis());
+        for(int i=0;i<2;i++) sync.save("rosto",null,live(),sample(),System.currentTimeMillis());
         worker("disk").submit(()->{}).get(5,TimeUnit.SECONDS);
         assertEquals(2,sync.pending);
         server.delay.countDown();
@@ -227,7 +278,7 @@ public class ReportSyncTest {
     @Test public void clearingLocalQueueKeepsTheBindingAndStopsRetries() throws Exception {
         pair();
         server.result=429;
-        sync.save("placa","XYZ1234",true,sample(),System.currentTimeMillis());
+        sync.save("placa","XYZ1234",live(),sample(),System.currentTimeMillis());
         settle();
         assertEquals(1,sync.pending);
         sync.clear(false);
@@ -255,7 +306,7 @@ public class ReportSyncTest {
         pair();
         server.result=0;
         server.delay=new CountDownLatch(1);
-        sync.save("rosto",null,true,sample(),System.currentTimeMillis());
+        sync.save("rosto",null,live(),sample(),System.currentTimeMillis());
         worker("disk").submit(()->{}).get(5,TimeUnit.SECONDS);
         assertTrue(sync.sending());
         sync.clear(false);
@@ -266,10 +317,46 @@ public class ReportSyncTest {
         assertFalse(sync.sending());
         assertTrue(sync.status.contains("apagada"));
         server.result=201;
-        sync.save("placa","ABC1234",false,sample(),System.currentTimeMillis());
+        sync.save("placa","ABC1234",new MatchReport(),sample(),System.currentTimeMillis());
         settle();
         assertEquals(0,sync.pending);
         assertTrue(sync.status.contains("confirmado"));
+    }
+
+    private static void collectInputs(View view,List<EditText> inputs) {
+        if(view instanceof EditText) inputs.add((EditText)view);
+        if(view instanceof ViewGroup) {
+            ViewGroup group=(ViewGroup)view;
+            for(int i=0;i<group.getChildCount();i++) collectInputs(group.getChildAt(i),inputs);
+        }
+    }
+
+    @Test public void pairingDialogOnlyNeedsTheCodeAndUsesTheAgroOrigin() throws Exception {
+        try(ActivityController<Activity> controller=Robolectric.buildActivity(Activity.class).setup()) {
+            ReportDialog.show(controller.get(),sync,null);
+            AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
+            List<EditText> inputs=new ArrayList<>();
+            collectInputs(dialog.getWindow().getDecorView(),inputs);
+            assertEquals(1,inputs.size());
+            EditText field=inputs.get(0);
+            assertFalse(field.isSaveEnabled());
+            field.setText("incompleto");
+            field.onEditorAction(EditorInfo.IME_ACTION_DONE);
+            settle();
+            assertNull(server.endpoint);
+            field.setText("TEST 1234 ABCD");
+            field.onEditorAction(EditorInfo.IME_ACTION_DONE);
+            settle();
+            String origin="https://www.system.oceanoazuldrones.com.br";
+            assertEquals(origin+"/api/mobile/agro/vincular",server.endpoint);
+            assertEquals(CODE,new JSONObject(server.pairBody).getString("codigo"));
+            assertEquals(origin,sync.device.base);
+            assertEquals(origin,queue.device().base);
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(800,TimeUnit.MILLISECONDS);
+            assertEquals(View.GONE,field.getVisibility());
+            assertEquals(0,field.length());
+            dialog.dismiss();
+        }
     }
 
     @Test public void compactDialogCanDismissAndNotifyTheHomeScreen() throws Exception {

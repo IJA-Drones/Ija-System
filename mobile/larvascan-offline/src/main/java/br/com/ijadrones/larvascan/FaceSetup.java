@@ -24,7 +24,7 @@ final class FaceSetup implements AutoCloseable {
                 .setMessage("Use em área controlada, com autorização dos participantes. Escolha uma foto frontal, nítida e com apenas um rosto.\n\n"
                         +"Enquadre até "+FaceSearch.MAX_FACES+" rostos. Confira o rosto em verde após duas leituras ou três se ele estiver distante. "
                         +"Com o som ligado, o controle também apita. A referência fica na memória até o fim da busca."
-                        +(ReportSync.linked(activity)?"\n\nRelatos ativos. O recorte do rosto em verde vai para o Agro, inclusive após a reconexão. A foto de referência fica no controle.":""))
+                        +(ReportSync.linked(activity)?"\n\nSó no controle mantém a busca local. Em IA + Agro ou Abrir vídeo, o recorte do rosto em verde segue para o Agro, inclusive após a reconexão. A foto de referência fica no controle.":""))
                 .setNegativeButton("Cancelar",null)
                 .setPositiveButton("Escolher foto",(d,b)->pick(start));
         if(detectOnly!=null) options.setNeutralButton("Só detectar",(d,b)->detectOnly.run());

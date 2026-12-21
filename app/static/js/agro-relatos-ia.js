@@ -387,7 +387,7 @@
       ? 'Apagar este relato?' : 'Revogar o vínculo deste drone?';
     document.getElementById('ri-consequencia').textContent = erase
       ? 'O recorte será apagado e não poderá ser recuperado.'
-      : 'O controle deixará de enviar relatos e transmitir a tela. Para vincular o drone novamente, gere outro código.';
+      : 'A transmissão será encerrada para toda a equipe e o controle deixará de enviar relatos. Para vincular novamente, gere outro código.';
     proceed.textContent = erase ? 'Apagar relato' : 'Revogar vínculo';
     confirmation.showModal();
   });
