@@ -30,6 +30,31 @@ A implementação usa uma instância web com vários processos Gunicorn.
   sessão antes de decidir se precisa iniciar outra. “Remover da fila” pede
   confirmação antes de descartar a cópia temporária.
 
+## Interromper um envio no painel Dev
+
+Em **Tecnologia → Envios de vídeos**, localize a OS, clique em **Interromper
+envio** e confira o nome do arquivo antes de confirmar. A ação é exclusiva de
+Dev e afeta apenas a tentativa selecionada. Ela funciona para envios na fila,
+em recebimento, em conversão ou em transferência para o Skybox, inclusive os
+que aparecem sem atualização.
+
+- **Interrompendo** indica que o servidor recebeu o pedido. A transferência
+  para no próximo bloco. Se uma chamada de rede ainda estiver aguardando
+  resposta, a vaga fica reservada até a operação terminar ou expirar.
+- **Interrompido** indica que a tentativa foi encerrada. O servidor descarta
+  os temporários dessa tentativa. O original no aparelho é preservado e o
+  piloto pode iniciar outra tentativa em **Enviar novamente**. Para um envio
+  retomado pelo Dev, selecione o original na OS para iniciar outro envio.
+- O painel não permite interromper vídeos concluídos ou já vinculados à OS.
+  Se a gravação do vínculo já começou, aguarde e confira o resultado na OS.
+
+O POST `/dev/envios-videos/<session_id>/interromper` grava o pedido na fila
+compartilhada. A gravação do vínculo e o pedido usam a mesma trava curta por
+sessão. Depois de uma reinicialização, a recuperação finaliza as interrupções
+pendentes antes de permitir outro envio daquela OS. Consultas do piloto recebem
+`video_upload_cancelled` mesmo após a limpeza das partes, evitando que o
+navegador trate o cancelamento como perda de sessão.
+
 ## Coordenação e recuperação
 
 `video_admission.sqlite`, partes e locks ficam sob `VIDEO_UPLOAD_TEMP_DIR`, ou
@@ -43,7 +68,8 @@ atividade liberam a vaga em 120 segundos e preservam as partes confirmadas.
 Operações longas renovam o sinal a cada 20 segundos. Um vídeo já recebido mantém
 sua vaga até a conclusão ou um erro definitivo. Na subida e a cada 10 segundos,
 os processos verificam esses trabalhos. A trava da sessão permite que somente
-um processo retome cada vídeo.
+um processo retome cada vídeo. O pedido de interrupção também é finalizado
+sob essa trava, que protege a limpeza dos temporários.
 
 Com o disco preservado, o navegador continua das partes confirmadas. A
 conversão e a transferência ao Skybox podem recomeçar no servidor usando o
@@ -91,7 +117,7 @@ processo enquanto o sistema de arquivos estiver disponível.
 
 ```sh
 .venv/bin/python -m pytest tests/test_video_upload_startup.py tests/test_video_upload_queue.py tests/test_video_upload_sessions.py tests/test_video_upload_monitor.py -q
-node --test tests/video_upload_queue.test.cjs tests/video_upload_recovery.test.cjs
+node --test tests/video_upload_queue.test.cjs tests/video_upload_recovery.test.cjs tests/video_upload_monitor.test.cjs
 ```
 
 Os testes cobrem concorrência entre processos, posição e admissão, autorização,

@@ -110,7 +110,7 @@ def test_empty_monitor_does_not_create_upload_storage(app):
     assert 'private, no-store' == response.headers['Cache-Control']
     response = c.get(PAGE + '/data')
     assert response.json['items'] == []
-    assert response.json['counts'] == dict(active=0, waiting=0, inactive=0, errors=0, success=0)
+    assert response.json['counts'] == dict(active=0, waiting=0, inactive=0, errors=0, success=0, cancelled=0)
     assert not Path(app.instance_path).exists()
 
 
@@ -413,3 +413,270 @@ def test_monitor_has_no_mutation_endpoints(app, method):
     c = client(app)
     assert getattr(c, method)(PAGE).status_code == 405
     assert getattr(c, method)(PAGE + '/data').status_code == 405
+
+
+def test_stop_requires_dev_post_and_csrf(app):
+    from app.shared.csrf_security import CSRF_SESSION_KEY, register_csrf_security
+
+    app.config.update(CSRF_PROTECTION_ENABLED=True, SECRET_KEY='isolated-monitor-csrf-test-only-secret')
+    register_csrf_security(app)
+    queue, (sid,) = seed(app, 1)
+    url = f'{PAGE}/{sid}/interromper'
+    before = queue.get(sid)
+    assert app.test_client().post(url).status_code == 302
+    dev = client(app)
+    assert dev.get(url).status_code == 405
+    assert dev.post(url).status_code == 403
+    for uid in range(2, 8):
+        other = client(app, uid)
+        with other.session_transaction() as session:
+            session[CSRF_SESSION_KEY] = 'isolated'
+        assert other.post(url, headers={'X-CSRFToken': 'isolated'}).status_code == 403
+    with dev.session_transaction() as session:
+        session[CSRF_SESSION_KEY] = 'isolated'
+    headers = {'X-CSRFToken': 'isolated'}
+    for unknown in ('invalid', '0' * 32):
+        assert dev.post(f'{PAGE}/{unknown}/interromper', headers=headers).status_code == 404
+    assert queue.get(sid) == before
+    assert dev.post(url, headers=headers).json['status'] == 'cancelled'
+
+
+@pytest.mark.parametrize('index', [0, 4])
+def test_stop_receiving_or_waiting_is_durable_and_scoped_to_one_ticket(app, monkeypatch, index):
+    queue, ids = seed(app)
+    sid = ids[index]
+    pilot, dev = client(app, 2), client(app)
+    stop = f'{PAGE}/{sid}/interromper'
+    session = f'/api/video-upload-sessions/{sid}'
+    if index == 0:
+        assert pilot.put(f'{session}/chunks/0', data=b'x' * 100).status_code == 200
+    others = [t for t in queue.snapshot() if t['id'] != sid]
+    result = dev.post(stop)
+    assert result.status_code == 200 and result.json['status'] == 'cancelled'
+    stopped = queue.get(sid)
+    assert stopped['state'] == 'cancelled'
+    assert dev.post(stop).json == result.json
+    assert [t for t in queue.snapshot() if t['id'] != sid] == others
+    data = dev.get(PAGE + '/data').json
+    assert data['counts']['cancelled'] == 1 and data['counts']['errors'] == 0
+    item = next(i for i in data['items'] if i['id'] == sid)
+    assert item['file_name'] == f'vídeo-{index + 1}.mp4'
+    assert item['status'] == 'cancelled' and item['finished_at'] == stopped['seen']
+    assert dev.get(f'{PAGE}/{sid}/retomar').status_code == 409
+    with app.app_context():
+        assert not Path(routes._video_upload_chunk_file_path(sid, 0)).exists()
+        routes._delete_video_upload_session(sid)
+    # A 404 for discarded temporary parts would cause browsers to restart automatically.
+    monkeypatch.setattr(routes, '_build_upload_context', lambda oid: {})
+    for response in (
+        pilot.get(f'{session}/status'),
+        pilot.post(f'/api/os/{index + 1}/upload-video-background/init', json={'client_upload_id': sid}),
+    ):
+        assert response.json['status'] == 'error' and response.json['code'] == 'video_upload_cancelled'
+    for response in (pilot.put(f'{session}/chunks/0', data=b'x'), pilot.post(f'{session}/complete')):
+        assert response.status_code == 409 and response.json['code'] == 'video_upload_cancelled'
+    assert pilot.post(f'{session}/cancel').status_code == 200
+    assert queue.get(sid) == stopped
+    if index == 0:
+        assert queue.poll(ids[4])['state'] == 'active'
+    queue.register('f' * 32, 2, index + 1, 'new-attempt')
+
+
+def processing_video(app, sid, payload=b'original'):
+    with app.app_context():
+        source = Path(routes._video_upload_jobs_dir()) / f'{sid}_video.mp4'
+        source.write_bytes(payload)
+        job_id = routes._create_video_upload_job(
+            os_id=1, user_id=2, file_name='video.mp4', original_name='original.mp4',
+            content_type='video/mp4', temp_path=str(source), total_bytes=len(payload),
+            source_session_id=sid,
+        )
+    return job_id, source
+
+
+def test_stale_processing_stop_releases_slot_and_prevents_recovery(app, monkeypatch):
+    queue, ids = seed(app)
+    sid = ids[0]
+    job_id, source = processing_video(app, sid)
+    with app.app_context():
+        routes._set_video_upload_job(job_id, status='uploading', progress=94, remote_path='video/1.mp4')
+    with queue.connection() as conn:
+        conn.execute('UPDATE tickets SET seen=0 WHERE id=?', (sid,))
+    dev = client(app)
+    assert dev.get(PAGE + '/data').json['items'][0]['status'] == 'inactive'
+    assert dev.post(f'{PAGE}/{sid}/interromper').json['status'] == 'cancelled'
+    assert not source.exists()
+    monkeypatch.setattr(routes, '_submit_video_upload_job', lambda *args: pytest.fail('Cancelled job resubmitted'))
+    monkeypatch.setattr(routes, '_send_video_upload_job', lambda *args: pytest.fail('Cancelled job transferred'))
+    routes._recover_video_upload_jobs(app)
+    routes._run_video_upload_job(app, job_id, sid)
+    assert queue.get(sid)['state'] == 'cancelled'
+    assert queue.poll(ids[4])['state'] == 'active'
+    pilot = client(app, 2)
+    assert pilot.get(f'/api/video-upload-jobs/{job_id}').json['code'] == 'video_upload_cancelled'
+    assert pilot.post(f'/api/video-upload-sessions/{sid}/complete').json['code'] == 'video_upload_cancelled'
+
+
+def test_stop_while_busy_survives_lost_worker_and_concurrent_assembly(app):
+    queue, ids = seed(app)
+    sid = ids[0]
+    dev = client(app)
+    with queue.operation(sid):
+        response = dev.post(f'{PAGE}/{sid}/interromper')
+        assert response.status_code == 202 and response.json['status'] == 'cancelling'
+        job_id, source = processing_video(app, sid)
+        queue.finish(sid, 'error')
+        routes._recover_video_upload_jobs(app)
+        assert source.exists()
+        assert dev.get(PAGE + '/data').json['items'][0]['status'] == 'cancelling'
+        assert queue.poll(ids[4])['state'] == 'waiting'
+    routes._recover_video_upload_jobs(app)
+    assert queue.get(sid)['state'] == 'cancelled'
+    assert not source.exists()
+    assert queue.poll(ids[4])['state'] == 'active'
+    with app.app_context():
+        assert routes._get_video_upload_job(job_id)['code'] == 'video_upload_cancelled'
+
+
+@pytest.mark.parametrize('during_stream', [True, False])
+def test_stop_during_transfer_or_before_link_never_modifies_os(app, monkeypatch, during_stream):
+    queue, (sid,) = seed(app, 1)
+    job_id, _ = processing_video(app, sid)
+    sent = []
+    dev = client(app)
+
+    def put(url, *, data, **kwargs):
+        stream = iter(data)
+        sent.append(next(stream))
+        if not during_stream:
+            sent.extend(stream)
+        assert dev.post(f'{PAGE}/{sid}/interromper').status_code == 202
+        if during_stream:
+            sent.extend(stream)
+        return SimpleNamespace(status_code=201)
+
+    monkeypatch.setattr(routes, 'VIDEO_BACKGROUND_UPLOAD_CHUNK_SIZE_BYTES', 4)
+    monkeypatch.setattr(routes, '_webdav_config', lambda: ('https://skybox.invalid', ('test', 'test')))
+    monkeypatch.setattr(routes, '_webdav_url_for_remote_path', lambda path: f'https://skybox.invalid/{path}')
+    monkeypatch.setattr(routes.requests, 'request', lambda *args, **kwargs: None)
+    monkeypatch.setattr(routes.requests, 'put', put)
+    monkeypatch.setattr(routes, '_link_video_upload_job', lambda *args: pytest.fail('Linked after stop'))
+    routes._run_video_upload_job(app, job_id)
+    assert b''.join(sent) == (b'orig' if during_stream else b'original')
+    assert queue.get(sid)['state'] == 'cancelled'
+
+
+def test_stop_cannot_override_final_commit_or_completed_work(app, monkeypatch):
+    queue, (sid,) = seed(app, 1)
+    job_id, source = processing_video(app, sid)
+    url = f'{PAGE}/{sid}/interromper'
+    dev = client(app)
+    with queue.operation('link-' + sid, renew=False):
+        assert dev.post(url).status_code == 409
+    with app.app_context():
+        routes._set_video_upload_job(job_id, status='uploading', progress=97, remote_path='video/1.mp4')
+    monkeypatch.setattr(routes, '_video_job_is_linked', lambda job, marker: marker == 'skybox://video/1.mp4')
+    assert dev.post(url).status_code == 409
+    with app.app_context():
+        routes._set_video_upload_job(job_id, status='success', progress=100)
+    assert dev.post(url).status_code == 409
+    assert source.exists()
+    queue.finish(sid)
+    assert dev.post(url).status_code == 409
+    assert queue.get(sid)['state'] == 'success'
+
+
+def test_history_includes_old_session_stopped_after_newer_completions(tmp_path):
+    queue = UploadQueue(str(tmp_path))
+    old = 'a' * 32
+    queue.register(old, 1, 1, old)
+    queue.register('b' * 32, 2, 2, 'new')
+    queue.finish('b' * 32)
+    queue.request_stop(old)
+    assert [item['id'] for item in queue.snapshot(0)] == [old]
+    queue.finish_stop(old)
+    assert [item['id'] for item in queue.snapshot(1)] == [old]
+
+
+def test_recovery_skips_damaged_stop_but_processes_other_jobs(app, monkeypatch):
+    queue, ids = seed(app, 2)
+    queue.processing(ids[0], 'a' * 32)
+    queue.request_stop(ids[0])
+    queue.processing(ids[1], 'b' * 32)
+    jobs = Path(app.instance_path) / 'video_upload_jobs'
+    jobs.mkdir()
+    (jobs / ('a' * 32 + '.json')).write_text('{broken')
+    submitted = []
+    monkeypatch.setattr(routes, '_submit_video_upload_job', lambda app, jid, sid: submitted.append(sid))
+    routes._recover_video_upload_jobs(app)
+    assert submitted == [ids[1]]
+    assert queue.get(ids[0])['state'] == 'cancelling'
+
+
+def test_queue_read_error_during_transfer_retains_source_for_recovery(app, monkeypatch):
+    queue, (sid,) = seed(app, 1)
+    job_id, source = processing_video(app, sid)
+
+    def locked(*args):
+        raise sqlite3.OperationalError('database is locked')
+
+    monkeypatch.setattr(UploadQueue, 'stop_requested', locked)
+    with pytest.raises(sqlite3.OperationalError):
+        routes._run_video_upload_job(app, job_id)
+    assert queue.get(sid)['state'] == 'processing'
+    assert source.read_bytes() == b'original'
+
+
+def test_stop_while_reading_chunk_aborts_and_frees_only_this_session(app, monkeypatch):
+    queue, ids = seed(app, 2)
+    sid = ids[0]
+    other = queue.get(ids[1])
+    original = routes._save_video_chunk_request
+
+    def stop_during_read(session_id, index):
+        assert queue.request_stop(session_id) == 'cancelling'
+        return original(session_id, index)
+
+    monkeypatch.setattr(routes, '_save_video_chunk_request', stop_during_read)
+    result = client(app, 2).put(f'/api/video-upload-sessions/{sid}/chunks/0', data=b'partial')
+    assert result.status_code == 409 and result.json['code'] == 'video_upload_cancelled'
+    assert queue.get(sid)['state'] == 'cancelled'
+    assert queue.get(ids[1]) == other
+    assert not list(Path(app.instance_path).rglob('*.part'))
+
+
+def test_stop_during_conversion_kills_only_its_converter(app, monkeypatch):
+    queue, (sid,) = seed(app, 1)
+    job_id, source = processing_video(app, sid)
+    with app.app_context():
+        routes._set_video_upload_job(job_id, source_file_name='input.mov')
+    calls = []
+
+    class Converter:
+        returncode = None
+
+        def __init__(self, *args, **kwargs):
+            assert kwargs['pass_fds']
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            assert self.returncode is not None
+        def communicate(self, timeout=None):
+            calls.append('communicate')
+            if self.returncode is None:
+                assert queue.request_stop(sid) == 'cancelling'
+                raise routes.subprocess.TimeoutExpired('ffmpeg', timeout)
+            return '', ''
+        def poll(self):
+            return self.returncode
+        def kill(self):
+            calls.append('kill')
+            self.returncode = -9
+
+    monkeypatch.setattr(routes, '_ffmpeg_path', lambda: 'mock-ffmpeg')
+    monkeypatch.setattr(routes.subprocess, 'Popen', Converter)
+    monkeypatch.setattr(routes.requests, 'put', lambda *a, **kw: pytest.fail('Transfer after stop'))
+    routes._run_video_upload_job(app, job_id)
+    assert calls == ['communicate', 'kill', 'communicate']
+    assert not source.exists()
+    assert queue.get(sid)['state'] == 'cancelled'

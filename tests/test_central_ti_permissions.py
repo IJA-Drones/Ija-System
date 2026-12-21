@@ -131,6 +131,17 @@ class CentralTiPermissionsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'rota sem permissão'):
             validate_route_policy(self.app)
 
+    def test_os_media_grants_do_not_allow_stopping_video_uploads_in_dev_panel(self):
+        for role in ('admin', 'gestor_ti'):
+            with self.subTest(role=role):
+                self.configure(role, ['prefeitura.os.consultar', 'prefeitura.os.midias'])
+                self.assertTrue(has_permission(self.users[role], 'prefeitura.os.midias'))
+                self.login(role)
+                with patch('app.modules.piloto_os.routes._upload_queue') as queue:
+                    response = self.client.post('/dev/envios-videos/' + 'a' * 32 + '/interromper')
+                    self.assertEqual(response.status_code, 403)
+                    queue.assert_not_called()
+
     def test_vigilancia_hub_does_not_require_general_reports_permission(self):
         from app.modules.gestao_ti.navigation import area_home_endpoint
         self.configure('uvis', ['prefeitura.vigilancia.consultar'])

@@ -1,11 +1,12 @@
 {% extends 'base.html' %}
 {% block title %}Envios de vídeos · Dev{% endblock %}
 {% block extra_styles %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/dev_video_uploads.css', v='20261209c') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/dev_video_uploads.css', v='20261221a') }}">
 {% endblock %}
 {% block content %}
 <div class="container-fluid py-4 video-monitor" id="videoUploadMonitor"
      data-url="{{ url_for('main.dev_video_uploads_data') }}"
+     data-stop-url="{{ url_for('main.dev_video_upload_stop', session_id='SESSION_ID') }}"
      data-resume-url="{{ url_for('main.dev_video_upload_resume', session_id='SESSION_ID') }}">
   <div class="d-flex flex-wrap align-items-start justify-content-between gap-3 mb-4">
     <div>
@@ -21,6 +22,7 @@
     <div class="card"><div class="card-body"><span class="text-muted">Na fila</span><strong id="monitorWaiting">—</strong><small>Aguardando uma vaga</small></div></div>
     <div class="card"><div class="card-body"><span class="text-muted">Sem atualização</span><strong id="monitorInactive">—</strong><small>Há mais de 2 minutos</small></div></div>
     <div class="card"><div class="card-body"><span class="text-muted">Com erro</span><strong id="monitorErrors">—</strong><small>No histórico exibido e na fila</small></div></div>
+    <div class="card"><div class="card-body"><span class="text-muted">Interrompidos</span><strong id="monitorCancelled">—</strong><small>No histórico exibido</small></div></div>
     <div class="card"><div class="card-body"><span class="text-muted">Concluídos</span><strong id="monitorSuccess">—</strong><small>No histórico exibido</small></div></div>
   </div>
 
@@ -40,6 +42,8 @@
               <option value="waiting">Na fila</option>
               <option value="stalled">Sem partes novas</option>
               <option value="inactive">Sem atualização</option>
+              <option value="cancelling">Interrompendo</option>
+              <option value="cancelled">Interrompidos</option>
               <option value="error">Com erro</option>
               <option value="success">Concluídos</option>
             </select>
@@ -49,6 +53,7 @@
       </div>
       <p class="small text-muted mt-3 mb-0" id="monitorUpdated" role="status" aria-live="polite">Carregando envios…</p>
       <div class="alert alert-warning mt-3 mb-0" id="monitorFailure" role="alert" hidden></div>
+      <div id="monitorStopStatus" role="status" aria-live="polite" hidden></div>
       <form id="monitorResume" class="border rounded p-3 mt-3" hidden>
         <label class="form-label" id="monitorResumeTitle" for="monitorResumeFile">Selecione o vídeo original</label>
         <input class="form-control mb-2" type="file" id="monitorResumeFile" accept=".mp4,.mov,.webm,.m4v,.lrf" required>
@@ -75,5 +80,5 @@
 </div>
 {% endblock %}
 {% block scripts %}
-<script src="{{ url_for('static', filename='js/dev-video-uploads.js', v='20261210c') }}" defer></script>
+<script src="{{ url_for('static', filename='js/dev-video-uploads.js', v='20261221a') }}" defer></script>
 {% endblock %}

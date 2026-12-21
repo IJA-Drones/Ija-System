@@ -133,7 +133,8 @@ def test_deploy_resumes_processing_without_browser_or_second_job(tmp_path, monke
     stopping = interruption != 'before_worker'
     transfers = []
 
-    def convert(source, destination, lock_fd):
+    def convert(source, destination, lock_fd, ticket_id):
+        assert ticket_id == sid
         if stopping:
             Path(destination).write_bytes(b'incomplete')
             raise WorkerStopped

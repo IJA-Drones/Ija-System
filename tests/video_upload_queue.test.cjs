@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const source = fs.readFileSync('app/static/js/video-upload-queue.js', 'utf8');
-const ctx = {window:{}, document:{getElementById:()=>null}, crypto:require('node:crypto').webcrypto, Uint8Array, setInterval, clearInterval};
+const ctx = {window:{}, document:{getElementById:()=>null}, crypto:require('node:crypto').webcrypto, Uint8Array, setInterval, clearInterval, AbortController};
 vm.runInNewContext(source, ctx);
 const {createRunner, queueMessage, retryUpload, CHUNK_BYTES, CHUNK_IDLE_MS} = ctx.window.IjaVideoQueueCore;
 
@@ -50,7 +50,7 @@ function chunkTransport() {
   vm.runInNewContext(source, browser);
   return {
     requests,
-    send: (item, index, blob, progress) => browser.window.IjaVideoQueueCore.sendChunk({item, index, blob, progress, requests, csrfToken:'test'}),
+    send: (item, index, blob, progress, controller) => browser.window.IjaVideoQueueCore.sendChunk({item, index, blob, progress, requests, csrfToken:'test', signal:controller?.signal}),
     advance(ms) {
       now += ms;
       for (const [id, timer] of timers) {
@@ -181,6 +181,87 @@ test('uncertain completion polls the same session instead of creating a replacem
 test('server failure retains the original and stops automatic retries',async()=>{
   const f=fixture();f.setState('error');const r=f.runner();await step(r);await step(r);
   assert.equal(f.items.get('local').state,'error');assert(f.files.has('local'));assert.deepEqual(f.calls,[]);
+});
+
+const interrupted = {status:'error', code:'video_upload_cancelled', error:'Envio interrompido pelo painel.'};
+const interruptedWrite = async () => { throw Object.assign(new Error(interrupted.error), {status:409, code:interrupted.code}); };
+
+for (const stage of ['init', 'status', 'chunk', 'complete', 'processing']) {
+  test(`interruption at ${stage} retains the video across navigation until explicit retry`, async () => {
+    const f = fixture(), item = f.items.get('local');
+    if (stage === 'complete') { f.received.add(0); f.received.add(1); }
+    if (stage === 'processing') {
+      Object.assign(item, {sessionId:'session', state:'processing', completionRequested:true});
+      f.api.status = async () => ({...interrupted, job_id:'job'});
+    } else if (stage === 'status') {
+      f.api.status = async () => interrupted;
+    } else {
+      f.api[stage] = interruptedWrite;
+    }
+    await step(f.runner());
+    assert.equal(item.state, 'error');
+    assert.equal(item.cancelled, true);
+    assert.equal(item.message, interrupted.error);
+    f.api.init = f.api.chunk = f.api.status = f.api.cancel = f.api.complete = async () => assert.fail('unexpected replay');
+    await step(f.runner('page2'));
+    assert.equal(item.cancelled, true);
+    assert.equal(item.state, 'error');
+    assert(f.files.has(item.id));
+    assert.deepEqual(f.completed, []);
+    const retry = await retryUpload(item, f.api);
+    assert.equal(retry.state, 'waiting');
+    assert.equal(retry.cancelled, false);
+    assert.equal(retry.sessionId, null);
+    assert.notEqual(retry.clientId, item.clientId);
+  });
+}
+
+test('a heartbeat interrupts only the affected in-flight upload and keeps the local file', async () => {
+  const f = fixture(), transport = chunkTransport();
+  const beats = new Map();
+  const browser = {...ctx, window:{}, setInterval: callback => {
+    const id = Symbol();
+    beats.set(id, callback);
+    return id;
+  }, clearInterval: id => beats.delete(id)};
+  vm.runInNewContext(source, browser);
+  f.items.set('other', {...f.items.get('local'), id:'other', clientId:'other', osId:13, sessionId:'other'});
+  f.files.set('other', f.files.get('local'));
+  f.api.chunk = transport.send;
+  const runner = browser.window.IjaVideoQueueCore.createRunner({store:f.store, api:f.api, owner:'test', tabId:'tab'});
+  await runner.tick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(transport.requests.size, 2);
+  f.api.status = async sid => {
+    if (sid === 'session') return interrupted;
+    throw new Error('offline');
+  };
+  await Promise.all(Array.from(beats.values(), beat => beat()));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(beats.size, 1);
+  assert.equal(transport.requests.size, 1);
+  assert.equal(f.items.get('local').cancelled, true);
+  assert.equal(f.items.get('local').message, interrupted.error);
+  assert.equal(f.items.get('other').state, 'sending');
+  f.api.status = interruptedWrite;
+  await Promise.all(Array.from(beats.values(), beat => beat()));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(transport.requests.size, 0);
+  assert.equal(beats.size, 0);
+  assert.equal(f.items.get('other').cancelled, true);
+  assert.equal(f.files.size, 2);
+  assert.equal(runner.running.size, 0);
+});
+
+test('a handover cannot silently become a new upload after interruption', async () => {
+  const f = fixture(), item = f.items.get('local');
+  Object.assign(item, {sessionId:'old', resumed:true});
+  f.api.status = async () => interrupted;
+  await step(f.runner());
+  await assert.rejects(retryUpload(item, f.api), /Envio interrompido/);
+  assert.equal(item.sessionId, 'old');
+  assert.equal(f.initCount, 0);
+  assert(f.files.has(item.id));
 });
 
 test('two tabs cannot concurrently own the same local file',async()=>{
