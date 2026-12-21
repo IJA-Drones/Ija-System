@@ -213,9 +213,11 @@ body:has(.ri-dialogo[open]) { overflow: hidden; }
 
 @container (max-width: 540px) {
   .ri-live-acoes, #ri-assistir, #ri-drone { width: 100%; max-width: none; }
-  .ri-visor-barra { padding-inline: .45rem; gap: .25rem; flex-wrap: wrap; }
-  #ri-live-nome { order: -1; width: 100%; padding-top: .25rem; }
-  #ri-live-estado { margin-right: auto; }
+  .ri-visor-barra { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; padding: .55rem .45rem .3rem; gap: .25rem; }
+  #ri-live-nome { grid-area: 1 / 1 / 2 / 2; max-width: 100%; }
+  #ri-fps { grid-area: 1 / 2 / 2 / 4; text-align: right; }
+  #ri-live-estado { grid-row: 2; }
+  .ri-visor button { grid-row: 2; }
   .ri-atualizacao { flex-wrap: wrap; }
   #ri-sinal:not(:empty) { order: 1; width: 100%; }
   .ri-filtros { gap: .55rem; }

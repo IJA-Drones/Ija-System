@@ -9,6 +9,7 @@ import android.os.Looper;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.CheckBox;
 import java.nio.ByteBuffer;
 import java.util.Collections;
 import java.util.concurrent.ExecutorService;
@@ -30,6 +31,23 @@ import static org.junit.Assert.*;
 @Config(sdk=34,qualifiers="w540dp-h275dp-land-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class ScreenPreviewTest {
+    @Test public void oneProjectionCanFeedASmallerDetectorWithoutDownscalingTheStream() {
+        assertEquals(1280./1920,LiveService.screenScale(.25,1920,1080,true),.00001);
+        assertEquals(.5,LiveService.screenScale(.25,1920,1080,false),.00001);
+        assertEquals(.5,LiveService.screenScale(.25,1080,1920,false),.00001);
+        assertEquals(.75,LiveService.screenScale(.75,1920,1080,false),.00001);
+        assertEquals(1.,LiveService.screenScale(.5,640,360,false),.00001);
+        Bitmap source=Bitmap.createBitmap(960,540,Bitmap.Config.ARGB_8888);
+        source.eraseColor(Color.BLUE);
+        Bitmap model=Bitmap.createBitmap(470,264,Bitmap.Config.ARGB_8888);
+        ScreenPreview.scale(source,960,model);
+        assertEquals(Color.BLUE,model.getPixel(469,263));
+        model.eraseColor(Color.RED);
+        assertEquals(Color.BLUE,source.getPixel(959,539));
+        model.recycle();
+        source.recycle();
+    }
+
     @Test public void packedAndPaddedFramesAreIndependentAndPreserveLastRow() {
         ScreenPreview preview=new ScreenPreview();
         for(int pitch:new int[]{8,12}) {
@@ -125,10 +143,19 @@ public class ScreenPreviewTest {
                 AlertDialog first=ShadowAlertDialog.getLatestAlertDialog();
                 View panel=first.getWindow().getDecorView();
                 assertTrue(button(panel,"IA sem transmitir").isSelected());
+                String fast="Até 60 fps na tela · maior consumo de bateria e dados";
+                assertEquals(View.GONE,button(panel,fast).getVisibility());
+                button(panel,"Só transmitir").performClick();
+                CheckBox toggle=(CheckBox)button(panel,fast);
+                assertEquals(View.VISIBLE,toggle.getVisibility());
+                assertFalse(toggle.isChecked());
+                toggle.performClick();
                 button(panel,"IA + transmissão").performClick();
+                assertFalse(toggle.isChecked());
+                assertEquals(View.GONE,toggle.getVisibility());
                 button(panel,"Transmitir ao Agro").performClick();
                 LiveSetup.Grant grant=ReflectionHelpers.getField(a,"pendingGrant");
-                assertTrue(grant.valid());assertFalse(grant.only);
+                assertTrue(grant.valid());assertFalse(grant.only);assertFalse(grant.prefer60);
                 a.onActivityResult(12,Activity.RESULT_CANCELED,null);
                 assertNull(ReflectionHelpers.getField(a,"pendingGrant"));
                 assertNull(Shadows.shadowOf(a).getNextStartedService());
@@ -146,12 +173,14 @@ public class ScreenPreviewTest {
                 live.performClick();
                 panel=ShadowAlertDialog.getLatestAlertDialog().getWindow().getDecorView();
                 button(panel,"Só transmitir").performClick();
+                assertFalse(((CheckBox)button(panel,fast)).isChecked());
+                button(panel,fast).performClick();
                 button(panel,"Transmitir ao Agro").performClick();
                 a.onActivityResult(12,Activity.RESULT_OK,new Intent());
                 Shadows.shadowOf(Looper.getMainLooper()).idle();
                 Intent next=Shadows.shadowOf(a).getNextStartedService();
                 LiveSetup.Grant sent=(LiveSetup.Grant)next.getExtras().getBinder(LiveSetup.GRANT);
-                assertTrue(sent.valid());assertTrue(sent.only);
+                assertTrue(sent.valid());assertTrue(sent.only);assertTrue(sent.prefer60);
                 assertFalse(next.hasExtra(PlateSearch.EXTRA));
                 assertFalse(next.hasExtra(FaceSearch.SESSION));
                 assertNull(ReflectionHelpers.getField(a,"pendingGrant"));

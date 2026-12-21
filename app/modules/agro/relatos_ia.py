@@ -17,7 +17,7 @@ from flask import (Response, abort, current_app, flash, jsonify, make_response, 
 from flask_login import current_user, login_required
 from PIL import Image
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
-from sqlalchemy.orm import lazyload
+from sqlalchemy.orm import lazyload, load_only
 from werkzeug.exceptions import HTTPException
 
 from app.extensions import db, scheduler
@@ -258,7 +258,8 @@ def _controller(token):
     pair = (db.session.query(AgroControleIA.id, Usuario)
             .join(Usuario, Usuario.id == AgroControleIA.usuario_id)
             .filter(AgroControleIA.token_hash == token, AgroControleIA.revogado_em.is_(None))
-            .options(lazyload("*")).with_for_update(read=True, of=AgroControleIA).first())
+            .options(lazyload("*"), load_only(Usuario.id, Usuario.tipo_usuario, Usuario.regiao, Usuario.trabalha_agro))
+            .with_for_update(read=True, of=AgroControleIA).first())
     if not pair:
         abort(401)
     device, owner = pair
@@ -354,11 +355,21 @@ def register_routes(bp):
     @_api
     def mobile_agro_ao_vivo():
         token = _token_digest()
-        action = read_action()
+        session_id, action, body, sequence = read_action()
         device = _controller(token)
-        if not _rate_ok("agro-live:" + device, 16, 1):
+        v2 = request.headers.get("X-Live-Version") == "2"
+        # Leave room for control messages and out-of-order arrivals during
+        # sequenced bursts. The frame limit is enforced across workers.
+        limit = 20 if sequence is not None or (v2 and action != "frame") else 16
+        if not _rate_ok("agro-live:" + device, limit, 1):
             abort(429)
-        return jsonify(assistindo=preview().publish(device, *action))
+        demand = preview().publish(device, session_id, action, body, sequence)
+        result = {"assistindo": bool(demand)}
+        if v2 and action in {"open", "ping", "frame", "video"}:
+            result["sequencia"] = True
+            if demand == "avc":
+                result["avc"] = True
+        return jsonify(result)
 
     @bp.post("/api/mobile/agro/vincular")
     @_api

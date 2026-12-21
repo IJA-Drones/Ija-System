@@ -4,6 +4,7 @@ import base64
 import io
 import json
 import re
+import struct
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -232,8 +233,12 @@ def test_migration_round_trip_on_disposable_database():
 LIVE = "/api/mobile/agro/ao-vivo"
 
 
-def send_live(client, session, action, body=b"", content_type="image/jpeg"):
+def send_live(client, session, action, body=b"", content_type="image/jpeg", *, version=None, seq=None):
     headers = {"X-Live-Action": action, "X-Live-Session": session}
+    if version is not None:
+        headers["X-Live-Version"] = str(version)
+    if seq is not None:
+        headers["X-Live-Seq"] = str(seq)
     return client.post(LIVE, headers=headers, data=body, content_type=content_type if body else "application/octet-stream")
 
 
@@ -346,19 +351,27 @@ def test_live_shared_between_processes_and_cleanup(app, tmp_path, monkeypatch):
     monkeypatch.setattr(ao_vivo, "monotonic", lambda: now)
     store = ao_vivo.LivePreview(tmp_path)
     with app.test_request_context():
-        assert store.watch(device).status_code == 204
+        initial = store.watch(device)
+        assert initial.status_code == 204
         assert store.publish(device, session, "open", b"")
     script = """
 import sys
+from flask import Flask
 from app.modules.agro import ao_vivo
 ao_vivo.monotonic = lambda: 100
 worker = ao_vivo.LivePreview(sys.argv[1])
-assert worker.publish(sys.argv[2], sys.argv[3], 'frame', sys.stdin.buffer.read())
+assert worker.publish(sys.argv[2], sys.argv[3], 'frame', sys.stdin.buffer.read(), 4)
+with Flask('test').test_request_context():
+    print(worker.watch(sys.argv[2]).headers['X-Live-Revision'])
 """
-    subprocess.run([sys.executable, "-B", "-c", script, str(tmp_path), device, session],
-                   input=frame(), check=True, timeout=15)
+    child = subprocess.run([sys.executable, "-B", "-c", script, str(tmp_path), device, session],
+                           input=frame(), stdout=subprocess.PIPE, check=True, timeout=15)
+    assert store.publish(device, session, "frame", frame((320, 180)), 3)
     with app.test_request_context():
-        assert store.watch(device).data == frame()
+        latest = store.watch(device)
+        assert latest.data == frame()
+        revision = int(child.stdout.splitlines()[-1])
+        assert int(initial.headers["X-Live-Revision"]) < revision < int(latest.headers["X-Live-Revision"])
     now += 5
     store.sweep()
     assert frame() not in (tmp_path / device).read_bytes()
@@ -463,3 +476,278 @@ def test_live_request_limits_per_controller_and_per_account(app, monkeypatch):
     now += 1
     assert web.get(watch).status_code == 204
     assert send_live(android, session, "ping").status_code == 200
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_live_sequence_negotiation_late_frames_and_ttls(app, monkeypatch, tmp_path, shared):
+    now = 100
+    monkeypatch.setattr(ao_vivo, "monotonic", lambda: now)
+    monkeypatch.setattr(mobile, "time", SimpleNamespace(time=lambda: now))
+    web, android, device = linked(app)
+    if shared:
+        app.extensions["agro_live"] = ao_vivo.LivePreview(tmp_path)
+    watch = f"{HOME}/controles/{device}/ao-vivo"
+    session = str(uuid4())
+    ready = {"assistindo": True, "sequencia": True}
+    waiting = web.get(watch)
+    assert waiting.status_code == 204 and "ETag" not in waiting.headers
+    assert send_live(android, session, "open", version=2).json == ready
+    assert send_live(android, session, "ping", version=2).json == ready
+    assert send_live(android, session, "ping").json == {"assistindo": True}
+    latest, old = frame((1280, 720)), frame((320, 180))
+    assert send_live(android, session, "frame", latest, version=2, seq=7).json == ready
+    shown = web.get(watch)
+    assert shown.status_code == 200 and shown.data == latest
+    now += 3
+    for seq in (5, 7, None):
+        assert send_live(android, session, "frame", old, version=2, seq=seq).json == ready
+    assert send_live(android, session, "frame", old).json == {"assistindo": True}
+    repeated = web.get(watch, headers={"If-None-Match": shown.headers["ETag"]})
+    assert repeated.status_code == 204 and repeated.headers["ETag"] == shown.headers["ETag"]
+    assert repeated.headers["X-Frame-Age-Ms"] == "3000"
+    unchanged = web.get(watch)
+    assert unchanged.data == latest and unchanged.headers["ETag"] == shown.headers["ETag"]
+    now += 1
+    expired = web.get(watch)
+    assert expired.status_code == 204 and "ETag" not in expired.headers
+    assert send_live(android, session, "frame", old, version=2, seq=6).json == ready
+    assert web.get(watch).status_code == 204
+    responses = (waiting, shown, repeated, unchanged, expired)
+    revisions = [int(response.headers["X-Live-Revision"]) for response in responses]
+    assert revisions == sorted(set(revisions))
+    for response in responses:
+        assert session not in str(response.headers)
+        assert response.cache_control.no_store
+    now += 7
+    assert send_live(android, session, "frame", old, version=2, seq=6).json == {
+        "assistindo": False, "sequencia": True,
+    }
+    now += 1
+    assert send_live(android, session, "ping", version=2).status_code == 409
+    new = str(uuid4())
+    assert web.get(watch).status_code == 204
+    assert send_live(android, new, "open", version=2).json == ready
+    assert send_live(android, new, "frame", old, version=2, seq=1).json == ready
+    assert send_live(android, session, "frame", latest, version=2, seq=8).status_code == 409
+    assert web.get(watch).data == old
+    assert send_live(android, new, "stop").status_code == 200
+    stopped = web.get(watch)
+    assert stopped.status_code == 204 and "ETag" not in stopped.headers
+    assert int(stopped.headers["X-Live-Revision"]) > revisions[-1]
+
+
+def test_live_sequence_input_bounds_burst_and_legacy_limits(app, monkeypatch):
+    now = 100
+    monkeypatch.setattr(ao_vivo, "monotonic", lambda: now)
+    monkeypatch.setattr(mobile, "time", SimpleNamespace(time=lambda: now))
+    web, android, device = linked(app)
+    watch = f"{HOME}/controles/{device}/ao-vivo"
+    session = str(uuid4())
+    raw = frame((720, 1280))
+    assert web.get(watch).status_code == 204
+    assert send_live(android, session, "open", version=2).json["sequencia"] is True
+    for seq in ("", -1, 0, "1.5", "2,1", 2147483648, "0x05", "9" * 1024):
+        assert send_live(android, session, "frame", raw, version=2, seq=seq).status_code == 400
+    assert send_live(android, session, "frame", raw, version=2).status_code == 413
+    assert send_live(android, session, "frame", frame((1281, 360)), version=2, seq=1).status_code == 413
+    assert send_live(android, session, "frame", b"x" * 131073, version=2, seq=1).status_code == 413
+    assert send_live(android, session, "frame", b"bad", version=2, seq=1).status_code == 400
+    now += 1
+    for seq in range(1, 17):
+        assert send_live(android, session, "frame", raw, version=2, seq=seq).status_code == 200
+    assert send_live(android, session, "frame", raw, version=2, seq=17).status_code == 429
+    assert send_live(android, session, "frame", raw, version=2, seq=16).status_code == 200
+    now += 1
+    assert send_live(android, session, "frame", raw, version=2, seq=2147483647).status_code == 200
+    assert send_live(android, session, "stop", version=2).status_code == 200
+    legacy = str(uuid4())
+    assert send_live(android, legacy, "open").json == {"assistindo": True}
+    assert send_live(android, legacy, "frame", frame()).json == {"assistindo": True}
+    assert web.get(watch).data == frame()
+
+
+def test_live_concurrent_publishers_keep_highest_sequence(app, tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    stores = [ao_vivo.LivePreview(tmp_path) for _ in range(2)]
+    session, device = str(uuid4()), str(uuid4())
+    with app.test_request_context():
+        assert stores[0].watch(device).status_code == 204
+    assert stores[0].publish(device, session, "open", b"")
+    frames = [frame((800 + n, 450)) for n in range(8)]
+    barrier = Barrier(len(frames), timeout=5)
+
+    def publish(n):
+        barrier.wait()
+        return stores[n % 2].publish(device, session, "frame", frames[n], n + 1)
+
+    with ThreadPoolExecutor(max_workers=len(frames)) as pool:
+        assert all(pool.map(publish, range(len(frames))))
+    with app.test_request_context():
+        assert stores[0].watch(device).data == frames[-1]
+
+
+AVC = {"X-Live-Video": "avc"}
+AVC_READY = {"assistindo": True, "sequencia": True, "avc": True}
+
+
+def avc_record(pts, flag=0, data=None):
+    if data is None:
+        data = b"\x00\x00\x00\x01\x65\x88" if flag else b"\x00\x00\x01\x41\x80"
+    return struct.pack("!BQI", flag, pts, len(data)) + data
+
+
+def video(client, session, seq, body, version=2):
+    return send_live(client, session, "video", body, "application/octet-stream", version=version, seq=seq)
+
+
+def packets(response):
+    assert response.status_code == 200 and response.mimetype == "application/octet-stream"
+    assert "X-Live-Stream" in response.headers and "X-Frame-Age-Ms" in response.headers
+    assert response.cache_control.no_store and "ETag" not in response.headers
+    result = []
+    offset = 0
+    while offset < len(response.data):
+        seq, size = struct.unpack_from("!II", response.data, offset)
+        offset += 8
+        result.append((seq, response.data[offset:offset + size]))
+        offset += size
+    assert offset == len(response.data)
+    return result
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_avc_bidirectional_negotiation_reorder_and_jpeg_fallback(app, monkeypatch, tmp_path, shared):
+    now = 100
+    monkeypatch.setattr(ao_vivo, "monotonic", lambda: now)
+    monkeypatch.setattr(mobile, "time", SimpleNamespace(time=lambda: now))
+    web, android, device = linked(app)
+    if shared:
+        app.extensions["agro_live"] = ao_vivo.LivePreview(tmp_path)
+    watch = f"{HOME}/controles/{device}/ao-vivo"
+    session = str(uuid4())
+    assert send_live(android, session, "open", version=2).json == {"assistindo": False, "sequencia": True}
+    assert web.get(watch, headers=AVC).status_code == 204
+    assert send_live(android, session, "open", version=2).json == AVC_READY
+    assert send_live(android, session, "ping", version=2).json == AVC_READY
+    assert send_live(android, session, "ping").json == {"assistindo": True}
+    assert send_live(android, session, "frame", frame(), seq=1, version=2).json == AVC_READY
+    assert web.get(watch, headers=AVC).data == frame()
+
+    # The first delta batch beats the keyframe to a different worker.
+    delta = avc_record(40000) + avc_record(73333)
+    key = avc_record(0, 1)
+    assert video(android, session, 3, delta).json == AVC_READY
+    waiting = web.get(watch, headers=AVC)
+    assert waiting.status_code == 204 and "ETag" not in waiting.headers
+    stream = waiting.headers["X-Live-Stream"]
+    assert stream != session and session not in str(waiting.headers)
+    if shared:
+        app.extensions["agro_live"] = ao_vivo.LivePreview(tmp_path)
+    now += 0.25
+    assert video(android, session, 2, key).json == AVC_READY
+    initial = web.get(watch, headers=AVC)
+    assert packets(initial) == [(2, key), (3, delta)]
+    assert initial.headers["X-Live-Stream"] == stream
+    assert initial.headers["X-Frame-Age-Ms"] == "250"
+    cursor = {**AVC, "X-Live-Stream": stream, "X-Live-After": "3"}
+    same = web.get(watch, headers=cursor)
+    assert same.status_code == 204 and same.headers["X-Live-Stream"] == stream
+    assert same.headers["X-Frame-Age-Ms"] == "250"
+    assert int(same.headers["X-Live-Revision"]) > int(initial.headers["X-Live-Revision"])
+
+    fourth, fifth, sixth = avc_record(110000), avc_record(143333), avc_record(180000, 1)
+    assert video(android, session, 5, fifth).json == AVC_READY
+    assert packets(web.get(watch, headers=cursor)) == [(5, fifth)]
+    assert video(android, session, 4, fourth).json == AVC_READY
+    assert video(android, session, 4, key).json == AVC_READY  # duplicate cannot replace data
+    assert packets(web.get(watch, headers=cursor)) == [(4, fourth), (5, fifth)]
+    assert video(android, session, 6, sixth).json == AVC_READY
+    assert packets(web.get(watch, headers={**cursor, "X-Live-Stream": "obsolete"})) == [(6, sixth)]
+    assert send_live(android, session, "frame", frame(), version=2, seq=5).json == AVC_READY
+    assert packets(web.get(watch, headers=AVC)) == [(6, sixth)]
+
+    now += 0.9
+    assert send_live(android, session, "frame", frame(), version=2, seq=7).json == AVC_READY
+    assert video(android, session, 6, sixth).json == AVC_READY
+    jpeg = web.get(watch, headers=AVC)
+    assert jpeg.data == frame() and "X-Live-Stream" not in jpeg.headers
+    assert video(android, session, 8, key).json == AVC_READY
+    resumed = web.get(watch, headers=cursor)
+    assert packets(resumed) == [(8, key)] and resumed.headers["X-Live-Stream"] != stream
+    plain = web.get(watch)
+    assert plain.status_code == 204 and "X-Live-Stream" not in plain.headers
+    jpeg_only = {"assistindo": True, "sequencia": True}
+    assert video(android, session, 9, delta).json == jpeg_only
+    assert send_live(android, session, "frame", frame(), version=2, seq=10).json == jpeg_only
+    assert web.get(watch).data == frame()
+    assert web.get(watch, headers=AVC).data == frame()
+    assert video(android, session, 11, key).json == AVC_READY
+    assert send_live(android, session, "stop", version=2).status_code == 200
+    stopped = web.get(watch, headers=AVC)
+    assert stopped.status_code == 204 and "X-Live-Stream" not in stopped.headers
+
+
+def test_avc_window_size_ttl_demand_revocation_and_access(app, tmp_path, monkeypatch):
+    now = 100
+    monkeypatch.setattr(ao_vivo, "monotonic", lambda: now)
+    monkeypatch.setattr(mobile, "time", SimpleNamespace(time=lambda: now))
+    web, android, device = linked(app)
+    app.extensions["agro_live"] = store = ao_vivo.LivePreview(tmp_path)
+    watch = f"{HOME}/controles/{device}/ao-vivo"
+    session = str(uuid4())
+    assert web.get(watch, headers=AVC).status_code == 204
+    assert send_live(android, session, "open", version=2).json == AVC_READY
+    payload = b"\x00\x00\x00\x01\x65" + b"x" * (192 * 1024 - 18)
+    for seq in range(1, 11):
+        assert video(android, session, seq, avc_record(seq, int(seq <= 3), payload)).json == AVC_READY
+    received = web.get(watch, headers=AVC)
+    assert [seq for seq, data in packets(received)] == list(range(3, 11))
+    assert len(received.data) == 8 * (192 * 1024 + 8)
+    assert (tmp_path / device).read_bytes().count(payload) == 8
+    assert browser(app, uid=2).get(watch, headers=AVC).status_code == 404
+    assert app.test_client().get(watch, headers=AVC).status_code == 401
+    now += 1.5
+    store.sweep()
+    assert payload not in (tmp_path / device).read_bytes()
+    assert video(android, session, 9, avc_record(9, 1)).json == AVC_READY
+    expired = web.get(watch, headers=AVC)
+    assert expired.status_code == 204 and "X-Live-Stream" not in expired.headers
+    now += 4
+    assert video(android, session, 11, avc_record(11, 1)).json == {"assistindo": False, "sequencia": True}
+    assert web.get(watch, headers=AVC).status_code == 204
+    assert video(android, session, 12, avc_record(12, 1)).json == AVC_READY
+    assert form(web, f"{HOME}/controles/{device}/revogar").status_code == 303
+    assert not (tmp_path / device).exists()
+    assert web.get(watch, headers=AVC).status_code == 404
+    assert video(android, session, 13, avc_record(13, 1)).status_code == 401
+    with app.app_context():
+        assert not AgroRelatoIA.query.count()
+
+
+def test_avc_record_and_envelope_validation(app):
+    web, android, device = linked(app)
+    session = str(uuid4())
+    watch = f"{HOME}/controles/{device}/ao-vivo"
+    assert web.get(watch, headers=AVC).status_code == 204
+    assert send_live(android, session, "open", version=2).json == AVC_READY
+    valid = avc_record(0, 1)
+    assert video(android, session, 1, valid, version=None).status_code == 400
+    assert video(android, session, None, valid).status_code == 400
+    assert video(android, session, 0, valid).status_code == 400
+    assert send_live(android, session, "video", valid, version=2, seq=1).status_code == 415
+    assert video(android, session, 1, b"x" * 196609).status_code == 413
+    invalid = [
+        b"", b"bad", valid[:-1], valid + b"x", avc_record(0, 2), avc_record(2**53),
+        avc_record(1) + avc_record(1), avc_record(2) + avc_record(1), avc_record(0, 1, b""),
+        avc_record(0, 1, b"bad-prefix"), avc_record(0, 1, b"\x00\x00\x01"),
+        avc_record(0, 1, b"\x00\x00\x01\xff"), b"".join(avc_record(i) for i in range(11)),
+    ]
+    for data in invalid:
+        assert video(android, session, 1, data).status_code == 400
+    assert web.get(watch, headers=AVC).status_code == 204
+    batch = valid + b"".join(avc_record(i * 33333) for i in range(1, 10))
+    assert video(android, session, 1, batch).json == AVC_READY
+    assert packets(web.get(watch, headers=AVC)) == [(1, batch)]
+    assert web.get(watch, headers={**AVC, "X-Live-After": "-1"}).status_code == 400

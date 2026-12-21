@@ -28,6 +28,7 @@
   function measureFps() {
     const now = performance.now();
     if (!fpsTimer) {
+      fps.textContent = screen.width + ' × ' + screen.height;
       const start = now;
       fpsTimer = setInterval(() => {
         const end = performance.now();
@@ -35,7 +36,8 @@
         if (end - from < 1000) return;
         while (paints.length && paints[0] <= from) paints.shift();
         const rate = 1000 * paints.length / (end - from);
-        fps.textContent = rate.toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' fps';
+        fps.textContent = screen.width + ' × ' + screen.height + ' · '
+          + rate.toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' fps';
       }, 500);
     }
     paints.push(now);
@@ -57,11 +59,21 @@
     }
   }
 
+  function cancelFrames(current, keep) {
+    clearTimeout(current.poll);
+    for (const [request, timeout] of current.requests) {
+      if (request === keep) continue;
+      clearTimeout(timeout);
+      request.abort();
+      current.requests.delete(request);
+    }
+  }
+
   function stopLive() {
     if (!session) return;
-    clearTimeout(session.poll);
+    cancelFrames(session);
     clearTimeout(session.expiry);
-    session.request?.abort();
+    session.video?.close();
     session = null;
     if (document.fullscreenElement === viewer) document.exitFullscreen().catch(() => {});
     liveStatus('');
@@ -69,84 +81,225 @@
     watch.hidden = false;
   }
 
-  // Aim just after the next publication. Limit fast senders and back off on stale frames.
+  // Leave a small margin for jitter while polling less often for slow or stalled senders.
   function frameCadence(response, age) {
     if (!(age >= 0 && age < 4000)) return 1000;
     const hint = Number(response.headers.get('X-Frame-Interval-Ms'));
-    const interval = hint >= 80 && hint <= 400 ? hint : 100;
-    if (age > interval + 100) return Math.min(800, Math.round(age / 2));
-    return Math.max(85, interval - age + 15);
+    const interval = hint >= 60 && hint <= 400 ? hint : 84;
+    if (age > interval + 100) return Math.min(800, Math.max(interval, age / 2));
+    return Math.max(70, Math.round(interval * .88));
   }
 
-  // One request at a time. Never paint a delayed response from a previous session.
+  // Start times stay spaced even when several requests finish at once. Overlap
+  // only when a fresh image and a server ordering guarantee are both available.
+  function scheduleFrame(current) {
+    if (current !== session || document.hidden) return;
+    clearTimeout(current.poll);
+    // A slow JPEG download must get a chance to finish before requesting
+    // more frames. Already queued replies may still supersede it.
+    if (current.decoding.has(current.target)) return;
+    const parallel = current.revision !== null && !screen.hidden && current.cadence < 500;
+    const limit = current.video ? current.videoRequests : (parallel ? 4 : 1);
+    if (current.requests.size >= limit) return;
+    const due = current.sent + current.cadence;
+    const delay = Math.max(due, current.retryAt) - performance.now();
+    current.poll = setTimeout(() => nextFrame(current), Math.max(0, Math.ceil(delay)));
+  }
+
+  function loseSignal(current) {
+    if (current !== session) return;
+    clearTimeout(current.expiry);
+    current.video?.close();
+    current.video = null;
+    current.target = null;
+    current.cadence = 1000;
+    liveStatus('perdido');
+    scheduleFrame(current);
+  }
+
+  // Monotonic timestamps are comparable only within the same server boot.
+  // Discard every request from the old clock before learning a fresh baseline.
+  function expireLive(current) {
+    if (current !== session) return;
+    cancelFrames(current);
+    current.decoding.clear();
+    current.revision = current.etag = null;
+    loseSignal(current);
+  }
+
+  function paint(image) {
+    const width = image.displayWidth || image.width;
+    const height = image.displayHeight || image.height;
+    if (screen.width !== width) screen.width = width;
+    if (screen.height !== height) screen.height = height;
+    screen.getContext('2d').drawImage(image, 0, 0);
+    measureFps();
+    liveStatus('ativo');
+  }
+
+  function requestHeaders(current) {
+    const headers = current.etag ? { 'If-None-Match': current.etag } : {};
+    if (current.avc) headers['X-Live-Video'] = 'avc';
+    if (current.video && current.video.after !== null) {
+      headers['X-Live-Stream'] = current.video.stream;
+      headers['X-Live-After'] = String(current.video.after);
+    }
+    return headers;
+  }
+
+  function fallbackToJpeg(current) {
+    if (current !== session || !current.avc) return;
+    current.avc = false;
+    cancelFrames(current);
+    loseSignal(current);
+    current.cadence = 100;
+    scheduleFrame(current);
+  }
+
+  async function receiveVideo(current, stream, response, sent, age, request) {
+    if (!current.avc) return;
+    const rtt = performance.now() - sent;
+    if (current.video?.stream !== stream) {
+      cancelFrames(current, request);
+      if (current.video || !screen.hidden) loseSignal(current);
+      current.etag = current.target = null;
+      const player = new window.AgroLiveVideo(stream, image => {
+        if (current === session && current.video === player && !document.hidden) paint(image);
+      }, () => {
+        if (current.video === player) fallbackToJpeg(current);
+      });
+      current.video = player;
+      current.expiry = setTimeout(() => expireLive(current), 4000);
+    }
+    current.videoRequests = current.revision !== null && rtt >= 250 && age < 500 ? 2 : 1;
+    current.cadence = age > 500 ? 450 : Math.min(300, Math.max(150, Math.round(rtt * .55)));
+    if (response.status === 204) return;
+    const player = current.video;
+    try {
+      const limit = 8 * (192 * 1024 + 8);
+      if (response.headers.get('Content-Type') !== 'application/octet-stream'
+          || Number(response.headers.get('Content-Length')) > limit) throw new Error();
+      const buffer = await response.arrayBuffer();
+      if (request.signal.aborted || current !== session || current.video !== player || document.hidden) return;
+      const remaining = 4000 - age - (performance.now() - sent);
+      if (remaining > 0 && player.push(buffer)) {
+        clearTimeout(current.expiry);
+        current.expiry = setTimeout(() => expireLive(current), remaining);
+      }
+    } catch {
+      if (!request.signal.aborted && current.video === player) fallbackToJpeg(current);
+    }
+  }
+
   async function nextFrame(current) {
     if (current !== session || document.hidden) return;
-    const request = current.request = new AbortController();
+    const request = new AbortController();
     const timeout = setTimeout(() => request.abort(), 3800);
-    const sent = performance.now();
-    let cadence = 1000;
+    current.requests.set(request, timeout);
+    const sent = current.sent = performance.now();
+    // The first IDR can arrive just after the viewer handshake. Check for
+    // it promptly, then return to a slow idle poll if the pilot stays offline.
+    if (screen.hidden && !current.video) current.cadence = current.avc && sent < current.warmUntil ? 180 : 1000;
+    scheduleFrame(current);
+    let decoding;
     try {
       const response = await fetch(current.url, {
-        headers: current.etag ? { 'If-None-Match': current.etag } : {},
+        headers: requestHeaders(current),
         credentials: 'same-origin', cache: 'no-store', redirect: 'manual', signal: request.signal
       });
-      if (current !== session) return;
+      if (current !== session || request.signal.aborted) return;
       if ([401, 403].includes(response.status) || response.type === 'opaqueredirect') return loseAccess();
       if (response.status === 404) {
         stopLive();
         signal.textContent = 'Drone indisponível.';
         return update();
       }
-      const tag = response.headers.get('ETag');
-      const age = Number(response.headers.get('X-Frame-Age-Ms') ?? NaN);
-      if (response.status === 204) {
-        if (!tag && !screen.hidden) {
-          clearTimeout(current.expiry);
-          liveStatus('perdido');
-        }
-        if (tag) cadence = frameCadence(response, age);
+      if (response.status === 429) {
+        // A successful response already in transit must not cancel this cooldown.
+        current.retryAt = performance.now() + 1000;
         return;
       }
-      if (response.status !== 200 || response.headers.get('Content-Type') !== 'image/jpeg'
-          || !tag || !(age >= 0 && age < 4000)) throw new Error();
-      cadence = frameCadence(response, age);
-      if (tag === current.etag) return;
+      if (response.status !== 200 && response.status !== 204) throw new Error();
+      // The server assigns nanosecond revisions under its shared lock. Request
+      // order and the opaque JPEG ETags cannot order replies across workers.
+      const raw = response.headers.get('X-Live-Revision');
+      const revision = /^\d{1,20}$/.test(raw) ? BigInt(raw) : null;
+      if (current.revision !== null) {
+        if (revision === null) return expireLive(current);
+        if (revision <= current.revision) {
+          // Waiting for the pilot has no active image expiry timer.
+          if (performance.now() - current.revisedAt >= 4000) return expireLive(current);
+          return request.abort();
+        }
+      }
+      current.revision = revision;
+      current.revisedAt = performance.now();
+      const tag = response.headers.get('ETag');
+      const age = Number(response.headers.get('X-Frame-Age-Ms') ?? NaN);
+      const stream = response.headers.get('X-Live-Stream');
+      if (stream && current.avc) {
+        await receiveVideo(current, stream, response, sent, age, request);
+        return;
+      }
+      if (current.video) {
+        cancelFrames(current, request);
+        loseSignal(current);
+      }
+      if (response.status === 204 && !tag) {
+        if (!screen.hidden) loseSignal(current);
+        return;
+      }
+      if (!tag || !(age >= 0 && age < 4000)) throw new Error();
+      current.cadence = frameCadence(response, age);
+      current.target = tag;
+      if (response.status === 204) return;
+      if (response.headers.get('Content-Type') !== 'image/jpeg') throw new Error();
+      if (tag === current.etag || current.decoding.has(tag)) return request.abort();
+      decoding = tag;
+      current.decoding.set(tag, request);
+      clearTimeout(current.poll);
       const frame = await createImageBitmap(await response.blob());
       try {
         const remaining = 4000 - age - (performance.now() - sent);
-        if (current !== session || document.hidden || remaining <= 0) return;
-        if (screen.width !== frame.width) screen.width = frame.width;
-        if (screen.height !== frame.height) screen.height = frame.height;
-        screen.getContext('2d').drawImage(frame, 0, 0);
-        measureFps();
+        if (current !== session || document.hidden || request.signal.aborted || remaining <= 0
+            || tag !== current.target || tag === current.etag) return;
+        paint(frame);
         current.etag = tag;
-        liveStatus('ativo');
         clearTimeout(current.expiry);
-        current.expiry = setTimeout(() => liveStatus('perdido'), remaining);
+        current.expiry = setTimeout(() => expireLive(current), remaining);
       } finally {
         frame.close();
       }
     } catch {
-      cadence = 1000;
-      if (current === session && screen.hidden) liveStatus('perdido');
+      if (current === session && current.requests.has(request)) {
+        current.cadence = 1000;
+        if (screen.hidden) liveStatus('perdido');
+      }
     } finally {
       clearTimeout(timeout);
-      if (current === session) {
-        const elapsed = performance.now() - sent;
-        const delay = screen.hidden ? 1000 : Math.max(0, cadence - elapsed);
-        current.poll = setTimeout(() => nextFrame(current), delay);
-      }
+      current.requests.delete(request);
+      if (decoding && current.decoding.get(decoding) === request) current.decoding.delete(decoding);
+      scheduleFrame(current);
     }
   }
 
   watch.addEventListener('click', () => {
     if (!drone.value || stopped || session || document.hidden) return;
     document.getElementById('ri-live-nome').textContent = drone.selectedOptions[0].textContent;
-    session = { url: drone.value };
+    session = {
+      url: drone.value, requests: new Map(), decoding: new Map(),
+      revision: null, cadence: 1000, retryAt: 0, warmUntil: performance.now() + 4000,
+    };
     watch.hidden = true;
     viewer.hidden = false;
     liveStatus('espera');
-    nextFrame(session);
+    const current = session;
+    if (window.AgroLiveVideo) {
+      window.AgroLiveVideo.supported().then(supported => {
+        current.avc = supported;
+        nextFrame(current);
+      });
+    } else nextFrame(current);
   });
   document.getElementById('ri-parar').addEventListener('click', stopLive);
   drone.addEventListener('change', stopLive);
@@ -211,6 +364,7 @@
   });
   confirmation.addEventListener('close', () => { pendingForm = null; });
   proceed.addEventListener('click', () => {
+    if (pendingForm?.dataset.confirmar === 'revogar') stopLive();
     pendingForm?.requestSubmit();
     confirmation.close();
   });

@@ -76,15 +76,25 @@ class ReportGateway {
     }
 
     Response post(String base,String path,String token,byte[] bytes) throws IOException,JSONException {
-        return request(base,path,token,bytes,null,null);
+        return request(base,path,token,bytes,null,null,0);
     }
 
     Response live(ReportQueue.Device device,String session,String action,byte[] bytes)
             throws IOException,JSONException {
-        return request(device.base,"/api/mobile/agro/ao-vivo",device.token,bytes,session,action);
+        return request(device.base,"/api/mobile/agro/ao-vivo",device.token,bytes,session,action,0);
     }
 
-    private Response request(String base,String path,String token,byte[] bytes,String session,String action)
+    Response frame(ReportQueue.Device device,String session,int sequence,byte[] bytes)
+            throws IOException,JSONException {
+        return request(device.base,"/api/mobile/agro/ao-vivo",device.token,bytes,session,"frame",sequence);
+    }
+
+    Response video(ReportQueue.Device device,String session,int sequence,byte[] bytes)
+            throws IOException,JSONException {
+        return request(device.base,"/api/mobile/agro/ao-vivo",device.token,bytes,session,"video",sequence);
+    }
+
+    private Response request(String base,String path,String token,byte[] bytes,String session,String action,int sequence)
             throws IOException,JSONException {
         if(base.isEmpty() || !base.equals(origin(base))) throw new IOException();
         HttpsURLConnection http=(HttpsURLConnection)new URL(base+path).openConnection();
@@ -97,6 +107,8 @@ class ReportGateway {
             http.setRequestMethod("POST");
             if(session==null) http.setRequestProperty("Content-Type","application/json");
             else {
+                http.setRequestProperty("X-Live-Version","2");
+                if(sequence>0) http.setRequestProperty("X-Live-Seq",Integer.toString(sequence));
                 http.setRequestProperty("X-Live-Session",session);
                 http.setRequestProperty("X-Live-Action",action);
                 http.setRequestProperty("Cache-Control","no-store");

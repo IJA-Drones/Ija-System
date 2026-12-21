@@ -10,6 +10,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
@@ -37,7 +38,30 @@ public class AgroLiveTest {
         final List<String> sessions=new ArrayList<>(),actions=new ArrayList<>();
         final List<byte[]> data=new ArrayList<>();
         volatile int response=200;
-        volatile boolean viewer;
+        volatile boolean viewer,version2,avc;
+        final LinkedBlockingQueue<Integer> starts=new LinkedBlockingQueue<>();
+        final CountDownLatch[] gates={null,new CountDownLatch(1),new CountDownLatch(1),
+                new CountDownLatch(1),new CountDownLatch(1)};
+        final boolean[] watch={false,true,true,true,true};
+
+        @Override Response frame(ReportQueue.Device device,String session,int number,byte[] bytes)
+                throws IOException,JSONException {
+            assertTrue(version2);
+            assertEquals(sessions.get(0),session);
+            assertTrue(bytes.length>0 && bytes.length<=ReportGateway.MAX_BYTES);
+            starts.add(number);
+            try {
+                if(!gates[number].await(5,TimeUnit.SECONDS)) throw new IOException();
+            } catch(InterruptedException e) {throw new IOException(e);}
+            return new Response(response,new JSONObject().put("assistindo",watch[number]).put("sequencia",true)
+                    .put("avc",avc));
+        }
+
+        @Override Response video(ReportQueue.Device device,String session,int number,byte[] bytes)
+                throws IOException,JSONException {
+            assertTrue(avc);
+            return frame(device,session,number,bytes);
+        }
         CountDownLatch block,started=new CountDownLatch(1);
 
         @Override Response live(ReportQueue.Device device,String session,String action,byte[] bytes)
@@ -52,7 +76,10 @@ public class AgroLiveTest {
                 catch(InterruptedException error) {throw new IOException();}
             }
             if(response==0) throw new IOException();
-            return new Response(response,new JSONObject().put("assistindo",viewer));
+            JSONObject ack=new JSONObject().put("assistindo",viewer);
+            if(version2) ack.put("sequencia",true);
+            if(avc) ack.put("avc",true);
+            return new Response(response,ack);
         }
     }
 
@@ -107,6 +134,7 @@ public class AgroLiveTest {
     }
     @After public void release() throws Exception {
         if(fake.block!=null) fake.block.countDown();
+        for(int i=1;i<fake.gates.length;i++) fake.gates[i].countDown();
         if(live!=null) live.close();
         if(network!=null) assertTrue(network.awaitTermination(5,TimeUnit.SECONDS));
         ReflectionHelpers.setStaticField(ReportSync.class,"current",null);
@@ -117,43 +145,208 @@ public class AgroLiveTest {
         queue.close();
     }
 
-    @Test public void pacingIsBoundedAndDoesNotAddTheRoundTripToEachFrame() {
+    @Test public void chargeEachFrameBeforeItsReplyAndDoNotPunishLatencyAlone() {
         LivePace only=new LivePace(false),withAi=new LivePace(true);
         for(LivePace pace:new LivePace[]{only,withAi}) {
+            pace.negotiate(true);
             for(int i=0;i<100;i++) {
-                long at=i*(pace==only?100:125);
+                long at=i*(pace==only?84:100);
                 assertEquals(0,pace.waitMs(at));
-                pace.delivered(at,4,75,20000);
-                assertEquals(pace==only?25:50,pace.waitMs(at+75));
+                pace.sent(at,50000);
+                assertEquals(pace==only?9:25,pace.waitMs(at+75));
+                pace.delivered(960,4,320,50000);
+                assertEquals(960,pace.edge());
             }
-            pace.delivered(13000,4,70,128*1024);
-            assertEquals(500,pace.waitMs(13000));
+            pace.sent(13000,128*1024);
+            assertEquals(200,pace.waitMs(13000));
         }
-        assertEquals(52,only.quality());
-        assertEquals(58,withAi.quality());
     }
 
-    @Test public void backsOffOnSlowNetworkOrEncodingAndRecoversGradually() {
+    @Test public void backsOffForBandwidthLoadOrHeatAndRecoversGradually() {
         LivePace pace=new LivePace(false);
-        for(int i=0;i<3;i++) pace.delivered(i*200,4,182,20000);
-        assertEquals(200,pace.interval());
-        assertEquals(544,pace.edge());
-        for(int i=0;i<3;i++) pace.delivered(750+i*225,39,78,12000);
-        assertEquals(334,pace.interval());
+        pace.negotiate(true);
+        for(int i=0;i<3;i++) pace.delivered(960,4,100,90000);
+        assertEquals(800,pace.edge());
+        pace.delivered(960,99,960,90000);
+        assertEquals(800,pace.edge()); // late report from the previous profile
+        for(int i=0;i<3;i++) pace.delivered(800,28,78,12000);
+        assertEquals(640,pace.edge());
+        for(int i=0;i<3;i++) pace.delivered(640,3,845,10000);
         assertEquals(480,pace.edge());
-        for(int i=0;i<14;i++) pace.delivered(1500+340*i,3,55,10000);
+        for(int i=0;i<17;i++) pace.delivered(480,3,55,10000);
         assertEquals(334,pace.interval());
-        pace.delivered(6300,3,55,10000);
-        assertEquals(200,pace.interval());
-        for(int i=0;i<15;i++) pace.delivered(6500+i*200,3,55,10000);
-        assertEquals(100,pace.interval());
+        pace.delivered(480,3,55,10000);
+        assertEquals(167,pace.interval());
         pace.limit(true,false);
-        for(int i=0;i<45;i++) pace.delivered(10000+i*200,3,50,10000);
-        assertEquals(200,pace.interval());
+        for(int i=0;i<45;i++) pace.delivered(640,3,50,10000);
+        assertEquals(640,pace.edge());
         pace.limit(false,true);
-        assertEquals(334,pace.interval());
+        assertEquals(480,pace.edge());
         pace.limit(false,false);
-        assertEquals(334,pace.interval());
+        for(int i=0;i<72;i++) pace.delivered(pace.edge(),3,50,10000);
+        assertEquals(1280,pace.edge());
+        assertEquals(70,pace.quality());
+    }
+
+    @Test public void highResolutionRequiresNegotiationAndHeadroom() {
+        for(boolean ai:new boolean[]{false,true}) {
+            LivePace pace=new LivePace(ai);
+            pace.negotiate(false);
+            for(int i=0;i<100;i++) pace.delivered(pace.edge(),1,45,11000);
+            assertEquals(800,pace.edge());
+            pace.negotiate(true);
+            for(int i=0;i<100;i++) pace.delivered(pace.edge(),1,45,11000);
+            assertEquals(ai?960:1280,pace.edge());
+        }
+    }
+
+    private void sendBlocked(int seq) throws Exception {
+        if(seq>1) advance(84);
+        assertTrue(submit(sample()));
+        assertEquals(Integer.valueOf(seq),fake.starts.poll(4,TimeUnit.SECONDS));
+    }
+
+    private void startVideo() throws Exception {
+        fake.version2=fake.avc=true;
+        open(true);
+        assertTrue(live.beginVideo());
+        assertFalse(live.beginVideo());
+        assertFalse(live.ready());
+        assertFalse(live.offerVideo(new byte[0]));
+        assertFalse(live.offerVideo(new byte[192*1024+1]));
+    }
+
+    private void sendVideo(int seq) throws Exception {
+        assertTrue(live.offerVideo(new byte[]{1,2,3}));
+        assertEquals(Integer.valueOf(seq),fake.starts.poll(4,TimeUnit.SECONDS));
+    }
+
+    @Test public void avcRequiresNegotiationAndPowerHeadroom() throws Exception {
+        fake.version2=true;
+        open(true);
+        assertFalse(live.beginVideo());
+        assertTrue(live.ready());
+        fake.avc=true;
+        cycle();
+        for(int i=0;i<400 && !live.wantsVideo();i++) Thread.sleep(5);
+        assertTrue(live.beginVideo());
+        live.limit(false,true);
+        assertFalse(live.offerVideo(new byte[]{1}));
+        live.endVideo(false);
+        assertTrue(live.ready());
+        live.limit(true,false);
+        assertFalse(live.beginVideo());
+        live.limit(false,false);
+        assertTrue(live.beginVideo());
+        advance(4001);
+        assertFalse(live.wantsVideo());
+        assertFalse(live.offerVideo(new byte[]{1}));
+    }
+
+    @Test public void videoRespectsBoundedWindowAndLossOfViewer() throws Exception {
+        startVideo();
+        fake.watch[4]=false;
+        for(int i=1;i<=4;i++) sendVideo(i);
+        for(int i=0;i<3;i++) assertFalse(live.offerVideo(new byte[]{1}));
+        assertTrue(live.congested());
+        for(int i=4;i>=1;i--) {
+            releaseReply(i,i-1);
+            assertFalse(live.wantsVideo());
+        }
+        live.endVideo(false);
+        assertFalse(live.ready());
+        assertEquals(0,queue.size());
+    }
+
+    @Test public void unsupportedVideoFallsBackToJpegWithoutAnotherVideoAttempt() throws Exception {
+        startVideo();
+        sendVideo(1);
+        fake.response=415;
+        releaseReply(1,0);
+        live.endVideo(false);
+        fake.response=200;
+        cycle();
+        for(int i=0;i<400 && !live.ready();i++) Thread.sleep(5);
+        assertFalse(live.beginVideo());
+        assertTrue(live.ready());
+        sendBlocked(2);
+        releaseReply(2,0);
+        assertFalse(live.beginVideo());
+    }
+
+    @Test public void revocationOfVideoClearsBindingAndDisablesAllFrames() throws Exception {
+        startVideo();
+        sendVideo(1);
+        fake.response=403;
+        releaseReply(1,0);
+        assertTrue(network.awaitTermination(5,TimeUnit.SECONDS));
+        flush(disk);
+        assertNull(ReportSync.linkedDevice());
+        assertFalse(live.wantsVideo());
+        assertFalse(live.offerVideo(new byte[]{1}));
+        assertFalse(live.ready());
+        assertEquals(0,queue.size());
+    }
+
+    private void releaseReply(int seq,int remaining) throws Exception {
+        fake.gates[seq].countDown();
+        for(int i=0;i<400;i++) {
+            synchronized(live) {
+                if((int)ReflectionHelpers.getField(live,"inFlight")==remaining) return;
+            }
+            Thread.sleep(5);
+        }
+        fail("Reply not consumed");
+    }
+
+    @Test public void fourOverlappingUploadsCannotQueueImagesOrReverseViewerLoss() throws Exception {
+        fake.version2=true;
+        open(true);
+        assertEquals(960,live.edge());
+        fake.watch[4]=false;
+        for(int number=1;number<=4;number++) sendBlocked(number);
+        advance(200);
+        assertFalse(live.ready());
+        Bitmap dropped=sample();
+        assertFalse(submit(dropped));
+        assertTrue(dropped.isRecycled());
+        for(int number=4;number>=1;number--) {
+            releaseReply(number,number-1);
+            assertFalse(live.ready());
+        }
+        assertEquals(0,queue.size());
+        live.close();
+        assertTrue(network.awaitTermination(5,TimeUnit.SECONDS));
+        assertEquals(Arrays.asList("open","stop"),fake.actions);
+    }
+
+    @Test public void closeDuringParallelUploadsDrainsBeforeStop() throws Exception {
+        fake.version2=true;
+        open(true);
+        sendBlocked(1);
+        sendBlocked(2);
+        live.close();
+        releaseReply(2,1);
+        assertEquals(Arrays.asList("open"),fake.actions);
+        assertFalse(live.ready());
+        releaseReply(1,0);
+        assertTrue(network.awaitTermination(5,TimeUnit.SECONDS));
+        assertEquals(Arrays.asList("open","stop"),fake.actions);
+        assertEquals(fake.sessions.get(0),fake.sessions.get(1));
+    }
+
+    @Test public void evenAnEarlierUnauthorizedReplyEndsParallelCapture() throws Exception {
+        fake.version2=true;
+        open(true);
+        sendBlocked(1);
+        sendBlocked(2);
+        releaseReply(2,1);
+        fake.response=403;
+        releaseReply(1,0);
+        assertTrue(network.awaitTermination(5,TimeUnit.SECONDS));
+        flush(disk);
+        assertNull(ReportSync.linkedDevice());
+        assertFalse(live.ready());
     }
 
     @Test public void staleFrameIsDiscardedBeforePosting() throws Exception {
@@ -185,7 +378,7 @@ public class AgroLiveTest {
         assertEquals(Arrays.asList("Agro · aguardando","Agro · ao vivo","Agro · aguardando"),status);
     }
 
-    @Test public void sendsOnlyOneJpegAtATimeHonorsIntervalAndNeverPersistsFrames() throws Exception {
+    @Test public void legacyServerGetsOneJpegAtATimeWithoutPersistence() throws Exception {
         open(true);
         fake.block=new CountDownLatch(1);
         Bitmap image=sample();

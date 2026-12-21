@@ -1,4 +1,4 @@
-# IJA Drones para controles DJI · 0.9.29
+# IJA Drones para controles DJI · 0.9.30
 
 ## Relatos da IA no Agro
 
@@ -26,9 +26,15 @@ Com o vínculo pronto, toque em **Ao vivo** no controle. A opção inicial é se
 2. Na conta do Agro que vinculou o drone, entre em **Operacional → Relatos da IA → Tela do controle**, escolha o drone e toque em **Assistir ao vivo**. Há opção de tela cheia. O navegador não consegue iniciar a captura no equipamento.
 3. Para sair do visor, toque em **Parar**. Ocultar a aba também fecha o visor. Enquanto a autorização do piloto estiver ativa, a mesma conta pode voltar a assistir. Para encerrar a autorização, volte ao IJA Drones ou toque na notificação de captura. Com IA ativa, a ação **Parar transmissão** da notificação, se disponível, mantém a análise local.
 
-A transmissão é uma prévia da tela compartilhada, sem áudio ou gravação de vídeo. O visor mostra a taxa de quadros realmente exibidos nos últimos três segundos. Em **Só transmitir**, a meta máxima é de 10 quadros por segundo. Em **IA + transmissão**, a meta é de até 8. O controle pode enviar imagens da tela entre as análises sem aumentar a frequência dos detectores. A imagem enviada tem até 640 pixels no lado maior. A resolução da IA e dos recortes de relatos permanece a mesma.
+O visor mostra a resolução e a taxa de quadros desenhados nos últimos três segundos. A imagem tem atraso e serve para acompanhamento. Use o controle para pilotar. A tela é compartilhada sem áudio ou gravação de vídeo.
 
-Ao detectar demora na conexão ou na preparação dos JPEGs, o controle reduz a prévia para até 5 quadros por segundo com 544 pixels e depois para cerca de 3 com 480 pixels. Com economia de bateria ou aquecimento sinalizado pelo Android, a prévia também reduz o ritmo. A recuperação é gradual. O controle reutiliza a memória de imagem e ajusta o intervalo ao tamanho do último JPEG, com orçamento de 256 KiB/s para os quadros, além do tráfego do protocolo. A velocidade observada depende da câmera, do processamento e da rede. Use para acompanhamento, pois há atraso. As caixas são desenhadas em uma cópia do quadro analisado, mesmo se as sobreposições do sistema não aparecerem na captura. Os quadros intermediários podem aparecer sem marcações. Se uma detecção chegar depois de uma imagem mais recente, a prévia descarta a marcação atrasada. Uma tela estática também pode deixar de produzir novos quadros.
+No [Mavic 3M Multispectral](https://ag.dji.com/pt-br/mavic-3-m/specs), a DJI especifica 1080p a 30 fps para a imagem da câmera no controle. A tela do controle atualiza a 60 fps. Para acompanhar o voo, deixe **Até 60 fps na tela** desmarcado. O app usa H.264 por hardware quando o Android 10 ou posterior e o navegador com WebCodecs aceitam o formato. Em **Só transmitir**, o alvo é 1280 × 720 numa tela 16∶9. O codificador tenta 36 fps para dar margem à captura e depois 30 fps, com cerca de 2,4 a 2,9 Mb/s em 720p.
+
+A opção **Até 60 fps na tela** vale só para a sessão atual em **Só transmitir**. Pode deixar movimentos dos menus mais fluidos, com consumo de vídeo de até 4,8 Mb/s em 720p. Se o controle ou a rede não acompanharem, o app tenta uma taxa menor. A taxa efetiva depende dos quadros que o Android entrega e das condições da rede e do navegador. A transmissão preserva os horários de apresentação dos quadros e não interpola imagens.
+
+Em **IA + transmissão**, a captura usa pelo menos 960 × 540 quando a tela 16∶9 comporta essa resolução. A resolução e o ritmo dos detectores permanecem independentes da taxa de vídeo. No H.264, as marcações dependem da captura da sobreposição do Android. Se a sobreposição estiver indisponível, a prévia em JPEG desenha as marcações sobre o quadro analisado. Quadros intermediários podem aparecer sem marcações.
+
+Quando há incompatibilidade, aquecimento ou economia de bateria, a prévia usa JPEG adaptativo de 480 a 1280 pixels no lado maior, com orçamento de 640 KiB/s de imagens. O limite é de cerca de 12 fps sem IA ou 10 com IA. O controle mantém até quatro envios em andamento com o servidor atualizado. Em versões antigas do servidor, os JPEGs são enviados um de cada vez.
 
 O controle verifica periodicamente se há espectador. A demanda expira após quatro segundos sem consulta. O visor retira imagens sem atualização após quatro segundos e tenta retomar enquanto a aba estiver ativa. Se a conexão cair, os quadros do ao vivo são descartados. Apenas os relatos usam a fila offline.
 
@@ -48,11 +54,11 @@ No Android 6 ou posterior, a fila e a credencial usam uma chave do Android Keyst
 
 Publique a versão correspondente do IJA-System com HTTPS e migração Alembic `9b24f7d6a10c`. O `Procfile` já executa `flask --app app:create_app db upgrade` na inicialização. Confira o endereço público em `PUBLIC_BASE_URL`, as permissões de **Relatos da IA** em Agro (consulta para assistir e edição para vincular ou enviar) e o agendador de limpeza. Cada conta acessa somente os drones que vinculou e os relatos desses vínculos.
 
-A prévia utiliza o último JPEG em memória e descarta quadros vencidos. Direcione o controle e o navegador à mesma instância do servidor. Em Linux, use o `gunicorn.conf.py` do projeto com `/dev/shm` disponível em memória e gravável para compartilhar quadros entre os processos do mesmo servidor. Em desenvolvimento sem essa área compartilhada, execute em um único processo. A prévia não compartilha estado entre réplicas independentes.
+A prévia mantém em memória o último JPEG ou até oito lotes H.264 de 192 KiB cada por controle. Lotes com mais de 1,5 segundo expiram. A atualização de vídeo da versão 0.9.30 não exige uma nova migração. Direcione o controle e o navegador à mesma instância do servidor. Em Linux, use o `gunicorn.conf.py` do projeto com `/dev/shm` disponível em memória e gravável para compartilhar quadros entre os processos do mesmo servidor. Em desenvolvimento sem essa área compartilhada, execute em um único processo. A prévia não compartilha estado entre réplicas independentes.
 
 ## Rostos · teste com foto de referência
 
-Use o **IJA-Drones-0.9.29.apk** em área controlada, com participantes que autorizaram o teste. A referência vale para uma busca e fica apenas em memória. A comparação funciona offline.
+Use o **IJA-Drones-0.9.30.apk** em área controlada, com participantes que autorizaram o teste. A referência vale para uma busca e fica apenas em memória. A comparação funciona offline.
 
 1. Selecione **Rostos** (ou **Mais → Rostos**) e toque em **Buscar por foto → Escolher foto**. Use uma foto frontal nítida e bem iluminada de um único participante. O seletor aceita imagens locais de até 16 MiB. Em Android 5 e 6, use um arquivo já salvo na orientação correta.
 2. Escolha **Abrir vídeo** ou **Ao vivo**. Se abrir a fonte antes de escolher a foto, o app também oferece **Só detectar**. Na captura ao vivo, autorize as marcações, compartilhe a tela e depois escolha **Abrir DJI Pilot 2**. A análise ao vivo continua sem limite de tempo. Para parar, volte ao IJA Drones, toque na notificação ou encerre o compartilhamento.

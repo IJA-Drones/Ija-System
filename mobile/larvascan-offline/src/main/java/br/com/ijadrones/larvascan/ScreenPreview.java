@@ -31,7 +31,7 @@ final class ScreenPreview {
         else spare=image;
     }
 
-    private static Canvas scale(Bitmap source,int width,Bitmap target) {
+    static Canvas scale(Bitmap source,int width,Bitmap target) {
         Canvas canvas=new Canvas(target);
         Rect visible=source.getWidth()==width?null:new Rect(0,0,width,source.getHeight());
         canvas.drawBitmap(source,visible,new Rect(0,0,target.getWidth(),target.getHeight()),

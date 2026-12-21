@@ -12,7 +12,7 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
-/** Optional live preview. At most one in-flight image, never persisted or retried. */
+/** Optional live preview. One encoder, bounded uploads and no queue of captured images. */
 final class AgroLive implements Closeable {
     interface Status {void update(String message);}
     static final String ENDED="Agro · encerrado";
@@ -22,13 +22,15 @@ final class AgroLive implements Closeable {
     private final Status listener;
     private final ReportGateway gateway;
     private final LivePace pace;
-    private final ByteArrayOutputStream jpeg=new ByteArrayOutputStream(48*1024);
+    private final ByteArrayOutputStream jpeg=new ByteArrayOutputStream(64*1024);
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final ScheduledThreadPoolExecutor network=new ScheduledThreadPoolExecutor(1);
     private ScheduledFuture<?> timer;
-    private boolean busy,closed,opened;
-    private long viewerUntil;
-    private int failures;
+    private boolean encoding,closed,notifyStop,opened,sequenced;
+    private boolean avcRequested,video,conserving,videoFailed;
+    private int saturated;
+    private int inFlight,sequence,issued,answered,failures;
+    private long viewerUntil,retry=HEARTBEAT;
     private String session;
     private volatile String last;
 
@@ -54,36 +56,96 @@ final class AgroLive implements Closeable {
         ui.post(()->{if(message.equals(last)) listener.update(message);});
     }
 
-    synchronized void limit(boolean saving,boolean hot) {pace.limit(saving,hot);}
+    synchronized void limit(boolean saving,boolean hot) {
+        conserving=saving || hot;
+        pace.limit(saving,hot);
+    }
+
+    synchronized boolean wantsVideo() {
+        return !closed && !conserving && !videoFailed && sequenced && avcRequested
+                && opened && SystemClock.elapsedRealtime()<viewerUntil && bound();
+    }
+
+    synchronized boolean beginVideo() {
+        if(video || !wantsVideo() || encoding) return false;
+        video=true;
+        saturated=0;
+        return true;
+    }
+
+    synchronized void endVideo(boolean failed) {
+        video=false;
+        if(failed) videoFailed=true;
+    }
+
+    synchronized boolean congested() {return saturated>=3;}
+
+    // A batch is already compressed by the hardware encoder. Never enqueue
+    // more than the upload window or store/retry data from a missed batch.
+    synchronized boolean offerVideo(byte[] batch) {
+        if(!video || !wantsVideo() || batch.length==0 || batch.length>192*1024) return false;
+        if(congested()) return false;
+        if(inFlight>=LivePace.WINDOW) {
+            saturated++;
+            return false;
+        }
+        if(saturated>0) saturated--;
+        int number=++sequence,order=++issued;
+        String id=session;
+        inFlight++;
+        timer.cancel(false);
+        network.execute(()->{
+            long start=SystemClock.elapsedRealtime();
+            synchronized(this) {
+                if(!video || !wantsVideo() || !id.equals(session)) {complete();return;}
+            }
+            ReportGateway.Response result=null;
+            try {result=gateway.video(device,id,number,batch);}
+            catch(Exception | OutOfMemoryError ignored) {}
+            synchronized(this) {
+                try {
+                    if(id.equals(session) && result!=null && (result.status==400 || result.status==413 || result.status==415))
+                        videoFailed=true;
+                    received(result,id,order,start,start,0,0);
+                } finally {complete();}
+            }
+        });
+        return true;
+    }
     synchronized int edge() {return pace.edge();}
     synchronized boolean ready() {return waitMs()==0;}
     synchronized long waitMs() {
         long now=SystemClock.elapsedRealtime();
-        if(closed || now>=viewerUntil || !bound()) return Long.MAX_VALUE;
-        return Math.max(busy?15:0,pace.waitMs(now));
+        if(video || closed || now>=viewerUntil || !bound()) return Long.MAX_VALUE;
+        boolean full=encoding || inFlight>=(sequenced?LivePace.WINDOW:1);
+        return Math.max(full?15:0,pace.waitMs(now));
     }
 
     /** Takes ownership of the caller's independent preview, including dropped frames. */
     synchronized boolean offer(Bitmap image,ScreenPreview pool,long started) {
         if(image==null || image.isRecycled()) return false;
-        if(image.getWidth()>LivePace.MAX_EDGE || image.getHeight()>LivePace.MAX_EDGE || !ready()) {
+        int edge=pace.edge();
+        if(image.getWidth()>edge || image.getHeight()>edge || !ready()) {
             image.recycle();
             return false;
         }
-        busy=true;
+        encoding=true;
+        inFlight++;
         timer.cancel(false);
         int quality=pace.quality();
-        network.execute(()->exchange(image,pool,started,quality));
+        network.execute(()->exchange(image,pool,started,quality,edge));
         return true;
     }
 
     private void schedule(long delay) {
         timer=network.schedule(()->{
             synchronized(AgroLive.this) {
-                if(closed || busy) return;
-                busy=true;
+                if(closed || inFlight!=0) return;
+                inFlight++;
+                // A heartbeat may overlap a static scene resuming. Do not
+                // interrupt the codec while the viewer lease is still valid.
             }
-            exchange(null,null,0,0);
+            exchange(null,null,0,0,0);
         },delay,TimeUnit.MILLISECONDS);
     }
 
@@ -96,7 +158,7 @@ final class AgroLive implements Closeable {
         return EMPTY;
     }
 
-    private void exchange(Bitmap image,ScreenPreview pool,long started,int quality) {
+    private void exchange(Bitmap image,ScreenPreview pool,long started,int quality,int edge) {
         byte[] bytes=EMPTY;
         if(image!=null) {
             try {
@@ -105,27 +167,42 @@ final class AgroLive implements Closeable {
                 // Drop only this frame. The local detector and heartbeat stay alive.
             } finally {pool.reclaim(image);}
         }
-        String action;
+        String id,action;
+        int number=0,order;
         long start=SystemClock.elapsedRealtime();
         synchronized(this) {
-            if(closed) return;
-            if(!bound()) {end(false);return;}
+            if(image!=null) encoding=false;
+            if(!bound()) end(false);
+            if(closed) {complete();return;}
+            if(image!=null) {
+                if(!opened || start>=viewerUntil) {complete();return;}
+                if(bytes.length==0 || start-started>=250) {
+                    pace.failed();
+                    if(inFlight>1) {complete();return;}
+                    viewerUntil=0;
+                    action="ping";
+                    bytes=EMPTY;
+                } else {
+                    action="frame";
+                    if(sequenced) number=++sequence;
+                    pace.sent(started,bytes.length);
+                }
+            } else action=opened?"ping":"open";
             if(session==null) session=UUID.randomUUID().toString();
-            if(bytes.length!=0 && start<viewerUntil && start-started<250 && opened) {
-                action="frame";
-            } else {
-                action=opened?"ping":"open";
-                bytes=EMPTY;
-            }
+            id=session;
+            order=++issued;
         }
         ReportGateway.Response response=null;
-        try {response=gateway.live(device,session,action,bytes);}
-        catch(Exception | OutOfMemoryError ignored) {}
-        received(response,start,started,bytes.length);
+        try {
+            response=number>0?gateway.frame(device,id,number,bytes):gateway.live(device,id,action,bytes);
+        } catch(Exception | OutOfMemoryError ignored) {}
+        synchronized(this) {
+            try {received(response,id,order,start,started,bytes.length,edge);}
+            finally {complete();}
+        }
     }
 
-    private synchronized void received(ReportGateway.Response response,long start,long started,int bytes) {
-        busy=false;
+    private void received(ReportGateway.Response response,String id,int order,long start,long started,int bytes,int edge) {
         int code=response==null?0:response.status;
         if(code==401 || code==403) {
             ReportSync.revoked(device);
@@ -134,6 +211,10 @@ final class AgroLive implements Closeable {
         }
         if(closed) return;
         if(!bound()) {end(false);return;}
+        // An older ACK must never resume capture after viewer loss or a new session.
+        // Include idle heartbeats in ACK ordering without introducing gaps in video sequences.
+        if(!id.equals(session) || order<=answered) return;
+        answered=order;
         viewerUntil=0;
         if(code==409 || code==429) {
             if(code==429) pace.failed();
@@ -141,21 +222,36 @@ final class AgroLive implements Closeable {
                 opened=false;
                 session=null;
             }
+            retry=HEARTBEAT;
             announce("Agro · aguardando");
-            schedule(HEARTBEAT);
         } else if(code==200 && response.data!=null && response.data.opt("assistindo") instanceof Boolean) {
             failures=0;
-            opened=true;
+            if(!opened) {
+                // Old servers can only store frames in arrival order.
+                sequenced=Boolean.TRUE.equals(response.data.opt("sequencia"));
+                sequence=0;
+                pace.negotiate(sequenced);
+                network.setCorePoolSize(sequenced?LivePace.WINDOW:1);
+                opened=true;
+            }
+            avcRequested=Boolean.TRUE.equals(response.data.opt("avc"));
             if(response.data.optBoolean("assistindo")) viewerUntil=start+VIEWER_WINDOW;
             long now=SystemClock.elapsedRealtime();
-            if(bytes>0) pace.delivered(started,start-started,now-started,bytes);
+            if(bytes>0) pace.delivered(edge,start-started,now-started,bytes);
             announce(now<viewerUntil?"Agro · ao vivo":"Agro · aguardando");
-            schedule(Math.max(250,HEARTBEAT-(now-start)));
+            retry=Math.max(250,HEARTBEAT-(now-start));
         } else {
             pace.failed();
             announce("Agro · sem rede");
-            schedule(HEARTBEAT << Math.min(failures++,2));
+            retry=HEARTBEAT << Math.min(failures++,2);
         }
+    }
+
+    // Only the last worker may schedule an idle ping or the final stop.
+    private void complete() {
+        if(--inFlight!=0) return;
+        if(closed) finish();
+        else schedule(retry);
     }
 
     @Override public synchronized void close() {end(true);}
@@ -163,11 +259,15 @@ final class AgroLive implements Closeable {
     private void end(boolean notifyServer) {
         if(closed) return;
         closed=true;
+        notifyStop=notifyServer;
         viewerUntil=0;
         if(timer!=null) timer.cancel(false);
         announce(ENDED);
-        // Serialize stop after a possible in-flight upload, without blocking the pilot.
-        if(notifyServer && session!=null) network.execute(()->{
+        if(inFlight==0) finish();
+    }
+
+    private void finish() {
+        if(notifyStop && session!=null) network.execute(()->{
             if(!bound()) return;
             try {
                 int code=gateway.live(device,session,"stop",EMPTY).status;
