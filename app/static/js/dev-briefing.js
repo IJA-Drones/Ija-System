@@ -48,7 +48,7 @@
       const version = ++generation;
       listen.disabled = read.disabled = true;
       speech.replaceChildren(); result.hidden = true; result.textContent = '';
-      setStatus('Consultando falhas e bugs das últimas 24 horas…');
+      setStatus('Consultando as pendências do dia…');
       const timer = setTimeout(() => controller.abort(), 15000);
       try {
         if (speak && !context) {
@@ -73,7 +73,9 @@
         result.hidden = false;
         const links = document.createElement('div'); links.className = 'dev-briefing-links';
         for (const item of (Array.isArray(payload.links) ? payload.links : []).slice(0,4)) {
-          if (!item || typeof item.label !== 'string' || !/^\/dev\?erro=[1-9][0-9]{0,17}$/.test(item.url)) continue;
+          if (!item || typeof item.label !== 'string' || typeof item.url !== 'string') continue;
+          if (!/^\/dev\?erro=[1-9][0-9]{0,17}$/.test(item.url)
+              && item.url !== '/suporte-interno/quadro' && item.url !== '/suporte-interno/quadro?sprint=atual') continue;
           const link = document.createElement('a'); link.href = item.url; link.textContent = item.label; links.append(link);
         }
         result.append(links);

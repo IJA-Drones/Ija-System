@@ -51,6 +51,16 @@ test('read fetches once and never starts narration; listen starts only the signe
   await env.ids.devBriefingListen.events.click();await settle();
   assert.equal(env.speechClicks.length,1);assert.equal(env.speechClicks[0].token,'signed');
 });
+test('only approved board links and incident links are shown in the daily briefing',async()=>{
+  const board='/suporte-interno/quadro';
+  const urls=[board,board+'?sprint=atual',board+'?destino=externo','/dev?erro=42'];
+  const env=setup(()=>({ok:true,status:200,json:async()=>({
+    answer:'A sprint tem 3 tarefas.',links:urls.map(url=>({label:'Abrir',url})),
+  })}),{invite:true});
+  await env.ids.devBriefingRead.events.click();
+  assert.deepEqual(env.ids.devBriefingResult.children[0].children.map(link=>link.href),
+    [board,board+'?sprint=atual','/dev?erro=42']);
+});
 test('dismiss cancels an in-flight summary and late replies cannot reappear',async()=>{
   let finish;const env=setup(()=>new Promise(resolve=>finish=resolve),{invite:true});
   env.ids.devBriefingListen.events.click();env.ids.devBriefingListen.events.click();

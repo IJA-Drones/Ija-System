@@ -1,0 +1,23 @@
+<p class="sup-hint sup-azul-status" role="status" data-sup-azul-status>{{ analise.aviso if analise and analise.aviso else '' }}</p>
+
+<div class="sup-azul-resultado" data-sup-azul-resultado {% if not analise %}hidden{% endif %}>
+  <p class="sup-hint" data-sup-azul-cobertura {% if not analise or not (analise.imagens_anexadas or analise.historico_parcial) %}hidden{% endif %}>
+    {%- if analise and analise.imagens_anexadas %}Imagens anexadas usadas na análise ({{ analise.imagens_analisadas }}/{{ analise.imagens_anexadas }}).{% endif %}
+    {% if analise and analise.historico_parcial %}O resumo usa as atualizações mais recentes do histórico selecionado.{% endif -%}
+  </p>
+  <div class="sup-azul-blocos">
+    {% for campo, titulo_campo in campos_analise %}
+    <div><h3>{{ titulo_campo }}</h3><p class="sup-prose" data-sup-azul-campo="{{ campo }}">{{ analise[campo] if analise else '' }}</p></div>
+    {% endfor %}
+  </div>
+  <details class="sup-azul-prompt">
+    <summary>{{ titulo_prompt }}</summary>
+    <div>
+      <label class="sup-field" for="azul-prompt">Prompt gerado
+        <textarea id="azul-prompt" rows="7" readonly spellcheck="false">{{ analise.prompt if analise else '' }}</textarea>
+      </label>
+      <button class="sup-button sup-button-quiet" type="button" data-sup-azul-copiar>{{ ui.icon('copy') }} Copiar prompt</button>
+      <span class="sup-hint" role="status" data-sup-azul-copia-status></span>
+    </div>
+  </details>
+</div>

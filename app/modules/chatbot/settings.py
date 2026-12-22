@@ -55,6 +55,7 @@ def defaults():
         web_search_enabled=bool(cfg.get('PORTAL_CHATBOT_WEB_SEARCH_ENABLED',True)),
         internal_context='', public_context='',
         prospecting_model='gpt-6.1-sol', prospecting_search_model='gpt-6.1-terra', max_output_prospecting=6000,
+        kanban_model='gpt-6.1-sol',
         internal_model=cfg.get('OPENAI_CHAT_MODEL') or 'gpt-6-luna',
         public_model=cfg.get('OPENAI_CHAT_MODEL') or 'gpt-6-luna',
         voice_model=cfg.get('AZUL_VOICE_MODEL','gpt-realtime-2.1-mini'),
@@ -156,8 +157,8 @@ def validate(payload):
             if value not in VOICE_PROFILES:
                 raise ValidationError('Escolha Reyna, Jett ou Original para a voz.')
             result[key] = value
-        elif key in ('internal_model','public_model','prospecting_model','prospecting_search_model','voice_model','transcribe_model','voice_name'):
-            choices = TEXT_MODELS if key.endswith('_model') and key.startswith(('internal','public','prospecting')) else (
+        elif key in ('kanban_model','internal_model','public_model','prospecting_model','prospecting_search_model','voice_model','transcribe_model','voice_name'):
+            choices = TEXT_MODELS if key.endswith('_model') and key.startswith(('internal','public','prospecting','kanban')) else (
                 VOICE_MODELS if key=='voice_model' else TRANSCRIBE_MODELS if key=='transcribe_model' else VOICES)
             if value not in choices:
                 raise ValidationError('Escolha um modelo/voz compatível para '+key+'.')

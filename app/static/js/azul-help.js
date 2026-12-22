@@ -89,6 +89,7 @@
     const status = root.querySelector('[data-status]');
     const idleStatus = isPage ? agentText('A Azul responde com base nas permissões do seu perfil.') : root.dataset.export === '1' ? 'Orientações e relatórios. Downloads exigem confirmação.' : 'Orientações e atalhos. Nenhuma alteração pelo chat.';
     let history = [], pending = null, generation = 0;
+    let threads = [], boardContext = null;
     let transcript = [], restoring = false, accessChanged = false;
     const storageBase = root.dataset.chatKey ? 'azul-chat:' + root.dataset.chatKey : null;
     const storageKey = storageBase ? storageBase + (root.dataset.agentId === 'ija-fly' ? ':ija-fly' : '') : null;
@@ -102,16 +103,18 @@
       } catch (_) { /* Storage may be disabled. */ }
     }
     function updateView() {
-      if (!isPage) return;
       root.dataset.conversation = (accessChanged || transcript.some(item => item.role === 'user')) ? '1' : '0';
       root.dataset.pending = pending ? '1' : '0';
+      const start = root.querySelector('[data-new]');
+      if (start) start.disabled = !!pending || accessChanged;
+      if (!isPage) return;
       if (stop) stop.hidden = !pending;
       if (counter) counter.textContent = `${input.value.length} / 1.500`;
     }
     function save() {
       updateView();
       if (!storageKey || restoring || accessChanged) return;
-      try { sessionStorage.setItem(storageKey, JSON.stringify({transcript: transcript.slice(-40), history,
+      try { sessionStorage.setItem(storageKey, JSON.stringify({transcript: transcript.slice(-40), history, threads, boardContext,
         opened: !panel.hidden, interrupted: !!pending, savedAt: Date.now()})); } catch (_) { /* Storage may be disabled. */ }
     }
     function renderLinks(bubble, items) {
@@ -197,28 +200,59 @@
           if (sources.children.length) bubble.append(sources);
         }
     }
+    function validThread(data) {
+      const valid = item => item && ['user','assistant'].includes(item.role) && typeof item.content === 'string' && item.content.length <= 24000;
+      return data && Number.isFinite(data.savedAt) && Date.now() - data.savedAt < 86400000
+        && Array.isArray(data.transcript) && data.transcript.every(valid)
+        && Array.isArray(data.history) && data.history.every(valid);
+    }
+    function showThread(data) {
+      restoring = true;
+      messages.replaceChildren();
+      transcript = data.transcript.slice(-40);
+      history = boundedHistory(data.history);
+      boardContext = data.boardContext || null;
+      for (const item of transcript) {
+        const bubble = append(item.content, item.role, item.mode);
+        root.azulRenderBoard?.(bubble, item.kanban);
+        renderLinks(bubble, item.links);
+        renderSources(bubble, item.mode, item.parts);
+        renderPartnerPreview(bubble, item.partner_preview);
+      }
+      restoring = false;
+      updateView();
+      if (data.interrupted) append('A navegação interrompeu a resposta anterior. Envie sua pergunta novamente.', 'assistant', 'faq');
+      messages.scrollTop = messages.scrollHeight;
+    }
+    function switchThread(index) {
+      if (accessChanged || pending) return;
+      const next = index == null ? null : threads.splice(index, 1)[0];
+      if (transcript.some(item => item.role === 'user')) {
+        threads.unshift({transcript, history, boardContext, savedAt:Date.now()});
+        threads = threads.slice(0, 6);
+        while (JSON.stringify(threads).length > 500000) threads.pop();
+      }
+      root.azulCompanion?.clear();
+      input.value = '';
+      input.dispatchEvent(new Event('input'));
+      showThread(next || {transcript:[], history:[]});
+      root.azulHistory?.(threads, switchThread);
+      save();
+      input.focus();
+    }
     function restore() {
       if (!storageKey) return false;
       try {
         const raw = sessionStorage.getItem(storageKey);
-        if (!raw || raw.length > 1000000) return false;
+        if (!raw || raw.length > 1500000) return false;
         const data = JSON.parse(raw);
-        if (!Array.isArray(data.transcript) || !data.transcript.length || Date.now()-data.savedAt > 86400000) return false;
-        const valid = item => item && ['user','assistant'].includes(item.role) && typeof item.content === 'string' && item.content.length <= 24000;
-        if (!data.transcript.every(valid) || !Array.isArray(data.history) || !data.history.every(valid)) return false;
-        restoring = true;
-        for (const item of data.transcript.slice(-40)) {
-          const bubble = append(item.content, item.role, item.mode);
-          renderLinks(bubble, item.links);
-          renderSources(bubble, item.mode, item.parts);
-          renderPartnerPreview(bubble, item.partner_preview);
-        }
-        transcript = data.transcript.slice(-40);
-        history = boundedHistory(data.history);
+        if (!validThread(data)) return false;
+        threads = Array.isArray(data.threads) ? data.threads.filter(validThread).slice(0,6) : [];
+        if (!data.transcript.length && !threads.length) return false;
+        root.azulHistory?.(threads, switchThread);
         panel.hidden = isPage ? false : !data.opened;
         toggle?.setAttribute('aria-expanded', String(!panel.hidden));
-        restoring = false;
-        if (data.interrupted) append('A navegação interrompeu a resposta anterior. Envie sua pergunta novamente.', 'assistant', 'faq');
+        showThread(data);
         save();
         return true;
       } catch (_) { restoring = false; return false; }
@@ -266,13 +300,14 @@
       return bubble;
     }
     function welcome() {
-      if (isPage) { updateView(); return; }
+      if (isPage || root.dataset.dock) { updateView(); return; }
       append(root.dataset.agentWelcome || agentText('Olá! Sou a AZUL.\nPosso ajudar com o sistema, saúde, dengue e dados epidemiológicos. Os recursos do sistema seguem o seu acesso.\n\nPor onde começamos?'), 'assistant');
     }
     function open(value) {
       if (isPage) return;
       if (!value) root.azulCompanion?.stop();
       panel.hidden = !value;
+      root.azulDock?.update();
       toggle.setAttribute('aria-expanded', String(value));
       save();
       if (value) input.focus(); else toggle.focus();
@@ -285,8 +320,11 @@
       pending = null;
       history = [];
       transcript = [];
+      threads = [];
+      boardContext = null;
+      root.azulHistory?.(threads, switchThread);
       input.value = '';
-      try { if (storageBase) { sessionStorage.removeItem(storageBase); sessionStorage.removeItem(storageBase + ':ija-fly'); } } catch (_) {}
+      try { if (storageKey) sessionStorage.removeItem(storageKey); } catch (_) {}
       send.disabled = false;
       messages.replaceChildren();
       status.textContent = idleStatus;
@@ -378,6 +416,9 @@
       accessChanged = true;
       history = [];
       transcript = [];
+      threads = [];
+      boardContext = null;
+      root.azulHistory?.(threads, switchThread);
       input.value = '';
       input.disabled = true;
       send.disabled = true;
@@ -418,6 +459,7 @@
           method: 'POST', signal: controller.signal,
           headers: {'Content-Type': 'application/json', 'X-CSRFToken': root.dataset.csrf,'X-Azul-Conversation':root.dataset.conversationId || ''},
           body: JSON.stringify({message: text, history: intent === 'start_report' ? [] : history, page: root.dataset.page, intent, chat_key: root.dataset.chatKey,
+            ...(boardContext && !intent ? {kanban_context: boardContext} : {}),
             ...(options.voice ? {voice:true} : {})})
         });
         const data = await response.json().catch(() => ({}));
@@ -429,6 +471,11 @@
         if (!response.ok || !data.answer) throw new Error(data.answer || data.error || 'Sua sessão pode ter expirado. Atualize a página e tente novamente.');
         const bubble = append(data.answer, 'assistant', data.mode);
         const entry = transcript[transcript.length - 1];
+        boardContext = data.mode === 'kanban' ? data.kanban_context || null : null;
+        if (data.mode === 'kanban' && data.kanban) {
+          entry.kanban = data.kanban;
+          root.azulRenderBoard?.(bubble, entry.kanban);
+        }
         if (data.export_preview) {
           renderExport(bubble, data.export_preview);
           // Confirmation tokens are deliberately not persisted or replayed.
@@ -436,6 +483,7 @@
         } else {
           entry.links = Array.isArray(data.links) ? data.links.slice(0,12) : [];
           renderLinks(bubble, entry.links);
+          entry.links = entry.links.filter(link => typeof link?.url === 'string' && !link.url.includes('rascunho='));
         }
         entry.parts = Array.isArray(data.parts) ? data.parts.filter(part => part && typeof part.url === 'string').slice(0,80) : [];
         renderSources(bubble, data.mode, entry.parts);
@@ -443,7 +491,7 @@
         renderPartnerPreview(bubble, entry.partner_preview);
         const speechButton = root.azulCompanion?.attachSpeech(bubble, data.speech);
         root.querySelector('[data-profile]').textContent = data.profile ? `· ${data.profile}` : '';
-        history = boundedHistory([...(intent === 'start_report' ? [] : history), {role:'user', content:text}, {role:'assistant', content:data.answer}]);
+        history = data.mode === 'kanban' ? [] : boundedHistory([...(intent === 'start_report' ? [] : history), {role:'user', content:text}, {role:'assistant', content:data.answer}]);
         positionAnswer(bubble);
         root.dispatchEvent(new CustomEvent('azul:reply',{detail:{speechButton,mode:data.mode}}));
       } catch (error) {
@@ -499,6 +547,8 @@
     root.querySelectorAll('[data-question]').forEach(button => button.addEventListener('click', () => {
       button.closest?.('details')?.removeAttribute('open'); ask(button.dataset.question, button.dataset.intent);
     }));
-    if (!restore()) welcome();
+    root.querySelector('[data-new]')?.addEventListener('click', () => switchThread());
+    if (!restore()) { welcome(); root.azulHistory?.(threads, switchThread); }
+    root.azulDock?.start(toggle);
   });
 })();

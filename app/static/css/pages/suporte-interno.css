@@ -870,3 +870,6 @@
   .sup-tabs { width: 100%; }
   .sup-tabs a { flex: 1; justify-content: center; padding-inline: .3rem; }
 }
+
+.sup-tarefa #azul-tarefa { scroll-margin-top: calc(var(--navbar-height, 90px) + 1rem); }
+.sup-tarefa .sup-azul-form .sup-button { font-size: .82rem; padding: .5rem .8rem; }

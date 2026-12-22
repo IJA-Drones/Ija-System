@@ -28,6 +28,7 @@ def register_routes(bp):
     def chat_session_signals(state):
         def reset_chat_session(sender, **kwargs):
             session.pop('azul_chat_id', None)
+            session.pop('azul_rascunho_tarefa', None)
             session.pop('dev_briefing_pending', None)
             user = kwargs.get('user')
             if user and is_dev_user(user) and getattr(user, 'is_authenticated', False):
@@ -35,6 +36,7 @@ def register_routes(bp):
         user_logged_in.connect(reset_chat_session, sender=state.app, weak=False)
         def clear_chat_session(sender, **kwargs):
             session.pop('azul_chat_id', None)
+            session.pop('azul_rascunho_tarefa', None)
             session.pop('dev_briefing_pending', None)
         user_logged_out.connect(clear_chat_session, sender=state.app, weak=False)
     from app.modules.chatbot.exports import register_routes as register_exports
@@ -81,6 +83,8 @@ def register_routes(bp):
             audio_policy = dict(sound_enabled=False,microphone_enabled=False,conversation_enabled=False,revision=-1)
             return {**identity, 'azul_help_url':None,'azul_page_url':None,'azul_audio_policy':audio_policy,
                     'azul_settings_url':url_for('main.azul_settings') if is_dev_user(current_user) else None}
+        from app.modules.suporte_interno import service as suporte, quadro_azul
+        kanban = allowed and not fly and quadro_azul.permitido(current_user)
         key = chat_key(current_user) if allowed else ''
         return {**identity, 'azul_chat_key':key,
                 'azul_usage_scope':hashlib.sha256(key.encode()).hexdigest()[:24] if key else '',
@@ -92,6 +96,8 @@ def register_routes(bp):
                 'azul_help_url': url_for('main.azul_help') if allowed else None,
                 'azul_page_url': url_for('main.azul_chat', **({'area': 'agro'} if fly else {})) if allowed and can_access_endpoint(
                     current_user, 'main.azul_chat', 'GET', legacy=True) else None,
+                'azul_can_kanban': kanban,
+                'azul_gerencia_quadro': kanban and suporte.can_manage_team_board(current_user),
                 'azul_can_export': bool(allowed_sources(current_user)) if allowed and not fly else False,
                 'azul_can_agro': bool(agro_sources(current_user)) if allowed else False,
                 'azul_can_view_operations': operations_allowed(current_user) if allowed and not fly else False,

@@ -173,7 +173,7 @@ def can_access_endpoint(user, endpoint, method="GET", args=None, legacy=True):
             "suporte_interno.tarefa", "suporte_interno.mover_tarefa",
             "suporte_interno.nova_tarefa", "suporte_interno.atribuir_tarefa",
             "suporte_interno.fila", "suporte_interno.triagem", "suporte_interno.analise_azul",
-            "suporte_interno.nova_tarefa_vinculada",
+            "suporte_interno.nova_tarefa_vinculada", "suporte_interno.analise_azul_tarefa",
         } else is_member(user)
 
     if endpoint in {"main.preventivas", "main.preventiva_detalhe"}:

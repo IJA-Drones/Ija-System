@@ -25,6 +25,15 @@ def _recent_failures(now):
     )
 
 
+def _board_summary(user):
+    if ('suporte_interno.quadro' not in current_app.view_functions
+            or not can_access_endpoint(user, 'suporte_interno.quadro')):
+        return None
+    from app.modules.suporte_interno.quadro_azul import resumo_diario
+
+    return resumo_diario(user)
+
+
 def priorities(user):
     if not getattr(user, 'trabalha_oceano_azul', False) or not allowed(user):
         return None
@@ -67,9 +76,26 @@ def priorities(user):
                 total=in_progress, url=url_for('suporte_interno.fila', status='em_andamento', responsavel_id=user.id),
                 message='Confira o andamento dos chamados que estão com você.',
             ))
+    board = _board_summary(user)
+    if board and board['total'] > board['concluidas']:
+        # A mesma tarefa pode ter mais de um alerta. Conte uma vez por card.
+        if board['alta_sem_responsavel']:
+            message = 'Confira as tarefas de prioridade alta que estão sem responsável.'
+        elif board['paradas']:
+            message = 'Confira as tarefas sem atualização e veja se alguém precisa de ajuda.'
+        elif board['revisao']:
+            message = 'Há tarefas aguardando revisão no Kanban.'
+        else:
+            message = 'Veja o que falta concluir no Kanban.'
+        rows.append(dict(
+            title='Kanban · Tarefas pendentes', icon='kanban', url=board['url'],
+            detail=f"{board['titulo']} · {board['concluidas']} de {board['total']} concluídas",
+            total=board['total'] - board['concluidas'], message=message,
+        ))
     add_failures(False, 'Respostas HTTP · 4xx', 'Confira se a resposta HTTP era esperada antes de abrir uma correção.')
     return {
         'now': now.astimezone(BRAZIL_TZ), 'rows': rows, 'total': sum(row['total'] for row in rows),
+        'has_board': board is not None,
         'message': rows[0]['message'] if rows else 'A fila de desenvolvimento está em dia!',
     }
 
@@ -88,14 +114,19 @@ def build(user):
         case((AuditoriaUsuario.status_code >= 500, 1), else_=0).desc(),
         func.count(AuditoriaUsuario.id).desc(), func.max(AuditoriaUsuario.id).desc(),
     ).limit(3).all()
-    lines = [f'Este é o seu resumo de desenvolvimento das últimas 24 horas. Houve {total} falha'
-             + (' HTTP' if total == 1 else 's HTTP') + f', sendo {server} de servidor.']
+    board = _board_summary(user)
+    lines, links = [], []
+    if board:
+        lines.append(board['texto'])
+        links.append({'label': 'Abrir Kanban', 'url': board['url']})
+    if total:
+        lines.append(f'Nas últimas 24 horas, houve {total} falha'
+                     + (' HTTP' if total == 1 else 's HTTP') + f', sendo {server} de servidor.')
     labels = {'main.admin_dashboard': 'painel administrativo', 'main.financeiro_central': 'central financeira',
               'main.admin_logs_usuarios': 'auditoria de usuários', 'main.admin_historico_os': 'histórico de ordens de serviço',
               'main.ortomosaico_arquivo': 'arquivo de ortomosaico', 'main.azul_help': 'ajuda da Azul',
               'main.os_upload_complementary_stream': 'upload complementar da ordem de serviço',
               'main.video_upload_session_chunk': 'envio de partes de vídeo'}
-    links = []
     for row in groups:
         known = row.endpoint in current_app.view_functions
         label = labels.get(row.endpoint) or (row.endpoint.split('.')[-1].replace('_', ' ') if known else 'endereço sem rota registrada')
@@ -106,8 +137,9 @@ def build(user):
     elif total:
         lines.append('Comece pelo grupo mais recorrente e confira se a resposta foi esperada antes de tratar como defeito.')
     else:
-        lines.append('Não há falhas HTTP auditadas nessa janela pelos critérios do painel. Confira também as verificações de infraestrutura.')
-    lines.append('Os números contam ocorrências; um mesmo problema pode gerar mais de uma.')
+        lines.append('O painel não registrou falhas HTTP nas últimas 24 horas. Confira também as verificações de infraestrutura.')
+    if total > 1:
+        lines.append('Um mesmo problema pode gerar mais de uma ocorrência HTTP.')
     text = '\n\n'.join(lines)
     return {'answer': text, 'speech': voice.offer(text, user), 'links': links,
             'metrics': {'errors_24h': total, 'server_errors_24h': server},

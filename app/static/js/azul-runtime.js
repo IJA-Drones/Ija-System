@@ -8,7 +8,7 @@
     const uuid=()=>crypto.randomUUID().replaceAll('-','');
     try{root.dataset.conversationId=sessionStorage.getItem(storageKey)||uuid();sessionStorage.setItem(storageKey,root.dataset.conversationId);}catch(_){root.dataset.conversationId=uuid();}
     function newConversation(){root.dataset.conversationId=uuid();try{sessionStorage.setItem(storageKey,root.dataset.conversationId);}catch(_){}}
-    root.addEventListener('click',event=>{const button=event.target.closest('[data-clear]');if(button&&!button.disabled)newConversation();});
+    root.addEventListener('click',event=>{const button=event.target.closest('[data-clear],[data-new]');if(button&&!button.disabled)newConversation();});
     function headers(){return{'X-CSRFToken':root.dataset.csrf||'','X-Azul-Conversation':root.dataset.conversationId,
       ...(publicChat?{'X-Portal-Chat-Token':root.dataset.token}:{'X-Azul-Chat-Key':root.dataset.chatKey})};}
     function apply(value){

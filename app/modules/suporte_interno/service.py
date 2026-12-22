@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from flask import current_app, url_for
 from requests import RequestException
-from sqlalchemy import delete, func, select, text, update
+from sqlalchemy import delete, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 from sqlalchemy.orm.attributes import flag_modified
 from sqlalchemy.orm.exc import StaleDataError
@@ -84,6 +84,18 @@ def is_dev(user):
 
 def can_manage_team_board(user):
     return is_dev(user) and not getattr(user, 'estagiario_dev', False)
+
+
+def visible_team_tasks(user):
+    if not is_dev(user):
+        raise PermissionError
+    query = TarefaEquipe.query
+    if not can_manage_team_board(user):
+        query = query.filter(or_(
+            TarefaEquipe.responsavel_id == user.id,
+            TarefaEquipe.responsavel_id.is_(None) & (TarefaEquipe.status != 'concluido'),
+        ))
+    return query
 
 
 def _team_members():
@@ -231,19 +243,23 @@ def _lock_team_sprint(sprint_id):
     return db.session.get(SprintEquipe, sprint_id, with_for_update={'read': True}, populate_existing=True)
 
 
-@_transaction
-def plan_team_task(task_id, user, *, versao, sprint_id):
+def _sprint_for_task(user, sprint_id):
     if not can_manage_team_board(user):
         raise ValueError('Somente devs podem planejar cards em uma sprint.')
     if sprint_id == 'sem':
-        sprint = None
-    else:
-        sprint_id = _integer(sprint_id, 'a sprint')
-        if not 0 < sprint_id <= 2_147_483_647:
-            raise ValueError('Escolha uma sprint em andamento ou futura.')
-        sprint = _lock_team_sprint(sprint_id)
-        if sprint is None or not sprint_planejavel(sprint, current_brazil_date()):
-            raise ValueError('Escolha uma sprint em andamento ou futura.')
+        return None
+    sprint_id = _integer(sprint_id, 'a sprint')
+    if not 0 < sprint_id <= 2_147_483_647:
+        raise ValueError('Escolha uma sprint em andamento ou futura.')
+    sprint = _lock_team_sprint(sprint_id)
+    if sprint is None or not sprint_planejavel(sprint, current_brazil_date()):
+        raise ValueError('Escolha uma sprint em andamento ou futura.')
+    return sprint
+
+
+@_transaction
+def plan_team_task(task_id, user, *, versao, sprint_id):
+    sprint = _sprint_for_task(user, sprint_id)
     task = db.session.get(TarefaEquipe, task_id, with_for_update=True, populate_existing=True)
     if task is None or task.versao != _integer(versao, 'versão'):
         raise ConflictError(TAREFA_DESATUALIZADA)
@@ -444,7 +460,7 @@ def _notify_task_changes(task, user, *, old_owner=None, old_status=None, motivo_
 
 
 @_transaction
-def create_team_task(user, form):
+def create_team_task(user, form, *, sprint_id=None):
     if not is_dev(user):
         raise ValueError('Você não tem acesso para criar esta tarefa.')
     manager = can_manage_team_board(user)
@@ -453,6 +469,8 @@ def create_team_task(user, form):
     _task_channel(task, form)
     if manager:
         _task_priority(task, form)
+    if sprint_id:
+        task.sprint = _sprint_for_task(user, sprint_id)
     _task_assignee(task, user, form.get('responsavel_id', '' if manager else user.id))
     db.session.add(task)
     db.session.flush()

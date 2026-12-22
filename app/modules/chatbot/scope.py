@@ -29,6 +29,7 @@ def access_fingerprint(user):
         'agro_team': getattr(agro_pilot, 'equipe_agro_id', None),
         'agro_active': bool(getattr(agro_pilot, 'ativo', False)),
         'agro_employee': bool(getattr(user, 'trabalha_agro', False)),
+        'dev_intern': bool(getattr(user, 'estagiario_dev', False)),
         'employee': bool(getattr(user, 'trabalha_oceano_azul', False)),
         'permissions': sorted(permissions) if permissions is not None else None,
     }

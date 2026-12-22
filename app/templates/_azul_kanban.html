@@ -1,0 +1,15 @@
+{% set resumo = "Analisar a sprint" if sprint_atual|default(none) or request.endpoint != "suporte_interno.quadro" else "Analisar o quadro" %}
+{% set pergunta = "O que ameaça a entrega desta sprint e por onde eu começo?" if resumo == "Analisar a sprint" else "Quais os riscos do Kanban e por onde eu começo?" %}
+{% set atalhos = [
+    ('stars', resumo, pergunta),
+    ('person-check', 'Minhas tarefas', 'Quais são as minhas tarefas pendentes no Kanban?'),
+    ('hourglass-split', 'Tarefas paradas', 'Quais tarefas estão paradas há mais de três dias?'),
+    ('people', 'Carga da equipe', 'Quem está com mais demandas no Kanban?'),
+    ('plus-lg', 'Criar tarefa', '')
+] %}
+{% for icone, rotulo, pergunta in atalhos if icone != 'people' or azul_gerencia_quadro|default(false) %}
+<button type="button" {% if pergunta %}data-question="{{ pergunta }}" data-intent="kanban"{% else %}data-draft-task{% endif %}>
+  <i class="bi bi-{{ icone }}" aria-hidden="true"></i><span>{{ rotulo }}{% if destaque|default(false) and loop.first %}<small>Veja riscos e próximos passos</small>{% endif %}</span>
+  {% if destaque|default(false) %}<i class="bi bi-arrow-up-right" aria-hidden="true"></i>{% endif %}
+</button>
+{% endfor %}

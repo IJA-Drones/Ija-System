@@ -374,6 +374,30 @@ def reply(channel):
                          profile=profile_code(current_user), export_preview=None, chat_key=current_key)
         result.headers['Cache-Control'] = 'private, no-store'
         return result, status
+    if (channel == 'sistema' and not fly and decision.kind in ('allowed', 'clarify')
+            and payload.get('intent') in (None, 'kanban')):
+        from app.modules.suporte_interno import quadro_azul
+        contexto = payload.get('kanban_context') if supplied_key else None
+        if quadro_azul.solicitada(message, page, payload.get('intent'), contexto,
+                                   usuario=current_user, assunto=decision.subject):
+            try:
+                if not quadro_azul.permitido(current_user):
+                    return jsonify(answer='Seu perfil não tem acesso ao Kanban.', mode='guided', links=[]), 200
+                if not consume_help_quota(current_user.id):
+                    return jsonify(answer='Limite de consultas atingido. Tente mais tarde.'), 429
+                resposta = quadro_azul.responder(message, current_user, contexto)
+                # Uma análise externa pode levar alguns segundos. Revalide o perfil antes de exibir.
+                if current_key != chat_key(current_user) or not quadro_azul.permitido(current_user):
+                    result = jsonify(answer='Seu acesso mudou. Recarregue a página.', code='access_changed')
+                    result.headers['Cache-Control'] = 'private, no-store'
+                    return result, 409
+            except (SQLAlchemyError, sqlite3.Error):
+                db.session.rollback()
+                return jsonify(answer='Não consegui abrir o Kanban agora. Tente novamente.'), 503
+            result = jsonify(**resposta, mode='kanban', chat_key=current_key,
+                             profile=profile_code(current_user), export_preview=None)
+            result.headers['Cache-Control'] = 'private, no-store'
+            return result
     if decision.kind != 'allowed':
         result = jsonify(answer=persona.decision_answer(decision, fly), mode=decision.kind, links=[],
                          profile=profile_code(current_user), export_preview=None, chat_key=current_key)

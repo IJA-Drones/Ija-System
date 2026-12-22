@@ -96,7 +96,8 @@ def evidence(user):
 
     def serialize(row):
         route = route_context(row.endpoint, row.path, row.metodo)
-        guidance = _error_guidance(SimpleNamespace(status_code=row.status_code, endpoint=row.endpoint))
+        guidance = _error_guidance(SimpleNamespace(status_code=row.status_code, endpoint=row.endpoint,
+                                                    path=row.path, detalhes={}))
         return {
             'registro_exemplo': row.example_id, 'endpoint': route['endpoint'] or 'Sem handler registrado', 'rota': route,
             'metodo': row.metodo if row.metodo in {'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'} else 'Não identificado',
