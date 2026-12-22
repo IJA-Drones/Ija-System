@@ -124,7 +124,7 @@ final class ReportDialog {
         if(sync.loading || sync.pairing || sync.locked) return;
         if(sync.device!=null) {sync.resume(null);return;}
         String pin=ReportGateway.code(code.getText().toString());
-        if(pin.isEmpty()) {code.setError("Use o código de 12 caracteres do Agro.");return;}
+        if(pin.isEmpty()) {code.setError("Use os 12 caracteres do Agro. O código não contém 0, 1, I ou O.");return;}
         sync.pair(AGRO,pin);
         refresh();
     }
@@ -158,7 +158,7 @@ final class ReportDialog {
         guide.setText(connected?"Drone · "+device.name+"  ·  "+device.base+
                 "\nEm Ao vivo, escolha Só no controle para analisar sem enviar. IA + Agro e Abrir vídeo podem enviar relatos para a conta vinculada.":
                 sync.locked?"O controle não consegue abrir a fila local.":
-                AGRO+"\nDigite o código de uso único gerado em Agro → Relatos da IA. A equipe autorizada pode assistir quando você transmitir.");
+                AGRO+"\nDigite o código gerado em Agro → Relatos da IA. Vale por 10 minutos e só pode ser usado uma vez. A equipe autorizada pode assistir quando você transmitir.");
         String message=sync.loading?"Abrindo…":sync.pairing?"Vinculando…":sync.sending()?"Enviando…":sync.status;
         if(connected) message=sync.pending+" de "+ReportQueue.LIMIT+" na fila"+(message.isEmpty()?"":" · "+message);
         if(message.isEmpty()) message="Sem conexão, os recortes aguardam até 7 dias no controle.";

@@ -47,7 +47,7 @@ import static org.junit.Assert.*;
 @Config(sdk=34,qualifiers="w540dp-h275dp-land-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class ReportSyncTest {
-    private static final String BASE="https://example.invalid",CODE="TEST1234ABCD";
+    private static final String BASE="https://example.invalid",CODE="TEST2345ABCD";
     private static final String TOKEN="ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890abcdefg";
     private Context app;
     private ReportQueue queue;
@@ -59,6 +59,7 @@ public class ReportSyncTest {
     private static class Fake extends ReportGateway {
         final List<byte[]> sent=new ArrayList<>();
         int result=201;
+        int pairResult=200,pairCalls;
         CountDownLatch delay;
         String pairBody,token,endpoint;
         @Override Response post(String base,String path,String auth,byte[] bytes) throws IOException,JSONException {
@@ -69,7 +70,10 @@ public class ReportSyncTest {
                 catch(InterruptedException failure) {throw new IOException();}
             }
             if(path.equals(PAIR)) {
+                pairCalls++;
                 pairBody=new String(bytes,StandardCharsets.UTF_8);
+                if(pairResult==0) throw new IOException("simulated connection loss");
+                if(pairResult!=200) return new Response(pairResult,null);
                 return new Response(200,new JSONObject().put("token",TOKEN).put("nome","Controle teste"));
             }
             sent.add(bytes);
@@ -123,8 +127,48 @@ public class ReportSyncTest {
         for(String invalid:new String[]{"","http://example.invalid","ftp://example.invalid",BASE+"/agro",
                 "https://a@example.invalid",BASE+"?code=z",BASE+"#x",BASE+":88888","https://example.invalid\\@else.invalid"})
             assertEquals(invalid,"",ReportGateway.origin(invalid));
-        assertEquals(CODE,ReportGateway.code("test-1234 abcd"));
+        assertEquals(CODE,ReportGateway.code("test-2345 abcd"));
+        assertEquals(CODE,ReportGateway.code("test\u00a02345\u202fabcd"));
+        for(char invalid:"01IOioſ".toCharArray()) assertEquals("",ReportGateway.code(invalid+CODE.substring(1)));
         assertEquals("",ReportGateway.code("0123"));
+    }
+
+    @Test public void rejectedCodeRequiresCorrectionAndTransientFailuresRemainRetryable() throws Exception {
+        sync.pair(BASE,"TEST1234ABCD");
+        settle();
+        assertEquals(0,server.pairCalls);
+        server.pairResult=401;
+        sync.pair(BASE,CODE);
+        settle();
+        assertNull(sync.device);
+        assertTrue(sync.status.contains("usado ou expirado"));
+        assertFalse(sync.status.contains(CODE));
+        sync.pair(BASE,CODE);
+        settle();
+        assertEquals(1,server.pairCalls);
+        String corrected="TEST2345ABCE";
+        for(int status:new int[]{0,429,503}) {
+            server.pairResult=status;
+            sync.pair(BASE,corrected);
+            settle();
+            assertNull(queue.device());
+        }
+        server.pairResult=200;
+        sync.pair(BASE,corrected);
+        settle();
+        assertEquals(5,server.pairCalls);
+        assertNotNull(queue.device());
+    }
+
+    @Test public void dismissedDialogForgetsTheRejectedCode() throws Exception {
+        server.pairResult=401;
+        sync.pair(BASE,CODE);
+        settle();
+        sync.cancelPair();
+        sync.pair(BASE,CODE);
+        settle();
+        assertEquals(2,server.pairCalls);
+        assertNull(queue.device());
     }
 
     @Test public void unpairedNeverStoresAndCancelledBindingCannotEnableUploads() throws Exception {
@@ -344,7 +388,7 @@ public class ReportSyncTest {
             field.onEditorAction(EditorInfo.IME_ACTION_DONE);
             settle();
             assertNull(server.endpoint);
-            field.setText("TEST 1234 ABCD");
+            field.setText("TEST 2345 ABCD");
             field.onEditorAction(EditorInfo.IME_ACTION_DONE);
             settle();
             String origin="https://www.system.oceanoazuldrones.com.br";

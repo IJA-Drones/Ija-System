@@ -66,6 +66,9 @@ final class ReportSync {
     private Completion job;
     private boolean waiting;
     private volatile Object attempt;
+    // Only the current dialog may remember a rejected one-time code. Never persist or log it.
+    private String rejectedCode;
+    private static final String INVALID_CODE="Código inválido, usado ou expirado. Confira a digitação ou gere outro no Agro.";
     private long expiresAt;
     volatile ReportQueue.Device device;
     private volatile ReportQueue.Entry inFlight;
@@ -94,6 +97,7 @@ final class ReportSync {
     }
 
     synchronized void cancelPair() {
+        rejectedCode=null;
         if(pairing) {
             attempt=null;
             status="Vínculo cancelado. Se necessário, gere outro código.";
@@ -103,6 +107,7 @@ final class ReportSync {
     synchronized void pair(String base,String code) {
         if(pairing || loading || locked || device!=null || base.isEmpty() || !base.equals(ReportGateway.origin(base))
                 || code.isEmpty() || !code.equals(ReportGateway.code(code))) return;
+        if(code.equals(rejectedCode)) {status=INVALID_CODE;return;}
         Object request=new Object();
         attempt=request;
         pairing=true;
@@ -110,6 +115,7 @@ final class ReportSync {
         requests.execute(()->{
             ReportQueue.Device linked=null;
             String error="Falha na conexão com o Agro. Confira a internet.";
+            boolean rejected=false;
             try {
                 byte[] data=new JSONObject().put("codigo",code).toString().getBytes(StandardCharsets.UTF_8);
                 ReportGateway.Response reply=gateway.post(base,ReportGateway.PAIR,null,data);
@@ -117,20 +123,29 @@ final class ReportSync {
                     String token=reply.data.getString("token"),name=reply.data.getString("nome").trim();
                     if(token.matches("[A-Za-z0-9_-]{43}") && !name.isEmpty())
                         linked=new ReportQueue.Device(base,name,token);
-                } else if(reply.status==429) error="Muitas tentativas. Aguarde e tente novamente.";
+                } else if(reply.status==401) {rejected=true;error=INVALID_CODE;}
+                else if(reply.status==429) error="Muitas tentativas. Aguarde e tente novamente.";
                 else if(reply.status>=400 && reply.status<500)
                     error="Confira o código. Se expirou, gere outro no Agro.";
             } catch(Exception ignored) {}
             final ReportQueue.Device result=linked;
             final String message=error;
+            final boolean invalid=rejected;
             disk.execute(()->{
                 try {
-                    if(request!=attempt) return;
-                    if(result==null) {status=message;return;}
+                    synchronized(ReportSync.this) {
+                        if(request!=attempt) return;
+                        if(result==null) {
+                            if(invalid) rejectedCode=code;
+                            status=message;
+                            return;
+                        }
+                    }
                     queue.pair(result);
                     synchronized(ReportSync.this) {
                         if(request==attempt) {
                             pending=0;
+                            rejectedCode=null;
                             device=result;
                             status="Controle vinculado.";
                             pairing=false;

@@ -716,12 +716,6 @@
     clearInterval(journey.timer); journey.watch = null; journey.timer = null;
     journey.status = 'Jornada encerrada.'; notify();
   }
-  async function loadPainel() {
-    const r = await api.get('/api/mobile/agente/painel?demo=false', state.token);
-    state.painel = r; store.set('agente_painel', r);
-    try { state.me = await api.get('/api/mobile/me', state.token); store.set('agente_me', state.me); } catch (e) { /* mantém o último */ }
-    return r;
-  }
   function agente(rest) {
     if (!state.token) return agenteLogin();
     if (rest[0] === 'visita') return visita(Number(rest[1]));
@@ -753,9 +747,12 @@
     });
   }
   function painel() {
-    let erro = null, loading = false;
+    const token = state.token;
+    let erro = null, loading = false, closed = false;
+    const active = () => !closed && token === state.token;
     const dist = (o) => (agentPos && o.latitude != null && o.longitude != null) ? haversine([agentPos.coords.latitude, agentPos.coords.longitude], [o.latitude, o.longitude]) : null;
     const draw = () => {
+      if (!active()) return;
       const p = state.painel || {}, ag = state.agente || {}, resumo = p.resumo_hoje || {};
       const quarteiroes = p.quarteiroes || [], alertasAg = p.alertas || [];
       const ocorrencias = (p.ocorrencias || []).slice().sort((a, b) => (dist(a) ?? 1e12) - (dist(b) ?? 1e12));
@@ -804,20 +801,34 @@
       $app.querySelectorAll('[data-maps]').forEach((a) => a.addEventListener('click', (e) => { if (/iphone|ipad|ipod/i.test(navigator.userAgent)) { e.preventDefault(); window.open(a.dataset.maps, '_blank'); } }));
     };
     async function load() {
-      if (loading) return; loading = true; draw();
-      try { await loadPainel(); erro = null; }
-      catch (e) {
-        if (e instanceof ApiError && e.status === 401) { journeyStop(); setAgente(null, null); loading = false; render(); return; }
+      if (!active() || loading) return;
+      loading = true; draw();
+      try {
+        const data = await api.get('/api/mobile/agente/painel?demo=false', token);
+        if (!active()) return;
+        state.painel = data; store.set('agente_painel', data);
+        const me = await api.get('/api/mobile/me', token);
+        if (!active()) return;
+        state.me = me; store.set('agente_me', me);
+        erro = null;
+      } catch (e) {
+        if (token !== state.token) return;
+        if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
+          journeyStop(); setAgente(null, null);
+          if (/^#agente(?:\/|$)/.test(location.hash)) render();
+          toast(e.message);
+          return;
+        }
         erro = e instanceof ApiError ? e.message : (state.painel ? 'Sem conexão: mostrando dados salvos no aparelho.' : e.message);
       }
       loading = false; draw();
     }
     draw(); load();
-    currentPosition().then((p) => { agentPos = p; draw(); }).catch(() => {});
+    currentPosition().then((p) => { if (active()) { agentPos = p; draw(); } }).catch(() => {});
     journey.onChange = draw;
     const onOutbox = () => load();
     document.addEventListener('outbox', onOutbox);
-    return () => { journey.onChange = null; document.removeEventListener('outbox', onOutbox); };
+    return () => { closed = true; journey.onChange = null; document.removeEventListener('outbox', onOutbox); };
   }
   function visita(idx) {
     const p = state.painel || {}; const q = (p.quarteiroes || [])[idx];

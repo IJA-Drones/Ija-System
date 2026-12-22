@@ -47,8 +47,9 @@ class ReportGateway {
     }
 
     static String code(String value) {
-        String clean=value.replaceAll("[\\s-]","").toUpperCase(Locale.ROOT);
-        return clean.matches("[A-Z0-9]{12}")?clean:"";
+        // Same alphabet as CODE_ALPHABET in agro/relatos_ia.py. Never guess a similar character.
+        String clean=value.replaceAll("[\\s\\p{Zs}-]","");
+        return clean.matches("[A-HJ-NP-Za-hj-np-z2-9]{12}")?clean.toUpperCase(Locale.ROOT):"";
     }
 
     // Build the body once. Every retry reuses exactly the same id, image and time.
