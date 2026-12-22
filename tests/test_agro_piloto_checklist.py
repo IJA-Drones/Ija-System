@@ -7,6 +7,7 @@ from io import BytesIO
 import pytest
 from flask import Response
 from PIL import Image, ImageDraw
+from pypdf import PdfReader
 from sqlalchemy.exc import SQLAlchemyError
 
 from app import create_app
@@ -333,8 +334,16 @@ def skybox_files(app, monkeypatch):
     def stream(marker, range_header=None, **kwargs):
         return Response(files[marker], mimetype="image/jpeg")
 
+    def download(marker, *, max_bytes, **kwargs):
+        if marker not in files:
+            raise skybox.SkyboxError(f"Foto ausente em {marker}")
+        assert len(files[marker]) <= max_bytes
+        return files[marker]
+
+    monkeypatch.setattr(skybox, "_request", lambda *a, **kw: pytest.fail("Acesso WebDAV externo inesperado"))
     monkeypatch.setattr(skybox, "skybox_enabled", lambda: True)
     monkeypatch.setattr(skybox, "upload_file_to_skybox", upload)
+    monkeypatch.setattr(skybox, "download_skybox_bytes", download)
     monkeypatch.setattr(skybox, "delete_skybox_file", lambda marker, **kwargs: files.pop(marker, None))
     monkeypatch.setattr(skybox, "stream_skybox_file", stream)
     return files
@@ -403,13 +412,126 @@ def test_pilot_edits_own_previous_week_without_changing_current_record(app, form
     assert "PLACA-TESTE" not in pilot.get(HISTORY_URL).text
 
 
-@pytest.mark.parametrize("role", ["diretor", "dev"])
-def test_agro_management_can_add_and_replace_photos_with_revision_control(app, form, admin_records, skybox_files, role):
+def management_client(app, role):
     with app.app_context():
         db.session.add(Usuario(id=4, login=role, nome_uvis=role, senha_hash="unused", tipo_usuario=role,
                                prefeitura_id=1, trabalha_agro=True))
         db.session.commit()
-    client = logged_client(app, 4)
+    return logged_client(app, 4)
+
+
+def checklist_pdf(client, detail_url):
+    response = client.get(f"{detail_url}/pdf")
+    assert response.status_code == 200 and response.mimetype == "application/pdf"
+    assert response.headers["Content-Disposition"].startswith("attachment;")
+    assert response.cache_control.private and response.cache_control.no_store
+    pdf = PdfReader(BytesIO(response.data))
+    assert pdf.metadata.author == "IJA Drones"
+    text = " ".join(" ".join(page.extract_text() for page in pdf.pages).split())
+    assert "skybox://" not in text and "/imagens/" not in text
+    return text, {image.image.size for page in pdf.pages for image in page.images}
+
+
+@pytest.mark.parametrize("role", ["diretor", "dev"])
+def test_checklist_pdf_contains_only_the_requested_equipment_and_its_photos(app, form, skybox_files, role):
+    client = management_client(app, role)
+    result = logged_client(app).post(URL, data={
+        **form, "freio_mao": "0", "condicao_embreagem_freios": "Folga na alavanca",
+        "observacoes_equipamento": "Cabo & trava", "imagens_veiculo": photo(), "imagens_drone": photo(width=16),
+    })
+    assert result.status_code == 303
+    with app.app_context():
+        urls = {row.tipo: f"{ADMIN_URL}/{row.id}" for row in ChecklistSemanalAgro.query.all()}
+    listing, detail = client.get(ADMIN_URL), client.get(urls["veiculo"])
+    assert listing.status_code == detail.status_code == 200
+    assert "PDF do veículo" in listing.text and "PDF do drone" in listing.text
+    assert detail.text.count("Exportar PDF") >= 2
+    for url in urls.values():
+        assert f"{url}/pdf" in listing.text and f"{url}/pdf" in detail.text
+    vehicle, vehicle_sizes = checklist_pdf(client, urls["veiculo"])
+    drone, drone_sizes = checklist_pdf(client, urls["drone"])
+    for text, sizes in ((vehicle, vehicle_sizes), (drone, drone_sizes)):
+        assert "Checklist semanal" in text and "Foto indisponível" not in text
+        assert (640, 160) in sizes and any(width == height for width, height in sizes)
+    for value in ("PLACA-TESTE", "Folga na alavanca"):
+        assert value in vehicle and value not in drone
+    for value in ("DRONE-TESTE", "Cabo & trava"):
+        assert value in drone and value not in vehicle
+    assert (12, 8) in vehicle_sizes - drone_sizes and (16, 8) in drone_sizes - vehicle_sizes
+
+
+def test_checklist_pdf_isolates_week_pilot_and_city_and_reports_missing_photo(app, form, skybox_files, monkeypatch):
+    client, pilot = management_client(app, "dev"), logged_client(app)
+    assert pilot.post(URL, data={**form, "imagens_veiculo": photo()}).status_code == 303
+    with app.app_context():
+        detail = f"{ADMIN_URL}/{ChecklistSemanalAgro.query.filter_by(tipo='veiculo').one().id}"
+        ChecklistSemanalAgro.query.filter_by(tipo="drone").one().prefeitura_id = 2
+        db.session.commit()
+    other = {**form, "freio_mao": "0", "condicao_embreagem_freios": "Outra inspeção"}
+    assert logged_client(app, 3).post(URL, data=other).status_code == 303
+    monkeypatch.setattr(checklists, "agora_brasilia_naive", lambda: NOW + timedelta(days=7))
+    assert pilot.post(URL, data=other).status_code == 303
+    skybox_files.clear()
+    text, _ = checklist_pdf(client, detail)
+    assert "Foto indisponível" in text and "PLACA-TESTE" in text
+    assert "DRONE-TESTE" not in text and "Outra inspeção" not in text
+
+
+def test_checklist_pdf_requires_both_role_and_export_permission(app, admin_records):
+    detail = f"{ADMIN_URL}/{admin_records['veiculo']}"
+    pdf = f"{detail}/pdf"
+    assert app.test_client().get(pdf).status_code == 302
+    assert logged_client(app).get(pdf).status_code == 403
+    director, admin = management_client(app, "diretor"), logged_client(app, 2)
+    assert admin.get(pdf).status_code == 403
+    assert director.get(f"{ADMIN_URL}/999999/pdf").status_code == 404
+    with app.app_context():
+        db.session.get(Usuario, 4).trabalha_agro = False
+        db.session.commit()
+    assert director.get(pdf).status_code == 403
+    with app.app_context():
+        for role in ("diretor", "admin"):
+            db.session.add(CentralTiPerfilConfiguracao(perfil_codigo=role, versao=2))
+            for code in ("area:agro", "agro.checklists.consultar"):
+                db.session.add(CentralTiSelecao(perfil_codigo=role, codigo=code))
+        db.session.add(CentralTiSelecao(perfil_codigo="admin", codigo="agro.checklists.exportar"))
+        db.session.commit()
+    for client in (director, admin):
+        assert client.get(pdf).status_code == 403
+        for url in (ADMIN_URL, detail):
+            page = client.get(url)
+            assert page.status_code == 200 and pdf not in page.text and "Exportar PDF" not in page.text
+            assert "PDF do veículo" not in page.text and "PDF do drone" not in page.text
+    with app.app_context():
+        db.session.add(CentralTiSelecao(perfil_codigo="diretor", codigo="agro.checklists.exportar"))
+        db.session.commit()
+    assert director.get(pdf).status_code == 200 and pdf in director.get(detail).text
+
+
+def test_pdf_keeps_identification_and_all_photos_across_pages(app, form, skybox_files):
+    note = "Observação <freio> & revisão. " * 60 + "Fim do relato."
+    assert logged_client(app).post(URL, data={
+        **form, "drone_id": "", "freio_mao": "0", "condicao_embreagem_freios": note,
+        "imagens_veiculo": [photo(width=w) for w in range(12, 18)],
+    }).status_code == 303
+    with app.app_context():
+        record_id = ChecklistSemanalAgro.query.one().id
+    response = management_client(app, "dev").get(f"{ADMIN_URL}/{record_id}/pdf")
+    assert response.status_code == 200
+    pdf = PdfReader(BytesIO(response.data))
+    assert len(pdf.pages) >= 2
+    for i, page in enumerate(pdf.pages, 1):
+        text = page.extract_text()
+        assert "Checklist semanal do veículo" in text and f"Página {i}" in text
+        assert any(image.image.size == (1024, 1024) for image in page.images)
+    text = " ".join(" ".join(page.extract_text() for page in pdf.pages).split())
+    assert "Fim do relato." in text and "Observação <freio> & revisão." in text
+    assert all(f"Foto {i} de 6" in text for i in range(1, 7))
+
+
+@pytest.mark.parametrize("role", ["diretor", "dev"])
+def test_agro_management_can_add_and_replace_photos_with_revision_control(app, form, admin_records, skybox_files, role):
+    client = management_client(app, role)
     edit_url = f"/agro/checklists/{admin_records['drone']}/editar"
     data = {**form, "checklist_revision": edit_revision(client, edit_url, "drone")}
     result = client.post(edit_url, data={**data, "imagens_drone": photo()})

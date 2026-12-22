@@ -59,6 +59,14 @@
                         aria-expanded="false" aria-controls="{{ prefix }}-{{ registro.id }}">
                   <i class="bi bi-card-list me-1"></i> Ver dados
                 </button>
+                {% if checklist_agro and pode_exportar %}
+                {% set pdf_url = url_for('main.agro_checklist_semanal_pdf', checklist_id=registro.id) %}
+                <a class="btn btn-sm btn-outline-success rounded-pill px-3" href="{{ pdf_url }}"
+                   title="Exportar PDF · {{ registro.subtitulo }}"
+                   data-ti-allowed="{{ 'true' if central_ti_url_allowed is not defined or central_ti_url_allowed(pdf_url, 'GET') else 'false' }}">
+                  <i class="bi bi-file-earmark-pdf me-1" aria-hidden="true"></i> Exportar PDF
+                </a>
+                {% endif %}
                 {% set edit_url = registro.editar_url or url_for('main.editar_checklist_semanal', tipo=registro.tipo, checklist_id=registro.id, **filtros_lista|default({})) %}
                 {% if registro.pode_corrigir is not defined or registro.pode_corrigir %}
                 <a class="btn btn-sm btn-outline-secondary rounded-pill px-3"

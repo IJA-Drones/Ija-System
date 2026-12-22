@@ -2,9 +2,10 @@ import hashlib
 import json
 from datetime import date, datetime, time
 
-from flask import abort, flash, redirect, render_template, request, url_for
+from flask import abort, flash, redirect, render_template, request, send_file, url_for
 from flask_login import current_user, login_required
 from sqlalchemy.orm import defer, selectinload
+from werkzeug.utils import secure_filename
 
 from app.extensions import db
 from app.models import ChecklistSemanalAgro, ChecklistSemanalAgroImagem, EquipamentoAgro, EquipeAgro, PilotoAgro
@@ -24,6 +25,13 @@ from app.shared.query_filters import id_search_clause
 
 LIST_ENDPOINT = "main.agro_checklists_semanais"
 DETAIL_ENDPOINT = "main.agro_checklist_semanal_detalhe"
+PDF_ENDPOINT = "main.agro_checklist_semanal_pdf"
+
+
+def _can_export():
+    return normalize_role(current_user.tipo_usuario) in {"diretor", "dev"} and can_access_endpoint(
+        current_user, PDF_ENDPOINT, legacy=can_access_agro_panel(current_user),
+    )
 
 
 def _require_admin(*, correction=False):
@@ -165,6 +173,7 @@ def register_routes(bp):
         return render_template(
             "admin_checklists_semanais.html", grupos=groups, totais=build_admin_checklists_totals(groups), filters=filters,
             lista_url=url_for(LIST_ENDPOINT), central_url=url_for("main.admin_agro"), checklist_agro=True,
+            pode_exportar=_can_export(),
         )
 
     @bp.get("/agro/checklists/semanais/<int:checklist_id>")
@@ -195,8 +204,25 @@ def register_routes(bp):
                   "itens_ok": group["itens_ok"], "itens_total": group["itens_total"]}
         return render_template(
             "admin_checklist_semanal_detalhe.html", **group, totais=totals,
-            lista_url=url_for(LIST_ENDPOINT), checklist_agro=True,
+            lista_url=url_for(LIST_ENDPOINT), checklist_agro=True, pode_exportar=_can_export(),
         )
+
+    @bp.get("/agro/checklists/semanais/<int:checklist_id>/pdf")
+    @login_required
+    def agro_checklist_semanal_pdf(checklist_id):
+        if not _can_export():
+            abort(403)
+        from app.modules.agro.checklist_pdf import build_checklist_pdf
+
+        query = _scope().filter_by(id=checklist_id).options(selectinload(ChecklistSemanalAgro.imagens))
+        row = _with_labels(query).first_or_404()
+        checklist = row[0]
+        identifier = secure_filename(checklist.equipamento_identificacao) or str(checklist.id)
+        filename = f"ija-drones-checklist-{checklist.tipo}-{identifier}-{checklist.semana_inicio}-{checklist.id}.pdf"
+        pdf = build_checklist_pdf(_record(*row), checklist)
+        response = send_file(pdf, mimetype="application/pdf", as_attachment=True, download_name=filename)
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
 
     @bp.get("/agro/checklists/semanais/<int:checklist_id>/imagens/<int:imagem_id>")
     @login_required

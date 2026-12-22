@@ -1098,6 +1098,9 @@
   "main.agro_checklist_semanal_detalhe": {
     "GET": "agro.checklists.consultar"
   },
+  "main.agro_checklist_semanal_pdf": {
+    "GET": "agro.checklists.exportar"
+  },
   "main.agro_checklist_semanal_imagem": {
     "GET": "agro.checklists.consultar"
   },
