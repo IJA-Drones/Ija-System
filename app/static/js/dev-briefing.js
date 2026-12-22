@@ -84,8 +84,10 @@
           const link = document.createElement('a'); link.href = item.url; link.textContent = item.label; links.append(link);
         }
         result.append(links);
-        const button = !listen.hidden && root.azulCompanion?.attachSpeech(speech, payload.speech, 'Ouvir resumo');
-        setStatus(button ? 'Resumo atualizado. Use o controle abaixo para ouvir ou parar a narração.' : 'Resumo atualizado.');
+        const ready = 'Resumo atualizado. Use o controle abaixo para ouvir ou parar a narração.';
+        const button = !listen.hidden && root.azulCompanion?.attachSpeech(speech, payload.speech, 'Ouvir resumo',
+          message => { if (speech.contains(button) && !listen.hidden) setStatus(message || ready); });
+        setStatus(button ? ready : 'Resumo atualizado.');
         if (speak && button) button.click();
       } catch (error) {
         if (version !== generation) return;

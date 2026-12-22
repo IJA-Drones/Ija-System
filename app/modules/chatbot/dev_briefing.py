@@ -141,6 +141,6 @@ def build(user):
     if total > 1:
         lines.append('Um mesmo problema pode gerar mais de uma ocorrência HTTP.')
     text = '\n\n'.join(lines)
-    return {'answer': text, 'speech': voice.offer(text, user), 'links': links,
+    return {'answer': text, 'speech': voice.offer(text, user, progressive=True), 'links': links,
             'metrics': {'errors_24h': total, 'server_errors_24h': server},
             'generated_at': now.replace(tzinfo=timezone.utc).isoformat()}

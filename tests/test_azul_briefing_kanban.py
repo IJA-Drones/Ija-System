@@ -1,13 +1,14 @@
 """Resumo voluntário e prioridades do Painel Dev com o escopo do Kanban."""
 from datetime import timedelta
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from app.extensions import db
 from app.models import Usuario
 from app.modules.chatbot import dev_briefing
 from app.modules.suporte_interno.models import SprintEquipe, TarefaEquipe
 from app.shared.timezone import now_brazil_naive
-from tests.test_suporte_interno import app, logged_in
+from tests.test_azul_voice import wav
+from tests.test_suporte_interno import TOKEN, app, logged_in
 
 
 BOARD = '/suporte-interno/quadro'
@@ -55,6 +56,37 @@ def test_resumo_inclui_a_sprint_no_texto_e_na_oferta_de_voz(app):
             board = dev_briefing._board_summary(db.session.get(Usuario, 3))
             assert board['texto'] in payload['answer']
             assert board['alta_sem_responsavel'] == board['revisao'] == 1
+
+
+def test_resumo_falado_preserva_texto_acesso_e_cache_por_trecho(app):
+    _seed(app)
+    app.config.update(OPENAI_API_KEY='teste', AZUL_VOICE_PROFILE='jet', AZUL_VOICE_ENABLED=True,
+                      AZUL_VOICE_PER_MINUTE=6, AZUL_VOICE_DAILY_LIMIT=100)
+    dev, outra_sessao, sem_acesso = (logged_in(app, uid) for uid in (3, 3, 1))
+    resumo = dev.get('/dev/briefing').json
+    oferta = resumo['speech']
+    partes = oferta['parts']
+    assert 2 <= len(partes) <= 3
+    with dev.session_transaction() as sessao:
+        assert sessao['azul_meter_session']
+
+    def ouvir(cliente, token):
+        return cliente.post(oferta['url'], json={'token': token}, headers={'X-CSRFToken': TOKEN})
+
+    with patch.object(dev_briefing.voice, 'synthesize', side_effect=lambda texto: wav()) as gerar, \
+            patch('app.modules.chatbot.azul.consume_help_quota', return_value=True) as cota:
+        for parte in partes:
+            assert ouvir(dev, parte).headers['X-Azul-Audio-Source'] == 'generated'
+            assert ouvir(dev, parte).headers['X-Azul-Audio-Source'] == 'memory'
+            assert ouvir(outra_sessao, parte).status_code == 409
+            assert ouvir(sem_acesso, parte).status_code == 403
+        textos = [chamada.args[0] for chamada in gerar.call_args_list]
+        assert ' '.join(textos).split() == resumo['answer'].split()
+        assert gerar.call_count == len(partes)
+        assert cota.call_args_list == [call(3, voice=True)] * len(partes)
+        # Clientes antigos continuam a receber a leitura completa com um único token.
+        assert ouvir(dev, oferta['token']).status_code == 200
+        gerar.assert_called_with(resumo['answer'])
 
 
 def test_prioridades_e_resumo_respeitam_visibilidade_do_estagiario(app):

@@ -72,6 +72,21 @@ da conexão é limitada entre 45 e 170 segundos conforme o texto, além dos limi
 de memória, concorrência e consumo. Uma resposta longa pode levar mais tempo
 na primeira geração; o cache evita repetir esse trabalho dentro do mesmo escopo.
 
+Para o resumo diário e as respostas longas do Kanban, os perfis JET e Bossa
+podem iniciar a leitura por trechos. Ao escolher ouvir, o navegador solicita
+até dois trechos em paralelo e toca as frases na ordem original. Cada trecho
+tem assinatura, verificação de acesso, conferência da transcrição e medição
+próprias. O áudio pode fazer uma pausa se o próximo trecho ainda estiver em
+preparação. Interromper a reprodução cancela as requisições do navegador.
+Chamadas já iniciadas no provedor podem gerar cobrança.
+
+Uma leitura longa pode consumir até três gerações de voz. O sistema consulta
+o saldo das cotas antes de dividir o texto e confere o limite novamente
+ao gerar cada parte. Se houver saldo para uma única geração, o servidor
+oferece o texto integral. Ouvir um trecho já em cache na mesma sessão e com
+o mesmo perfil de voz dispensa outra geração. Apenas ler o resumo não inicia
+a narração.
+
 A tarifa inicial é **US$ 0,05 por minuto ativo**, revisada em 24/11/2026 na
 [documentação do modelo](https://developers.openai.com/api/docs/models/gpt-live-1.1).
 WebSockets usam duração ativa. Antes da conexão é reservado o teto da duração;

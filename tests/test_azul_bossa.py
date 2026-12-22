@@ -64,6 +64,35 @@ def test_bossa_narration_uses_approved_voice_exact_text_no_backend_and_a_final_r
         assert event['reserved_brl'] > event['cost_brl']
 
 
+def test_live_padding_is_trimmed_only_outside_the_spoken_content():
+    silence = b'\0\0' * 24000
+    margin = silence[:4800 * 2]
+    speech = b'\x00\x02' * 480 + silence + b'\x00\xfe' * 480
+    assert live_voice._trim_padding(silence + speech + silence) == margin + speech + margin
+    assert live_voice._trim_padding(speech) == speech
+
+
+@pytest.mark.parametrize('code,count,valid', [
+    ('404', '2', True),
+    ('quatro zero quatro', 'duas', True),
+    ('quatro zero três', 'duas', False),
+    ('quatro zero quatro', 'três', False),
+    ('404', '12', False),
+])
+def test_briefing_only_accepts_the_exact_spoken_http_figures(env, code, count, valid):
+    app, _, _ = env
+    approved = 'HTTP 404, em endereço sem rota registrada: 2 ocorrências.'
+    spoken = f'HTTP {code}, em endereço sem rota registrada: {count} ocorrências.'
+    with app.test_request_context(), patch('websockets.sync.client.connect') as connect, patch.object(
+            live_voice.time, 'monotonic', Clock()):
+        provider(connect, spoken)
+        if valid:
+            assert voice.synthesize(approved, profile='jet').read(4) == b'RIFF'
+        else:
+            with pytest.raises(ValueError, match='does not match'):
+                voice.synthesize(approved, profile='jet')
+
+
 @pytest.mark.parametrize('transcript,chunk,finalize,error', [
     ('Confira o item 13.',b'\x00\x02'*240,True,False),
     ('Confira o item 12.',b'\x00',True,False),

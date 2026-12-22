@@ -200,6 +200,45 @@ def test_quota_is_per_account_with_daily_budget(env):
         assert azul.consume_help_quota(10)
 
 
+def test_voice_quota_estimate_never_creates_or_repairs_the_quota_store(env, tmp_path):
+    app, _, _ = env
+    app.config.update(AZUL_VOICE_PER_MINUTE=6, AZUL_VOICE_DAILY_LIMIT=4)
+    path = tmp_path / 'azul_help_quota.sqlite'
+    with app.test_request_context():
+        assert azul.voice_quota_remaining(9) == 4
+        assert not path.exists()
+        path.touch()
+        assert azul.voice_quota_remaining(9) == 4
+        assert path.stat().st_size == 0
+        path.write_bytes(b'not a SQLite database')
+        assert azul.voice_quota_remaining(9) == 0
+        assert path.read_bytes() == b'not a SQLite database'
+
+
+def test_voice_quota_estimate_tracks_minute_user_day_and_shared_day(env):
+    app, _, _ = env
+    now = 86400
+    limits = dict(voice_per_minute=2, user_audio_per_day=3, internal_daily_voice=5)
+    with app.app_context(), patch.object(azul, 'time', SimpleNamespace(time=lambda: now)), \
+            patch.object(azul.settings, 'get', side_effect=limits.get):
+        assert azul.consume_help_quota(9, voice=True)
+        assert azul.voice_quota_remaining(9) == 1
+        assert azul.consume_help_quota(9, voice=True)
+        assert azul.voice_quota_remaining(9) == 0
+        assert azul.voice_quota_remaining(10) == 2
+        now += 60
+        assert azul.voice_quota_remaining(9) == 1
+        assert azul.consume_help_quota(9, voice=True)
+        assert azul.voice_quota_remaining(9) == 0
+        assert azul.consume_help_quota(10, voice=True)
+        assert azul.voice_quota_remaining(11) == 1
+        assert azul.consume_help_quota(11, voice=True)
+        assert azul.voice_quota_remaining(12) == 0
+        assert not azul.consume_help_quota(12, voice=True)
+        now += 86400
+        assert azul.voice_quota_remaining(9) == 2
+
+
 def test_general_endpoint_and_content_type(env, context):
     app, client, _ = env
     app.config['OPENAI_API_KEY'] = ''

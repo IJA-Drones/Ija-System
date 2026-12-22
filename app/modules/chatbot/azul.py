@@ -4,6 +4,7 @@ import json
 import re
 import sqlite3
 import time
+from contextlib import closing
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -36,6 +37,7 @@ MAX_HISTORY_CHARS = 18000
 MAX_HISTORY_MESSAGE_CHARS = 3000
 # Also accommodates JSON-escaped Unicode within the bounded text budget.
 MAX_REQUEST_BYTES = 128000
+QUOTA_FILE = 'azul_help_quota.sqlite'
 
 
 def general_faq(message):
@@ -278,21 +280,52 @@ def relevant_links(message, authorized_links):
     return authorized_links[:6] if general_request else []
 
 
+def _voice_limits(user_id, now):
+    return [(f'voice:user:{user_id}:{now // 60}', settings.get('voice_per_minute')),
+            (f'voice:user-day:{user_id}:{now // 86400}', settings.get('user_audio_per_day')),
+            (f'voice:day:{now // 86400}', settings.get('internal_daily_voice'))]
+
+
+def voice_quota_remaining(user_id):
+    """Read-only estimate for splitting narration. Each generation still checks quota atomically."""
+    now = int(time.time())
+    path = Path(current_app.instance_path) / QUOTA_FILE
+    try:
+        limits = dict(_voice_limits(user_id, now))
+        initial = min(limits.values())
+        if initial <= 0:
+            return 0
+        try:
+            path.stat()
+        except FileNotFoundError:
+            return initial
+        with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=0.1)) as conn:
+            if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='quota'").fetchone():
+                return initial
+            keys = ','.join('?' for _ in limits)
+            rows = conn.execute(f'SELECT key, count FROM quota WHERE key IN ({keys}) AND expires >= ?', (*limits, now))
+            for key, count in rows:
+                if not isinstance(count, int) or count < 0:
+                    return 0
+                limits[key] -= count
+    except (OSError, sqlite3.Error, control_store.StoreError):
+        return 0
+    return max(0, min(limits.values()))
+
+
 def consume_help_quota(user_id, *, export=False, voice=False, transcribe=False):
     """Per-account minute limit and shared daily budget, without message storage."""
     now = int(time.time())
     limits = ([(f'transcribe:user:{user_id}:{now // 60}', 6),
                (f'transcribe:user-day:{user_id}:{now // 86400}', settings.get('user_audio_per_day')),
                (f'transcribe:day:{now // 86400}', settings.get('internal_daily_transcribe'))] if transcribe else
-              [(f'voice:user:{user_id}:{now // 60}', settings.get('voice_per_minute')),
-               (f'voice:user-day:{user_id}:{now // 86400}', settings.get('user_audio_per_day')),
-               (f'voice:day:{now // 86400}', settings.get('internal_daily_voice'))] if voice else
+              _voice_limits(user_id, now) if voice else
               [(f'export:user:{user_id}:{now // 60}', 3),
                (f'export:day:{user_id}:{now // 86400}', 50)] if export else
               [(f'user:{user_id}:{now // 60}', 8),
                (f'day:{now // 86400}', settings.get('internal_daily_text'))])
     Path(current_app.instance_path).mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(str(Path(current_app.instance_path) / 'azul_help_quota.sqlite'), timeout=2) as conn:
+    with sqlite3.connect(str(Path(current_app.instance_path) / QUOTA_FILE), timeout=2) as conn:
         conn.execute('CREATE TABLE IF NOT EXISTS quota (key TEXT PRIMARY KEY, count INTEGER, expires INTEGER)')
         conn.execute('BEGIN IMMEDIATE')
         conn.execute('DELETE FROM quota WHERE expires < ?', (now,))

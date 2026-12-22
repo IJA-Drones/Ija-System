@@ -11,8 +11,8 @@
     try { steps = JSON.parse(root.querySelector('[data-guide-config]')?.textContent || '[]'); } catch (_) { /* Text chat still works. */ }
     if (!Array.isArray(steps)) steps = [];
     let stepIndex = 0, guideOpener = null, highlighted = null;
-    let audio = null, audioRequest = null, voiceButton = null, voiceVersion = 0;
-    let thinking = false, listening = false, voicePlaying = false, reactionTimer = null, speechContext = null;
+    let audio = null, audioRequest = null, voiceButton = null, voiceVersion = 0, statusListener = null;
+    let thinking = false, listening = false, voicePlaying = false, reactionTimer = null, speechContext = null, playbackContext = null;
     const clips = new Map();
     // A narração do guia e do resumo também pode ficar fora do painel do chat.
     const speechButtons = new WeakSet();
@@ -21,7 +21,10 @@
         if (speechButtons.has(button)) button.style.display = root.dataset.soundEnabled === '1' ? '' : 'none';
       }
     });
-    const setVoiceStatus = text => { if (voiceStatus) voiceStatus.textContent = text; };
+    function setVoiceStatus(text) {
+      if (voiceStatus) voiceStatus.textContent = text;
+      statusListener?.(text);
+    }
     function droneState(value) { root.dataset.droneState = value; }
     function settleDrone() { droneState(voicePlaying ? 'speak' : (thinking || audioRequest) ? 'think' : listening ? 'listen' : 'idle'); }
     function stopVoice() {
@@ -30,6 +33,7 @@
       audioRequest?.abort();
       audioRequest = null;
       if (audio) { audio.pause?.(); try { audio.stop?.(); } catch (_) {} audio.src = ''; audio = null; }
+      if (playbackContext) { playbackContext.close().catch(() => {}); playbackContext = null; }
       voicePlaying = false;
       if (voiceButton) {
         voiceButton.textContent = voiceButton.dataset.idleLabel || 'Ouvir resposta';
@@ -38,14 +42,68 @@
       }
       voiceButton = null;
       setVoiceStatus('');
+      statusListener = null;
       settleDrone();
     }
     function clearAudio() {
       stopVoice();
-      for (const url of clips.values()) URL.revokeObjectURL(url);
+      for (const clip of clips.values()) URL.revokeObjectURL(clip.url);
       clips.clear();
     }
-    function attachSpeech(container, offer, idleLabel = 'Ouvir resposta') {
+    async function loadClip(token, recording, controller, previous) {
+      const key = recording || token + '|' + (root.dataset.voiceProfile || 'original') + '|' + (root.dataset.voiceStyle || '');
+      const cached = clips.get(key);
+      if (cached) {
+        clips.delete(key);
+        clips.set(key, cached);
+        return cached;
+      }
+      const signal = controller.signal;
+      const timer = setTimeout(() => controller.abort(), recording ? 10000 : 185000);
+      try {
+        const response = await fetch(recording || voiceUrl, recording ? {
+          signal, credentials: 'same-origin'
+        } : {
+          method: 'POST', signal,
+          headers: {'Content-Type': 'application/json', 'X-CSRFToken': root.dataset.csrf,
+            'X-Azul-Conversation': root.dataset.conversationId || '',
+            ...(root.dataset.token ? {'X-Portal-Chat-Token': root.dataset.token} : {})},
+          body: JSON.stringify({token})
+        });
+        if (signal.aborted) return;
+        if (!response.ok) {
+          const failure = await response.json().catch(() => ({}));
+          if (signal.aborted) return;
+          if (failure.code === 'audio_forbidden') {
+            root.azulAudioPolicy.revoke();
+            return;
+          }
+          if ([401, 403].includes(response.status) || failure.code === 'access_changed') {
+            root.dispatchEvent(new CustomEvent('azul:access-changed'));
+            return;
+          }
+          // A busy worker has not started or charged this part. Retry once after the prior part.
+          if (failure.code === 'voice_busy' && previous) {
+            const prior = await previous;
+            if (prior && !prior.error && !signal.aborted) return loadClip(token, recording, controller);
+          }
+          throw new Error(failure.error || 'A voz está indisponível agora. Continue pela resposta em texto.');
+        }
+        if (!/^audio\/(?:wav|x-wav|wave)(?:;|$)/i.test(response.headers.get('Content-Type') || '')) throw new Error('Não foi possível abrir o áudio. Atualize a página e tente novamente.');
+        const blob = await response.blob();
+        if (signal.aborted) return;
+        if (!blob.size || blob.size > 9 * 1024 * 1024) throw new Error('Este áudio não está disponível. Continue pela resposta em texto.');
+        const clip = {url: URL.createObjectURL(blob), blob};
+        clips.set(key, clip);
+        while (clips.size > 3) {
+          const oldest = clips.keys().next().value;
+          URL.revokeObjectURL(clips.get(oldest).url);
+          clips.delete(oldest);
+        }
+        return clip;
+      } finally { clearTimeout(timer); }
+    }
+    function attachSpeech(container, offer, idleLabel = 'Ouvir resposta', onStatus = null) {
       if (root.dataset.soundEnabled !== '1' || offer?.engine === 'browser-pt-BR') return;
       if (!offer || offer.url !== voiceUrl || typeof offer.token !== 'string' || typeof Audio !== 'function') return;
       const recorded = typeof offer.clip === 'string' && /^\/static\/audio\/azul-falas\/[a-f0-9]{64}\.wav(?:\?v=[a-f0-9]{12})?$/.test(offer.clip) ? offer.clip : null;
@@ -66,95 +124,112 @@
         }
         if (voiceButton === button) { stopVoice(); return; }
         const wasConversation = root.azulVoice?.isActive();
-        if (root.azulAudioPolicy && !await root.azulAudioPolicy.check('sound')) return;
-        if (wasConversation && !root.azulVoice?.isActive()) return;
+        stopVoice();
+        const version = voiceVersion;
+        const controller = new AbortController();
+        audioRequest = controller;
+        voiceButton = button;
+        statusListener = onStatus;
+        button.setAttribute('aria-pressed', 'true');
+        button.setAttribute('aria-busy', 'true');
+        button.textContent = 'Parar preparação';
+        settleDrone();
+
+        const parts = !recorded && root.dataset.portalChat === undefined && Array.isArray(offer.parts)
+          && [2, 3].includes(offer.parts.length) && offer.parts.every(part => typeof part === 'string' && part.length)
+          ? offer.parts : [offer.token];
+        // Unlock Web Audio on the original gesture, including "Ler resumo" followed by "Ouvir".
+        const Context = window.AudioContext || window.webkitAudioContext;
+        if (parts.length > 1 && Context && (!speechContext || speechContext.state === 'closed')) {
+          try {
+            playbackContext = new Context();
+            playbackContext.resume().catch(() => {});
+          } catch (_) { playbackContext = null; }
+        }
+        const context = playbackContext || speechContext;
+        const current = () => version === voiceVersion && !controller.signal.aborted;
+        function fail(error) {
+          if (version !== voiceVersion) return;
+          const message = error.name === 'AbortError' ? 'A preparação do áudio demorou. Tente novamente.' :
+            error.name === 'NotAllowedError' ? 'Áudio pronto. Clique em ouvir novamente para reproduzir.' : error.message;
+          stopVoice();
+          setVoiceStatus(message);
+          onStatus?.(message);
+          root.dispatchEvent(new CustomEvent('azul:voice-error'));
+        }
+        if (root.azulAudioPolicy && !await root.azulAudioPolicy.check('sound')) {
+          if (current()) stopVoice();
+          return;
+        }
+        if (!current()) return;
+        if (wasConversation && !root.azulVoice?.isActive()) { stopVoice(); return; }
         const sameProfile = !offer.profile || !root.dataset.voiceProfile || offer.profile === root.dataset.voiceProfile;
         const sameStyle = !root.dataset.voiceStyle || offer.style === root.dataset.voiceStyle || (!offer.style && root.dataset.voiceProfile === 'original');
         const selectedClip = sameProfile && sameStyle ? recorded : null;
-        const cacheKey = selectedClip || offer.token + '|' + (root.dataset.voiceProfile || 'original') + '|' + (root.dataset.voiceStyle || '');
-        stopVoice();
-        const version = voiceVersion;
-        voiceButton = button;
-        button.setAttribute('aria-pressed', 'true');
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), selectedClip ? 10000 : 185000);
-        try {
-          let url = clips.get(cacheKey), rawAudio = null;
-          if (!url) {
-            audioRequest = controller;
-            button.textContent = 'Parar preparação';
-            button.setAttribute('aria-busy', 'true');
-            setVoiceStatus(selectedClip ? agentText('Carregando a voz da Azul…') : agentText('Preparando a voz da Azul…'));
-            settleDrone();
-            const response = await fetch(selectedClip || voiceUrl, selectedClip ? {
-              signal:controller.signal, credentials:'same-origin'
-            } : {
-              method: 'POST', signal: controller.signal,
-              headers: {'Content-Type': 'application/json', 'X-CSRFToken': root.dataset.csrf,
-                'X-Azul-Conversation':root.dataset.conversationId || '',
-                ...(root.dataset.token ? {'X-Portal-Chat-Token':root.dataset.token} : {})},
-              body: JSON.stringify({token: offer.token})
-            });
-            if (version !== voiceVersion) return;
-            if (!response.ok) {
-              const failure = await response.json().catch(() => ({}));
-              if (failure.code === 'audio_forbidden') {
-                root.azulAudioPolicy.revoke();
-                return;
-              }
-              if ([401, 403].includes(response.status) || failure.code === 'access_changed') {
-                root.dispatchEvent(new CustomEvent('azul:access-changed'));
-                return;
-              }
-              throw new Error(failure.error || 'A voz está indisponível agora. Continue pela resposta em texto.');
-            }
-            if (!/^audio\/(?:wav|x-wav|wave)(?:;|$)/i.test(response.headers.get('Content-Type') || '')) throw new Error('Não foi possível abrir o áudio. Atualize a página e tente novamente.');
-            const blob = await response.blob();
-            if (speechContext) rawAudio = await blob.arrayBuffer();
-            if (version !== voiceVersion || controller.signal.aborted) return;
-            if (!blob.size || blob.size > 9 * 1024 * 1024) throw new Error('Este áudio não está disponível. Continue pela resposta em texto.');
-            url = URL.createObjectURL(blob);
-            clips.set(cacheKey, url);
-            while (clips.size > 3) {
-              const oldest = clips.keys().next().value;
-              URL.revokeObjectURL(clips.get(oldest)); clips.delete(oldest);
-            }
-          }
-          if (version !== voiceVersion) return;
-          audioRequest = null;
+        setVoiceStatus(selectedClip ? agentText('Carregando a voz da Azul…') : agentText('Preparando a voz da Azul…'));
+
+        // Keep at most two requests in flight. A later clip must never play ahead of an earlier one.
+        const pending = [];
+        let failedAhead = false;
+        function prepare(index) {
+          if (index >= parts.length || !current() || failedAhead) return;
+          const duplicate = parts.indexOf(parts[index]);
+          if (duplicate < index) { pending[index] = pending[duplicate]; return; }
+          pending[index] = loadClip(parts[index], selectedClip, controller, pending[index - 1]).catch(error => {
+            // Revocations stop immediately in loadClip. Other failures wait for their turn.
+            if (controller.signal.aborted) { fail(error); return; }
+            failedAhead = true;
+            return {error};
+          });
+        }
+        async function play(index) {
+          const clip = await pending[index];
+          if (!current() || !clip) return;
+          if (clip.error) throw clip.error;
           const playing = () => {
-            if (version !== voiceVersion) return;
+            if (!current()) return;
+            audio.onplaying = null;
             voicePlaying = true;
             button.textContent = 'Parar áudio';
             button.setAttribute('aria-busy', 'false');
             setVoiceStatus(agentText('A Azul está falando · voz gerada por IA'));
             settleDrone();
-            root.dispatchEvent(new CustomEvent('azul:voice-started'));
-            if (selectedClip) root.azulAudioPolicy?.record(selectedClip);
+            if (index === 0) {
+              root.dispatchEvent(new CustomEvent('azul:voice-started'));
+              if (selectedClip) root.azulAudioPolicy?.record(selectedClip);
+              prepare(2);
+            }
           };
-          if (speechContext && speechContext.state !== 'closed') {
-            const bytes = rawAudio || await (await fetch(url)).arrayBuffer();
-            const decoded = await speechContext.decodeAudioData(bytes);
-            if (version !== voiceVersion) return;
-            audio = speechContext.createBufferSource(); audio.buffer = decoded; audio.connect(speechContext.destination);
-          } else { audio = new Audio(url); audio.onplaying = playing; }
+          const decoded = context?.state === 'running' && await context.decodeAudioData(await clip.blob.arrayBuffer());
+          if (!current()) return;
+          if (decoded && context.state === 'running') {
+            audio = context.createBufferSource();
+            audio.buffer = decoded;
+            audio.connect(context.destination);
+          } else {
+            audio = new Audio(clip.url);
+            audio.onplaying = playing;
+          }
           audio.onended = () => {
-            if (version !== voiceVersion) return;
-            stopVoice(); root.dispatchEvent(new CustomEvent('azul:voice-ended'));
+            if (!current()) return;
+            if (index + 1 < parts.length) {
+              voicePlaying = false;
+              button.textContent = 'Parar preparação';
+              button.setAttribute('aria-busy', 'true');
+              setVoiceStatus('Preparando o próximo trecho…');
+              settleDrone();
+              play(index + 1).catch(fail);
+              return;
+            }
+            stopVoice();
+            root.dispatchEvent(new CustomEvent('azul:voice-ended'));
           };
-          audio.onerror = () => {
-            if (version !== voiceVersion) return;
-            stopVoice(); setVoiceStatus('Não foi possível reproduzir o áudio. Tente ouvir novamente.');
-            root.dispatchEvent(new CustomEvent('azul:voice-error'));
-          };
+          audio.onerror = () => fail(new Error('Não foi possível reproduzir o áudio. Tente ouvir novamente.'));
           if (audio.start) { audio.start(); playing(); } else await audio.play();
-        } catch (error) {
-          if (version !== voiceVersion) return;
-          stopVoice();
-          setVoiceStatus(error.name === 'AbortError' ? 'A preparação do áudio demorou. Tente novamente.' :
-            error.name === 'NotAllowedError' ? 'Áudio pronto. Clique em ouvir novamente para reproduzir.' : error.message);
-          root.dispatchEvent(new CustomEvent('azul:voice-error'));
-        } finally { clearTimeout(timer); }
+        }
+        prepare(0);
+        prepare(1);
+        await play(0).catch(fail);
       });
       container.append(button);
       return button;

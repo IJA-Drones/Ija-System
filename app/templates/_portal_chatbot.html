@@ -55,7 +55,7 @@
   <script type="application/json" data-portal-speech>{{ public_azul_speech|default({})|tojson }}</script>
 </div>
 <script src="{{ url_for('static', filename='js/azul-runtime.js', v='20261222-voice') }}" defer></script>
-<script src="{{ url_for('static', filename='js/azul-companion.js', v='20261222-voice') }}" defer></script>
+<script src="{{ url_for('static', filename='js/azul-companion.js', v='20261222-segments') }}" defer></script>
 {% if azul_microphone %}<script src="{{ url_for('static', filename='js/azul-voice-chat.js', v='20261222-voice') }}" defer></script>{% endif %}
 <script src="{{ url_for('static', filename='js/azul-tutorial-launcher.js', v='20261119-1') }}" defer></script>
 <script src="{{ url_for('static', filename='js/azul-drag.js', v='20261106-2') }}" defer></script>

@@ -49,7 +49,8 @@ def register_routes(bp):
             payload = response.get_json(silent=True)
             if (isinstance(payload, dict) and isinstance(payload.get('answer'), str)
                     and payload.get('mode') not in {'blocked', 'clarify'}):
-                payload['speech'] = voice.offer(payload['answer'], current_user)
+                payload['speech'] = voice.offer(payload['answer'], current_user,
+                                                progressive=payload.get('mode') == 'kanban')
                 response.set_data(current_app.json.dumps(payload))
         if (response.status_code==200 and response.is_json
                 and request.endpoint in {'main.azul_help','main.uvis_chatbot','main.admin_chatbot',

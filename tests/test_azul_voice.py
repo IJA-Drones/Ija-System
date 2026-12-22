@@ -41,6 +41,39 @@ def test_voice_only_narrates_the_server_signed_answer(env, context):
     assert 'Posso ajudar' in provider.call_args.args[0]
 
 
+def test_busy_worker_releases_claim_without_spending_voice_quota(env, context):
+    _, client, _ = env
+    offer = offered(env, context)
+    with patch.object(azul, 'consume_help_quota', return_value=True) as quota, \
+            patch.object(voice, 'synthesize', return_value=wav()) as provider:
+        with patch.object(voice.VOICE_SLOTS, 'acquire', return_value=False):
+            busy = client.post(offer['url'], json={'token': offer['token']})
+            assert busy.status_code == 503 and busy.json['code'] == 'voice_busy'
+            quota.assert_not_called()
+            provider.assert_not_called()
+        assert client.post(offer['url'], json={'token': offer['token']}).status_code == 200
+        quota.assert_called_once()
+        provider.assert_called_once()
+
+
+@pytest.mark.parametrize('profile,limit,parts', [
+    ('jet', 1, 0), ('jet', 2, 2), ('bossa', 6, 3), ('original', 6, 0),
+])
+def test_progressive_voice_respects_profile_quota_and_sentence_boundaries(env, profile, limit, parts):
+    app, _, user = env
+    app.config.update(AZUL_VOICE_PROFILE=profile, AZUL_VOICE_PER_MINUTE=limit)
+    text = ' '.join(f'A tarefa {i} está em revisão pela equipe do Kanban.' for i in range(1, 9))
+    with app.test_request_context():
+        assert 'parts' not in voice.offer(text, user)
+        assert 'parts' not in voice.offer('Todas as tarefas foram entregues.', user, progressive=True)
+        tokens = voice.offer(text, user, progressive=True).get('parts', [])
+        assert len(tokens) == parts
+        if parts:
+            clips = [voice.serializer().loads(token)['text'] for token in tokens]
+            assert all(clip.endswith('.') for clip in clips)
+            assert ' '.join(clips) == text
+
+
 @pytest.mark.parametrize('change', ['login', 'scope', 'user', 'permission'])
 def test_voice_rechecks_session_scope_user_and_permission(env, context, change):
     _, client, user = env

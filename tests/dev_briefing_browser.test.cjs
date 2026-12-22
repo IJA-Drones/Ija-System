@@ -8,6 +8,7 @@ class Element {
   addEventListener(name,fn){this.events[name]=fn;}
   dispatchEvent(event){return this.events[event.type]?.(event);}
   append(...items){this.children.push(...items);}
+  contains(item){return this.children.includes(item);}
   replaceChildren(){this.children=[];}
   focus(){}
   scrollIntoView(){}
@@ -19,9 +20,9 @@ function setup(fetcher,options={}){
   const root=new Element(), requests=[], audio=[], speechClicks=[];
   root.dataset.soundEnabled=options.sound===false?'0':'1';
   root.azulAudioPolicy={check:async()=>options.sound!==false,record(){}};
-  root.azulCompanion={stopVoice(){},speaking(){},attachSpeech(container,offer){
+  root.azulCompanion={stopVoice(){},speaking(){},attachSpeech(container,offer,label,onStatus){
     if (!offer) return;
-    const button=new Element();button.click=()=>speechClicks.push(offer);container.append(button);return button;
+    const button=new Element();button.onStatus=onStatus;button.click=()=>speechClicks.push(offer);container.append(button);return button;
   }};
   const docEvents={}, winEvents={};
   const document={hidden:false,getElementById:id=>ids[id],querySelector:()=>root,createElement:()=>new Element(),addEventListener:(name,fn)=>docEvents[name]=fn};
@@ -51,6 +52,21 @@ test('read fetches once and never starts narration; listen starts only the signe
   assert.equal(env.ids.devBriefingResult.children[0].children.length,1);
   await env.ids.devBriefingListen.events.click();await settle();
   assert.equal(env.speechClicks.length,1);assert.equal(env.speechClicks[0].token,'signed');
+});
+test('reopening a briefing keeps voice updates only for the current button',async()=>{
+  const {root,ids}=setup(response,{invite:true});
+  await ids.devBriefingRead.events.click();
+  const button=ids.devBriefingSpeech.children[0],ready=ids.devBriefingStatus.textContent;
+  root.azulCompanion.stopVoice=()=>button.onStatus('');
+  button.onStatus('A Azul está falando');
+  ids.devBriefingDismiss.events.click();
+  ids.devBriefingOpen.events.click();
+  assert.equal(ids.devBriefingStatus.textContent,ready);
+  button.onStatus('Áudio indisponível.');
+  assert.equal(ids.devBriefingStatus.textContent,'Áudio indisponível.');
+  await ids.devBriefingRead.events.click();
+  button.onStatus('Erro do resumo anterior');
+  assert.equal(ids.devBriefingStatus.textContent,ready);
 });
 test('only approved board links and incident links are shown in the daily briefing',async()=>{
   const board='/suporte-interno/quadro';
