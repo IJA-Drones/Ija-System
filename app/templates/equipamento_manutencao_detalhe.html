@@ -5,6 +5,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/components/tables.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/components/buttons.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/equipamento_manutencao_detalhe.css', v='20261126-os-unificada-1') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/components/equipamentos-tabelas.css') }}">
 {% endblock %}
 
 {% block content %}
@@ -86,7 +87,34 @@
       </dd>
     </dl></div></div>
   <div class="card shadow-sm border-0 rounded-4 mb-4"><div class="card-body">{{ status_history(manutencao) }}</div></div>
-  {% if manutencao.pecas_avariadas %}<section class="card shadow-sm border-0 rounded-4 mb-4"><div class="card-body"><h5>Peças avariadas / com defeito</h5><p class="text-muted small">Diagnóstico de avarias, sem movimentação de estoque.</p><div class="table-responsive"><table class="table"><thead><tr><th>Peça avariada</th><th>Código DJI</th><th>Descrição da avaria</th></tr></thead><tbody>{% for row in manutencao.pecas_avariadas %}<tr><td>{{ row.nome }}</td><td>{{ row.codigo_dji or '-' }}</td><td class="os-history-text">{{ row.descricao }}</td></tr>{% endfor %}</tbody></table></div></div></section>{% endif %}
+  {% if manutencao.pecas_avariadas %}
+  <section class="card shadow-sm border-0 rounded-4 mb-4">
+    <div class="card-body">
+      <h5>Peças avariadas / com defeito</h5>
+      <p class="text-muted small">Diagnóstico de avarias, sem movimentação de estoque.</p>
+      <div class="table-responsive eq-tabela-wrap">
+        <table class="table eq-tabela">
+          <thead>
+            <tr>
+              <th scope="col">Peça avariada</th>
+              <th scope="col">Código DJI</th>
+              <th scope="col">Descrição da avaria</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in manutencao.pecas_avariadas %}
+            <tr>
+              <td data-label="Peça avariada"><span>{{ row.nome }}</span></td>
+              <td data-label="Código DJI"><span>{{ row.codigo_dji or '-' }}</span></td>
+              <td class="os-history-text" data-label="Descrição da avaria"><span>{{ row.descricao }}</span></td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+  {% endif %}
   {% if manutencao.status == 'aberta' %}<section class="card shadow-sm border-0 rounded-4 mb-4"><div class="card-body"><h5>Rascunho do reparo</h5><p class="text-muted small">Os itens abaixo ainda não foram descontados do estoque.</p>{% if manutencao.pecas_reparo %}<ul>{% for row in manutencao.pecas_reparo %}<li>{{ row.nome }} · {{ row.quantidade }} un. {% if row.codigo_dji %}· DJI {{ row.codigo_dji }}{% endif %} {{ row.observacoes }}</li>{% endfor %}</ul>{% else %}<p class="text-muted">Nenhuma peça selecionada no rascunho.</p>{% endif %}
     {% set atendimento_url = url_for('main.equipamento_manutencao_pecas', drone_id=manutencao.equipamento.id) %}
     <a class="btn btn-primary" href="{{ atendimento_url }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(atendimento_url) if central_ti_url_allowed is defined else true) else 'false' }}">Continuar atendimento</a></div></section>{% endif %}
@@ -102,29 +130,32 @@
       <h6 class="mb-0 fw-bold"><i class="bi bi-box-seam me-2"></i>Peças utilizadas — baixa registrada</h6>
     </div>
     <div class="card-body p-0">
-      <div class="table-responsive">
-        <table class="table table-hover align-middle mb-0 manutencao-detalhe-table">
+      <div class="table-responsive eq-tabela-wrap">
+        <table class="table table-hover align-middle mb-0 manutencao-detalhe-table eq-tabela">
           <thead class="table-light">
             <tr>
-              <th class="ps-3">Peça</th>
-              <th>Código DJI</th>
-              <th>Qtd.</th>
-              <th>Registrado por</th>
-              <th>Data</th>
-              <th>Observações</th>
+              <th scope="col" class="ps-3">Peça</th>
+              <th scope="col">Código DJI</th>
+              <th scope="col">Qtd.</th>
+              <th scope="col">Registrado por</th>
+              <th scope="col">Data</th>
+              <th scope="col">Observações</th>
             </tr>
           </thead>
           <tbody>
             {% for uso in usos %}
             <tr>
-              <td class="ps-3">
-                <span class="fw-bold">{{ uso.nome_peca_historico }}</span>
-                <div class="text-muted small">{{ uso.numero_serie_historico or '-' }}</div>
+              <td class="ps-3" data-label="Peça">
+                <div>
+                  <span class="fw-bold">{{ uso.nome_peca_historico }}</span>
+                  <div class="text-muted small">{{ uso.numero_serie_historico or '-' }}</div>
+                </div>
               </td>
-              <td>{{ uso.codigo_dji_historico or '-' }}</td><td>{{ uso.quantidade_usada }}</td>
-              <td>{{ uso.usuario.nome_uvis if uso.usuario else '-' }}</td>
-              <td class="text-muted small">{{ (uso.criado_em|maintenance_datetime) if uso.criado_em else '-' }}</td>
-              <td class="text-muted small">{{ uso.observacoes or '-' }}</td>
+              <td data-label="Código DJI"><span>{{ uso.codigo_dji_historico or '-' }}</span></td>
+              <td data-label="Qtd."><span>{{ uso.quantidade_usada }}</span></td>
+              <td data-label="Registrado por"><span>{{ uso.usuario.nome_uvis if uso.usuario else '-' }}</span></td>
+              <td class="text-muted small" data-label="Data"><span>{{ (uso.criado_em|maintenance_datetime) if uso.criado_em else '-' }}</span></td>
+              <td class="text-muted small" data-label="Observações"><span>{{ uso.observacoes or '-' }}</span></td>
             </tr>
             {% else %}
             <tr>

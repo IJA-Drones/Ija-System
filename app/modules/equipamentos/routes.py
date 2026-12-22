@@ -28,7 +28,6 @@ from app.modules.equipamentos.service import (
     equipment_team_assignments,
     get_manutencao_aberta,
     get_manutencao_scoped_or_404,
-    list_active_equipes,
     list_baterias,
     list_drones,
     list_drones_for_baterias,
@@ -59,6 +58,9 @@ from app.modules.equipamentos.manutencao import (
     CONDICOES_CHEGADA, CONDICOES_FINAIS, TIPOS_MANUTENCAO,
 )
 from app.modules.equipamentos.service import list_pecas_compativeis_manutencao
+from app.modules.equipamentos.movimentacoes_routes import (
+    contexto_cadastro_drone, contexto_lista, register_movimentacao_routes,
+)
 
 
 def _require_admin_or_operario():
@@ -148,6 +150,7 @@ def _get_scoped_bateria_or_404(bateria_id: int):
 
 
 def register_routes(bp):
+    register_movimentacao_routes(bp)
     from app.modules.equipamentos.controles_routes import register_controle_routes
     register_controle_routes(bp)
     from app.modules.equipamentos.preventivas import register_preventiva_routes
@@ -166,6 +169,7 @@ def register_routes(bp):
     @login_required
     def listar_drones_view():
         drones = list_drones(user=current_user, q=request.args.get("q"))
+        drones, movimentos = contexto_lista(drones)
         controles_por_drone = {}
         for controle in list_controles(current_user):
             controles_por_drone.setdefault(controle.drone_id, []).append(controle)
@@ -173,7 +177,7 @@ def register_routes(bp):
         return render_template(
             "drones_listar.html",
             controles_por_drone=controles_por_drone,
-            drones=drones,
+            drones=drones, **movimentos,
             responsabilidades=equipment_team_assignments(drones, user=current_user),
             q=request.args.get("q", "").strip(),
             can_open_os=can_open_maintenance_os(current_user),
@@ -241,26 +245,24 @@ def register_routes(bp):
 
         errors = {}
         form = {}
-        equipes = list_active_equipes(user=current_user)
-
         if request.method == "POST":
             form, cleaned, errors = validate_drone_form(request.form, user=current_user)
-
+            if not errors:
+                try:
+                    create_drone(cleaned, prefeitura_id=getattr(current_user, "prefeitura_id", None), user=current_user)
+                    flash("Drone cadastrado com sucesso!", "success")
+                    return redirect(url_for("main.cadastrar_drone"))
+                except ValueError as exc:
+                    db.session.rollback()
+                    errors["equipe_id"] = str(exc)
+                except Exception:
+                    db.session.rollback()
+                    current_app.logger.exception("Erro ao cadastrar drone.")
+                    flash("Erro interno ao cadastrar o drone. Tente novamente.", "danger")
             if errors:
                 flash("Corrija os campos destacados.", "warning")
-                return render_template("cadastrar_drone.html", form=form, errors=errors, equipes=equipes)
 
-            try:
-                create_drone(cleaned, prefeitura_id=getattr(current_user, "prefeitura_id", None))
-                flash("Drone cadastrado com sucesso!", "success")
-                return redirect(url_for("main.cadastrar_drone"))
-            except Exception:
-                db.session.rollback()
-                current_app.logger.exception("Erro ao cadastrar drone.")
-                flash("Erro interno ao cadastrar o drone. Tente novamente.", "danger")
-                return render_template("cadastrar_drone.html", form=form, errors=errors, equipes=equipes)
-
-        return render_template("cadastrar_drone.html", form=form, errors=errors, equipes=equipes)
+        return render_template("cadastrar_drone.html", form=form, errors=errors, **contexto_cadastro_drone())
 
     @bp.route("/drones/<int:drone_id>/editar", methods=["GET", "POST"], endpoint="editar_drone")
     @login_required
@@ -269,44 +271,26 @@ def register_routes(bp):
 
         drone = _get_scoped_drone_or_404(drone_id)
         errors = {}
-        equipes = list_active_equipes(user=current_user)
-
+        form = build_drone_edit_form(drone)
         if request.method == "POST":
             form, cleaned, errors = validate_drone_form(request.form, existing_drone=drone, user=current_user)
-
+            if not errors:
+                try:
+                    update_drone(drone, cleaned, user=current_user)
+                    flash("Drone atualizado com sucesso!", "success")
+                    return redirect(url_for("main.listar_drones"))
+                except ValueError as exc:
+                    db.session.rollback()
+                    errors["equipe_id"] = str(exc)
+                except Exception:
+                    db.session.rollback()
+                    current_app.logger.exception("Erro ao atualizar drone %s.", drone.id)
+                    flash("Erro interno ao atualizar o drone. Tente novamente.", "danger")
             if errors:
                 flash("Corrija os campos destacados.", "warning")
-                return render_template(
-                    "editar_drone.html",
-                    drone=drone,
-                    form=form,
-                    errors=errors,
-                    equipes=equipes,
-                )
 
-            try:
-                update_drone(drone, cleaned, user=current_user)
-                flash("Drone atualizado com sucesso!", "success")
-                return redirect(url_for("main.listar_drones"))
-            except Exception:
-                db.session.rollback()
-                current_app.logger.exception("Erro ao atualizar drone %s.", drone.id)
-                flash("Erro interno ao atualizar o drone. Tente novamente.", "danger")
-                return render_template(
-                    "editar_drone.html",
-                    drone=drone,
-                    form=form,
-                    errors=errors,
-                    equipes=equipes,
-                )
-
-        return render_template(
-            "editar_drone.html",
-            drone=drone,
-            form=build_drone_edit_form(drone),
-            errors=errors,
-            equipes=equipes,
-        )
+        return render_template("editar_drone.html", drone=drone, form=form, errors=errors,
+                               **contexto_cadastro_drone(drone))
 
     @bp.route("/drones/<int:drone_id>/deletar", methods=["POST"], endpoint="deletar_drone")
     @login_required
@@ -317,6 +301,9 @@ def register_routes(bp):
         try:
             delete_drone(drone)
             flash("Drone removido com sucesso.", "success")
+        except ValueError as exc:
+            db.session.rollback()
+            flash(str(exc), "warning")
         except Exception:
             db.session.rollback()
             current_app.logger.exception("Erro ao deletar drone %s.", drone.id)

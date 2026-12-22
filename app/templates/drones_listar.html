@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_equipamento_movimentacao.html" import posicao_atual, acoes_movimentacao with context %}
 
 {% block extra_styles %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/components/tables.css') }}" />
@@ -6,10 +7,12 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/components/buttons.css') }}" />
 
 <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/drones_listar.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/equipamentos_movimentacao.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/components/equipamentos-tabelas.css') }}">
 {% endblock %}
 
 {% block content %}
-<div class="container-fluid py-4" style="max-width: 1200px">
+<div class="container-fluid py-4 mov-lista" style="max-width: 1200px">
 
     {# --- FEEDBACK --- #}
     {# --- CABEÇALHO PADRONIZADO --- #}
@@ -35,44 +38,49 @@
     </div>
 
     {% include "_equipamentos_busca.html" %}
-    <p class="small text-muted mb-3">Responsáveis e veículos seguem o cadastro atual da equipe. Para alterar os responsáveis, atualize a equipe.</p>
+    <p class="small text-muted mb-3">A equipe indica quem pode operar o drone. A movimentação registra onde ele está e quem o recebeu.</p>
 
     {# --- LISTAGEM --- #}
     <div class="card shadow-sm border-0 rounded-4 menu-actions-table-wrap">
         <div class="card-body p-0">
-            <div class="table-responsive">
-                <table class="table table-hover align-middle mb-0">
+            <div class="table-responsive eq-tabela-wrap">
+                <table class="table table-hover align-middle mb-0 eq-tabela mov-tabela">
                     <thead class="table-light">
                         <tr>
-                            <th class="ps-3">Drone (Renomação)</th>
-                            <th>Modelo / Categoria</th>
-                            <th>Equipe e responsáveis</th>
-                            <th>Controles e baterias</th>
-                            <th>Status</th>
-                            <th class="text-center">Ações</th>
+                            <th scope="col" class="ps-3">Drone (Renomação)</th>
+                            <th scope="col">Modelo / Categoria</th>
+                            <th scope="col">Equipe operacional</th>
+                            <th scope="col">Controles e baterias</th>
+                            <th scope="col">Status e movimentação</th>
+                            <th scope="col" class="text-center">Ações</th>
                         </tr>
                     </thead>
 
                     <tbody>
                         {% if drones %}
                             {% for d in drones %}
+                            {% set posicao = posicoes.get(d.id) if posicoes else none %}
                             <tr>
-                                <td class="ps-3">
+                                <td class="ps-3" data-label="Drone">
+                                  <div>
                                     <span class="fw-bold text-primary">{{ d.renomacao }}</span>
                                     <div class="text-muted small">S/N: {{ d.numero_serie or 'N/I' }}</div>
+                                  </div>
                                 </td>
 
-                                <td>
+                                <td data-label="Modelo">
+                                  <div>
                                     <span class="badge bg-white text-dark border">{{ d.modelo }}</span>
                                     <div class="text-muted small">{{ d.categoria or '' }}</div>
+                                  </div>
                                 </td>
 
-                                <td>
+                                <td data-label="Equipe">
                                     {% set vinculo = responsabilidades.get(d.id) %}
                                     {% include "_equipamento_equipe.html" %}
                                 </td>
 
-                                <td>
+                                <td data-label="Controles e baterias">
                                     <div class="d-flex flex-column gap-1">
                                       {% for controle in controles_por_drone.get(d.id, []) %}
                                         <div class="small mb-1"><i class="bi bi-controller me-1" aria-hidden="true"></i><strong>{{ controle.renomacao }}</strong><div class="text-muted">S/N: {{ controle.numero_serie }} · {{ controle.status }}</div></div>
@@ -83,12 +91,13 @@
                                             <i class="bi bi-battery-charging me-1"></i> {{ bat.renomacao }}{% if bat.ciclo is not none %} ({{ bat.ciclo }}c){% endif %}
                                         </button>
                                       {% else %}
-                                        <span class="text-muted small fst-italic">Nenhuma</span>
+                                        <span class="text-muted small fst-italic">Sem baterias vinculadas</span>
                                       {% endfor %}
                                     </div>
                                 </td>
 
-                                <td>
+                                <td data-label="Situação">
+                                  <div>
                                     {% if d.status == 'Ativo' %}
                                         <span class="badge bg-success-light text-success">Ativo</span>
                                     {% elif d.status in ['Em Manutenção', 'Manutenção', 'Em Manutencao', 'Manutencao'] %}
@@ -96,22 +105,27 @@
                                     {% else %}
                                         <span class="badge bg-secondary-light text-secondary">{{ d.status }}</span>
                                     {% endif %}
+                                    {{ posicao_atual(posicao) }}
+                                  </div>
                                 </td>
 
-                                <td class="text-end pe-4">
+                                <td class="text-end pe-4" data-label="Ações">
                                     <div class="dropup">
-                                        <button class="btn btn-outline-secondary ms-auto" type="button" data-bs-toggle="dropdown" data-bs-offset="0,8" aria-expanded="false">
+                                        <button class="btn btn-outline-secondary ms-auto" type="button" data-bs-toggle="dropdown" data-bs-offset="0,8" aria-expanded="false" aria-label="Ações de {{ d.renomacao }}">
                                             <i class="bi bi-three-dots-vertical"></i>
                                         </button>
                                         <ul class="dropdown-menu dropdown-menu-end shadow border-0 rounded-3">
+                                            {{ acoes_movimentacao(d.id, posicao, menu=true) }}
                                             {% if (central_ti_ui_guard(['main.deletar_drone', 'main.editar_drone'], (can_manage)) if central_ti_ui_guard is defined else (can_manage)) %}
                                             <li><a class="dropdown-item py-2" href="{{ url_for('main.editar_drone', drone_id=d.id) }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.editar_drone', drone_id=d.id)) if central_ti_url_allowed is defined else true) else 'false' }}"><i class="bi bi-pencil me-2"></i> Editar Dados</a></li>
+                                            {% if not posicao or not posicao.versao %}
                                             <li><hr class="dropdown-divider"></li>
                                             <li>
                                                 <form method="post" action="{{ url_for('main.deletar_drone', drone_id=d.id) }}" class="form-deletar m-0" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.deletar_drone', drone_id=d.id), 'POST') if central_ti_url_allowed is defined else true) else 'false' }}">
                                                     <button type="submit" class="dropdown-item py-2 text-danger"><i class="bi bi-trash me-2"></i> Excluir Drone</button>
                                                 </form>
                                             </li>
+                                            {% endif %}
                                             {% elif not can_open_os and not can_view_history %}
                                             <li><span class="dropdown-item-text text-muted">Somente leitura</span></li>
                                             {% endif %}
@@ -127,7 +141,7 @@
                             </tr>
                             {% endfor %}
                         {% else %}
-                            <tr><td colspan="6" class="text-center py-4 text-muted">{{ 'Nenhum drone encontrado para esta busca.' if q else 'Nenhum drone cadastrado.' }}</td></tr>
+                            <tr><td colspan="6" class="text-center py-4 text-muted">{{ 'Nenhum drone encontrado para esta busca.' if q or movimentacao else 'Nenhum drone cadastrado.' }}</td></tr>
                         {% endif %}
                     </tbody>
                 </table>

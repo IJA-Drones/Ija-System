@@ -2762,6 +2762,48 @@ class Equipamentos(db.Model):
     }
 
 
+class EquipamentoMovimentacao(db.Model):
+    """Registro de custódia com origem e destino preservados no momento da movimentação."""
+    __tablename__ = "equipamento_movimentacoes"
+
+    id = db.Column(db.Integer, primary_key=True)
+    equipamento_id = db.Column(db.Integer, db.ForeignKey("equipamentos.id", ondelete="RESTRICT"), nullable=False)
+    prefeitura_id = db.Column(db.Integer, db.ForeignKey("prefeituras.id"), nullable=False)
+    tipo = db.Column(db.String(20), nullable=False)
+    origem = db.Column(db.JSON(none_as_null=True), nullable=False)
+    destino = db.Column(db.JSON(none_as_null=True), nullable=False)
+    # Horários operacionais de Brasília, sem conversão para UTC.
+    ocorrido_em = db.Column(db.DateTime, nullable=False)
+    previsto_em = db.Column(db.DateTime)
+    motivo = db.Column(db.String(120), nullable=False)
+    observacoes = db.Column(db.Text)
+    usuario_id = db.Column(db.Integer, db.ForeignKey("usuarios.id", ondelete="SET NULL"))
+    usuario_nome = db.Column(db.String(200), nullable=False)
+    criado_em = db.Column(db.DateTime, nullable=False)
+    saida_id = db.Column(db.Integer, db.ForeignKey("equipamento_movimentacoes.id", ondelete="RESTRICT"))
+    movimento_drone_id = db.Column(db.Integer, db.ForeignKey("equipamento_movimentacoes.id", ondelete="RESTRICT"))
+
+    __table_args__ = (
+        db.CheckConstraint(
+            "tipo IN ('inicial', 'temporaria', 'definitiva', 'devolucao')",
+            name="ck_equipamento_movimentacoes_tipo",
+        ),
+        db.CheckConstraint(
+            "(tipo = 'temporaria' AND previsto_em IS NOT NULL AND previsto_em > ocorrido_em) OR "
+            "(tipo <> 'temporaria' AND previsto_em IS NULL)",
+            name="ck_equipamento_movimentacoes_previsao",
+        ),
+        db.CheckConstraint(
+            "(tipo = 'devolucao' AND saida_id IS NOT NULL) OR (tipo <> 'devolucao' AND saida_id IS NULL)",
+            name="ck_equipamento_movimentacoes_devolucao",
+        ),
+        db.UniqueConstraint("saida_id", name="uq_equipamento_movimentacoes_saida"),
+        db.Index("ix_equipamento_movimentacoes_equipamento_id_id", "equipamento_id", "id"),
+        db.Index("ix_equipamento_movimentacoes_prefeitura_id_id", "prefeitura_id", "id"),
+        db.Index("ix_equipamento_movimentacoes_movimento_drone_id", "movimento_drone_id"),
+    )
+
+
 class Drones(Equipamentos):
     __tablename__ = "drones"
 

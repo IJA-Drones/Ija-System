@@ -1,7 +1,9 @@
 {% extends "base.html" %}
+{% from "_equipamento_movimentacao.html" import posicao_atual, acoes_movimentacao with context %}
 
 {% block extra_styles %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/components/buttons.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/equipamentos_movimentacao.css') }}">
 {% endblock %}
 
 {% block content %}
@@ -15,11 +17,26 @@
       <small class="text-muted fw-bold">ID: #{{ drone.id }}</small>
   </div>
 
+  {% if posicao %}
+  <section class="card shadow-sm rounded-4 p-3 mb-4">
+    <div class="d-flex flex-wrap gap-3 align-items-center justify-content-between">
+      <div>
+        <h3 class="fs-6 fw-semibold text-primary">Situação atual</h3>
+        {{ posicao_atual(posicao, true) }}
+      </div>
+      <div class="d-flex flex-wrap gap-2">{{ acoes_movimentacao(drone.id, posicao) }}</div>
+    </div>
+  </section>
+  {% endif %}
+
   {# --- Card Principal --- #}
   <div class="card info status-primary shadow-sm rounded-4 border-0">
     <div class="card-body p-4">
 
       <form method="post" novalidate data-ti-allowed="{{ 'true' if (central_ti_url_allowed(request.full_path, 'POST') if central_ti_url_allowed is defined else true) else 'false' }}">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="versao" value="{{ posicao.versao if posicao else 0 }}">
+        {% if errors.get('versao') %}<div class="alert alert-danger" role="alert">{{ errors.versao }}</div>{% endif %}
 
         {# SEÇÃO 1: IDENTIFICAÇÃO #}
         <div class="d-flex align-items-center mb-3">
@@ -189,23 +206,7 @@
             <div class="form-text small">Aceita vírgula ou ponto.</div>
           </div>
 
-          <div class="col-md-4">
-            <label class="form-label fw-bold small text-muted">
-              <i class="bi bi-people-fill me-1 text-primary"></i> Equipe (opcional)
-            </label>
-            {% set chosen = form.get('equipe_id', drone.equipe_id) %}
-            <select name="equipe_id" class="form-select {% if errors.get('equipe_id') %}is-invalid{% endif %}">
-              <option value="">— Sem equipe —</option>
-              {% for e in equipes %}
-                <option value="{{ e.id }}" {{ 'selected' if chosen and chosen|int == e.id else '' }}>
-                  {{ e.nome_equipe }}
-                </option>
-              {% endfor %}
-            </select>
-            {% if errors.get('equipe_id') %}
-              <div class="invalid-feedback">{{ errors.get('equipe_id') }}</div>
-            {% endif %}
-          </div>
+          <div class="col-md-4">{% include "_drone_equipe.html" %}</div>
 
           <div class="col-md-4">
             <label class="form-label fw-bold small text-muted">
@@ -228,14 +229,18 @@
         </small>
 
         {# BOTÕES DE AÇÃO #}
-        <div class="d-flex justify-content-between align-items-center mt-5">
+        <div class="d-flex flex-wrap gap-3 justify-content-between align-items-center mt-5">
           {# Botão Excluir (Lado Esquerdo) #}
+          {% if posicao and posicao.versao %}
+          <small class="text-muted">Para preservar o histórico, use o status Inativo para retirar o drone de operação.</small>
+          {% else %}
           <button type="button" class="btn btn-outline-danger" data-bs-toggle="modal" data-bs-target="#modalExcluir">
             <i class="bi bi-trash me-1"></i> Excluir Drone
           </button>
+          {% endif %}
 
           {# Botões de Salvar/Voltar (Lado Direito) #}
-          <div class="d-flex gap-2">
+          <div class="d-flex flex-wrap gap-2">
             <a href="{{ url_for('main.listar_drones') }}" class="btn btn-outline-secondary px-4" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.listar_drones')) if central_ti_url_allowed is defined else true) else 'false' }}">
               Cancelar
             </a>
@@ -251,6 +256,7 @@
 </div>
 
 {# Modal de Confirmação de Exclusão #}
+{% if not posicao or not posicao.versao %}
 <div class="modal fade" id="modalExcluir" tabindex="-1" aria-hidden="true">
   <div class="modal-dialog">
     <div class="modal-content rounded-4 border-0 shadow">
@@ -273,5 +279,10 @@
     </div>
   </div>
 </div>
+{% endif %}
 
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/equipamentos-movimentacao.js') }}" defer></script>
 {% endblock %}

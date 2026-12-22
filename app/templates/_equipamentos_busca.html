@@ -2,7 +2,14 @@
     <label for="equipment-search" class="form-label fw-semibold">Buscar por número de série, nome ou modelo</label>
     <div class="d-flex flex-wrap gap-2">
         <input id="equipment-search" type="search" name="q" value="{{ q|default('') }}" class="form-control flex-grow-1" style="flex-basis: 240px" placeholder="Digite o número de série completo ou parte dele…">
+        {% if movimentacao is defined and pode_ver_movimentacoes %}
+        <select name="movimentacao" class="form-select" aria-label="Filtrar por devolução" style="flex: 1 1 225px">
+            <option value="">Todas as movimentações</option>
+            <option value="pendentes" {{ 'selected' if movimentacao == 'pendentes' }}>Devoluções pendentes</option>
+            <option value="vencidas" {{ 'selected' if movimentacao == 'vencidas' }}>Devoluções vencidas</option>
+        </select>
+        {% endif %}
         <button type="submit" class="btn btn-primary"><i class="bi bi-search me-1" aria-hidden="true"></i> Buscar</button>
-        {% if q %}<a href="{{ url_for(request.endpoint) }}" class="btn btn-outline-secondary">Limpar</a>{% endif %}
+        {% if q or movimentacao %}<a href="{{ url_for(request.endpoint) }}" class="btn btn-outline-secondary">Limpar</a>{% endif %}
     </div>
 </form>

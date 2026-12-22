@@ -1,0 +1,157 @@
+{% extends "base.html" %}
+{% from "_equipamento_movimentacao.html" import cabecalho_movimentacao, posicao_atual, opcoes_equipes with context %}
+
+{% block extra_styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/components/forms.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/components/buttons.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/equipamentos_movimentacao.css') }}">
+{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-4 mov-pagina">
+    {% set item = 'drone' if eh_drone else 'controle remoto' %}
+    {{ cabecalho_movimentacao(('Devolver ' if devolucao else 'Movimentar ') ~ item) }}
+    {% if erros %}
+    <div class="alert alert-danger" role="alert">
+        {% for erro in erros %}<p class="mb-0">{{ erro }}</p>{% endfor %}
+    </div>
+    {% endif %}
+    <div class="row g-4">
+        <aside class="col-lg-4">
+            <section class="card rounded-4 border-0 shadow-sm p-4">
+                <h3 class="h5 text-primary">Situação atual</h3>
+                <span class="text-muted small">{{ item|capitalize }} · {{ equipamento.status }}</span>
+                {{ posicao_atual(posicao, true) }}
+                {% if pode_ver_movimentacoes %}
+                <a href="{{ url_for('main.historico_movimentacoes', equipamento_id=equipamento.id) }}" class="mt-3 small">
+                    <i class="bi bi-clock-history me-1" aria-hidden="true"></i>Histórico de movimentações
+                </a>
+                {% endif %}
+            </section>
+        </aside>
+        <div class="col-lg-8">
+            <form method="post" class="card rounded-4 border-0 shadow-sm p-3 p-sm-4 mov-form">
+                <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="versao" value="{{ posicao.versao }}">
+                {% if devolucao %}
+                <h3 class="h5 text-primary">Destino da devolução</h3>
+                <p class="mb-2">Origem do {{ item }} · <strong>{{ posicao.origem }}</strong></p>
+                {% if controles %}
+                <p class="mb-2 small">Os controles que saíram com o drone retornam junto com ele, cada um para sua origem.</p>
+                <ul class="small mb-3">
+                    {% for controle in controles %}
+                    <li>{{ controle.renomacao }} · S/N {{ controle.numero_serie or 'não informado' }}
+                        <i class="bi bi-arrow-right mx-1" aria-hidden="true"></i>{{ posicoes[controle.id].origem }}</li>
+                    {% endfor %}
+                </ul>
+                {% endif %}
+                <div class="form-check mb-4">
+                    <input type="checkbox" class="form-check-input" id="retorno_base" name="retorno_base" value="1" {{ 'checked' if form.get('retorno_base') == '1' }}>
+                    <label class="form-check-label fw-semibold" for="retorno_base">{{ 'Receber todos na Base' if controles else 'Devolver à Base em vez da origem' }}</label>
+                </div>
+                {% else %}
+                <h3 class="h5 text-primary mb-3">Dados da movimentação</h3>
+                <div class="row g-3 mb-3">
+                    <div class="col-sm-6">
+                        <label class="form-label fw-semibold" for="tipo">Tipo de movimentação *</label>
+                        <select name="tipo" id="tipo" class="form-select" required>
+                            <option value="temporaria" {{ 'selected' if form.get('tipo', 'temporaria') == 'temporaria' }}>Temporária</option>
+                            <option value="definitiva" {{ 'selected' if form.get('tipo') == 'definitiva' }}>Definitiva</option>
+                        </select>
+                    </div>
+                    <div class="col-sm-6">
+                        <label class="form-label fw-semibold" for="motivo">Motivo *</label>
+                        <select name="motivo" id="motivo" class="form-select" required>
+                            <option value="">Selecione o motivo</option>
+                            {% for motivo in motivos %}
+                            <option value="{{ motivo }}" {{ 'selected' if form.get('motivo') == motivo }}>{{ motivo }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-12">
+                        <label class="form-label fw-semibold" for="destino">Destino *</label>
+                        <select id="destino" name="destino" class="form-select" required aria-describedby="destino-ajuda"
+                                data-filtrar="Filtrar por destino, código ou nome">
+                            <option value="">Selecione o destino</option>
+                            <option value="base" {{ 'selected' if form.get('destino') == 'base' }}>Base</option>
+                            <option value="responsavel" {{ 'selected' if form.get('destino') == 'responsavel' }}>Com responsável, sem equipe</option>
+                            {% if equipamento.status == 'Ativo' %}
+                                {{ opcoes_equipes(equipes, form.get('destino'), 'equipe:') }}
+                            {% endif %}
+                        </select>
+                        <div class="form-text" id="destino-ajuda">
+                            {% if eh_drone %}Escolha uma equipe para que ela possa usar o drone em ordens de serviço e checklists.
+                            {% else %}O destino do controle não altera o drone vinculado.{% endif %}
+                            Apenas equipamentos ativos e sem manutenção aberta podem sair com uma equipe.
+                        </div>
+                    </div>
+                    <div class="col-12">
+                        <label class="form-label fw-semibold" for="responsavel">Responsável pela retirada</label>
+                        <select name="responsavel" id="responsavel" class="form-select" aria-describedby="responsavel-ajuda"
+                                data-filtrar="Filtrar por nome ou função">
+                            <option value="">Selecione um piloto ou supervisor</option>
+                            {% for pessoa in responsaveis %}
+                            <option value="{{ pessoa.valor }}" {{ 'selected' if form.get('responsavel') == pessoa.valor }}>{{ pessoa.nome }}</option>
+                            {% endfor %}
+                        </select>
+                        <div class="form-text" id="responsavel-ajuda">Obrigatório para todos os destinos, exceto Base.</div>
+                    </div>
+                </div>
+                {% endif %}
+                <div class="row g-3">
+                    <div class="col-sm-6">
+                        <label class="form-label fw-semibold" for="ocorrido_em">Data e hora da {{ 'devolução' if devolucao else 'saída' }} *</label>
+                        <input type="datetime-local" id="ocorrido_em" name="ocorrido_em" class="form-control"
+                               value="{{ form.get('ocorrido_em', agora) }}" required>
+                    </div>
+                    {% if not devolucao %}
+                    <div class="col-sm-6" data-previsao>
+                        <label class="form-label fw-semibold" for="previsto_em">Previsão de retorno</label>
+                        <input type="datetime-local" id="previsto_em" name="previsto_em" class="form-control"
+                               value="{{ form.get('previsto_em', '') }}" aria-describedby="previsao-ajuda">
+                        <div class="form-text" id="previsao-ajuda">Obrigatória para saídas temporárias.</div>
+                    </div>
+                    {% endif %}
+                </div>
+                <p class="small text-muted mt-2 mb-0">Horário de São Paulo</p>
+                {% if not devolucao and eh_drone and controles %}
+                <fieldset class="mt-4">
+                    <legend class="h6 fw-semibold">Controles que acompanham o drone</legend>
+                    <p class="text-muted small mb-2">Marque só os controles que sairão com o drone. Os demais permanecem onde estão.</p>
+                    {% for controle in controles %}
+                    {% set situacao = posicoes[controle.id] %}
+                    <input type="hidden" name="versao_controle_{{ controle.id }}" value="{{ situacao.versao }}">
+                    <div class="mov-controle">
+                        <input type="checkbox" class="form-check-input" name="controles_ids" id="controle-{{ controle.id }}"
+                               value="{{ controle.id }}" data-status="{{ controle.status }}"
+                               {{ 'disabled' if situacao.temporaria else 'checked' if controle.id|string in form.get('controles_ids', []) }}>
+                        <label for="controle-{{ controle.id }}">
+                            <strong>{{ controle.renomacao }}</strong> · S/N {{ controle.numero_serie or 'não informado' }}
+                            <span class="small text-muted d-block">{{ situacao.local }} · {{ controle.status }}</span>
+                            {% if situacao.temporaria %}<span class="small">Devolução pendente. Registre o retorno antes de uma nova saída.</span>{% endif %}
+                        </label>
+                    </div>
+                    {% endfor %}
+                </fieldset>
+                {% endif %}
+                <div class="mt-4">
+                    <label for="observacoes" class="form-label fw-semibold">Observações da {{ 'devolução' if devolucao else 'movimentação' }}</label>
+                    <textarea id="observacoes" name="observacoes" class="form-control" maxlength="2000" rows="3"
+                              placeholder="Detalhes que devem ficar no histórico" aria-describedby="observacoes-ajuda">{{ form.get('observacoes', '') }}</textarea>
+                    <div class="form-text" id="observacoes-ajuda">Até 2.000 caracteres. O registro será preservado no histórico.</div>
+                </div>
+                <div class="d-flex flex-wrap gap-2 justify-content-end mt-4">
+                    <a href="{{ url_for('main.listar_drones' if eh_drone else 'main.listar_controles') }}" class="btn btn-outline-secondary">Cancelar</a>
+                    <button class="btn btn-primary" type="submit"><i class="bi bi-check-lg" aria-hidden="true"></i>
+                        {{ 'Confirmar devolução' if devolucao else 'Registrar movimentação' }}
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/equipamentos-movimentacao.js') }}" defer></script>
+{% endblock %}

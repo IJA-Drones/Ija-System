@@ -552,6 +552,17 @@
   "main.historico_controle": {
     "GET": "prefeitura.equipamentos.consultar"
   },
+  "main.movimentar_equipamento": {
+    "GET": "prefeitura.equipamentos.editar",
+    "POST": "prefeitura.equipamentos.editar"
+  },
+  "main.devolver_equipamento": {
+    "GET": "prefeitura.equipamentos.editar",
+    "POST": "prefeitura.equipamentos.editar"
+  },
+  "main.historico_movimentacoes": {
+    "GET": "prefeitura.equipamentos.consultar"
+  },
   "main.cadastrar_controle": {
     "GET": "prefeitura.equipamentos.criar",
     "POST": "prefeitura.equipamentos.criar"

@@ -3,7 +3,7 @@ from flask import abort, current_app, flash, redirect, render_template, request,
 from flask_login import current_user, login_required
 
 from app.extensions import db
-from app.models import Equipe, EquipePiloto, Pilotos
+from app.models import Drones, Equipe, EquipePiloto, Pilotos
 from app.modules.equipamentos.controles import control_operators, controls_for_team, lock_control_teams, record_control_changes
 from app.modules.equipes.service import (
     build_equipes_export,
@@ -468,6 +468,10 @@ def register_routes(bp):
 
         try:
             lock_control_teams(equipe.id)
+            if Drones.query.filter_by(equipe_id=equipe.id).first():
+                db.session.rollback()
+                flash("Transfira os drones vinculados para outra equipe ou para a Base antes de excluir a equipe.", "warning")
+                return redirect(url_for("main.listar_equipes"))
             before_operators = control_operators(equipe.id, equipe.prefeitura_id)
             for control in controls_for_team(equipe):
                 record_control_changes(control, before_operators, dict(piloto=None, auxiliar=None),

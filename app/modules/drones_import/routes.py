@@ -66,6 +66,7 @@ def register_routes(bp):
                 request.files.get("file"),
                 agro=_parse_bool(request.form.get("agro")),
                 prefeitura_id=_resolve_prefeitura_id(),
+                user=current_user,
             )
         except HTTPException as exc:
             return jsonify({"success": False, "error": exc.description or "Acesso negado."}), exc.code or 403

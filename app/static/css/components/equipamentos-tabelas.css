@@ -1,0 +1,149 @@
+/* Com o menu aberto, o conteúdo deve poder encolher abaixo do tamanho do texto. */
+.app-content:has(.eq-tabela) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 575.98px) {
+  .app-content > .container-fluid:has(.eq-tabela) {
+    padding-inline: 0;
+  }
+}
+
+.eq-tabela-wrap {
+  container: equipamentos / inline-size;
+  min-width: 0;
+}
+
+.eq-tabela {
+  width: 100%;
+  table-layout: fixed;
+  overflow-wrap: anywhere;
+}
+
+.eq-tabela-wrap .eq-tabela thead th {
+  font-size: .72rem;
+  letter-spacing: .025em;
+  line-height: 1.4;
+  padding: .9rem .55rem;
+  vertical-align: middle;
+}
+
+.eq-tabela-wrap .eq-tabela tbody td {
+  padding: 1rem .55rem;
+}
+
+.eq-tabela :is(.btn, .badge, .preventive-badge) {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+
+.eq-tabela .btn-sm {
+  padding-inline: .7rem;
+}
+
+/* Reservar mais espaço para texto e menos para quantidades e ícones. */
+.pecas-historico-table th:nth-child(2),
+.manutencao-detalhe-table th:nth-child(3) {
+  width: 4rem;
+}
+
+.pecas-historico-table th:last-child,
+.manutencao-detalhe-table th:last-child {
+  width: 22%;
+}
+
+@container equipamentos (max-width: 52rem) {
+  .eq-tabela {
+    display: block;
+    position: relative;
+    --eq-border: var(--bs-border-color, #dee5ee);
+    --eq-label: #53677f;
+  }
+
+  body.dark-mode .eq-tabela {
+    --eq-border: #32465f;
+    --eq-label: #afc3dc;
+  }
+
+  /* Conservar os cabeçalhos para leitores de tela. */
+  .eq-tabela thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .eq-tabela tbody {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr));
+    gap: .85rem;
+    padding: .75rem;
+  }
+
+  .eq-tabela tbody tr {
+    display: block;
+    min-width: 0;
+    border: 1px solid var(--eq-border);
+    border-radius: .9rem;
+    padding: .25rem .9rem;
+  }
+
+  .eq-tabela tbody tr:has(td[colspan]) {
+    grid-column: 1 / -1;
+    border: 0;
+  }
+
+  .eq-tabela-wrap .eq-tabela tbody td {
+    display: block;
+    width: 100%;
+    border: 0;
+    background: transparent !important;
+    box-shadow: none;
+    padding: .7rem 0 !important;
+  }
+
+  .eq-tabela-wrap .eq-tabela tbody td[data-label] {
+    display: grid;
+    grid-template-columns: minmax(0, 30%) minmax(0, 1fr);
+    gap: .75rem;
+    align-items: center;
+    justify-items: start;
+    text-align: left !important;
+  }
+
+  .eq-tabela td[data-label]::before {
+    content: attr(data-label);
+    font-size: .75rem;
+    line-height: 1.35;
+    color: var(--eq-label);
+    font-weight: 600;
+  }
+
+  .eq-tabela td[data-label] > * {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .eq-tabela-wrap .eq-tabela tbody td + td {
+    border-top: 1px solid var(--eq-border);
+  }
+
+  .eq-tabela-wrap .eq-tabela :is(.manutencao-actions, .manutencoes-historico-actions) {
+    justify-content: flex-start;
+    margin-left: 0;
+  }
+}
+
+@container equipamentos (max-width: 20rem) {
+  .eq-tabela-wrap .eq-tabela tbody td[data-label]:not(:has(> .dropup)) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: .3rem;
+  }
+
+  .eq-tabela tbody { padding: .5rem; }
+}

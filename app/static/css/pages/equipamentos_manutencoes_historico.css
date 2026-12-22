@@ -10,5 +10,11 @@
   display: flex;
   justify-content: flex-end;
   gap: 0.5rem;
-  white-space: nowrap;
+  flex-wrap: wrap;
 }
+
+.manutencoes-historico-table th:first-child { width: 20%; }
+.manutencoes-historico-table th:nth-child(2) { width: 13%; }
+.manutencoes-historico-table th:nth-child(3) { width: 18%; }
+.manutencoes-historico-table th:nth-child(6) { width: 4rem; }
+.manutencoes-historico-table th:last-child { width: 6.5rem; }

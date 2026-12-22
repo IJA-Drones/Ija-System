@@ -4,6 +4,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/components/tables.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/components/forms.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/components/buttons.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/components/equipamentos-tabelas.css') }}">
 {% endblock %}
 
 {% block content %}
@@ -101,21 +102,21 @@
             <h6 class="mb-0 fw-bold"><i class="bi bi-clock-history me-2"></i>Atividades Recentes de Cadastro</h6>
         </div>
         <div class="card-body p-0">
-            <div class="table-responsive">
-                <table class="table table-hover align-middle mb-0">
+            <div class="table-responsive eq-tabela-wrap">
+                <table class="table table-hover align-middle mb-0 eq-tabela">
                     <thead class="table-light">
                         <tr>
-                            <th class="ps-3">Tipo</th>
-                            <th>Renomação / Modelo</th>
-                            <th>Nº de Série</th>
-                            <th>Status</th>
-                            <th>Cadastrado em</th>
+                            <th scope="col" class="ps-3">Tipo</th>
+                            <th scope="col">Renomação / Modelo</th>
+                            <th scope="col">Nº de Série</th>
+                            <th scope="col">Status</th>
+                            <th scope="col">Cadastrado em</th>
                         </tr>
                     </thead>
                     <tbody>
                         {% for eq in equipamentos %}
                         <tr>
-                            <td class="ps-3">
+                            <td data-label="Tipo" class="ps-3">
                                 {% if eq.tipo_equipamento == 'drones' %}
                                     <i class="bi bi-airplane-engines-fill text-primary" title="Drone"></i>
                                 {% elif eq.tipo_equipamento == 'controles_remotos' %}
@@ -126,12 +127,14 @@
                                     <i class="bi bi-cpu text-success"></i>
                                 {% endif %}
                             </td>
-                            <td>
-                                <span class="fw-bold text-dark">{{ eq.renomacao }}</span>
-                                <div class="text-muted small">{{ eq.modelo }}</div>
+                            <td data-label="Renomação / Modelo">
+                                <div>
+                                    <span class="fw-bold text-dark">{{ eq.renomacao }}</span>
+                                    <div class="text-muted small">{{ eq.modelo }}</div>
+                                </div>
                             </td>
-                            <td class="text-muted small">{{ eq.numero_serie or '-' }}</td>
-                            <td>
+                            <td data-label="Nº de Série" class="text-muted small"><span>{{ eq.numero_serie or '-' }}</span></td>
+                            <td data-label="Status">
                                 {% if eq.status == 'Ativo' %}
                                     <span class="badge bg-success-light text-success px-3">
                                         <i class="bi bi-check-circle me-1"></i>Ativo
@@ -146,12 +149,8 @@
                                     </span>
                                 {% endif %}
                             </td>
-                            <td class="text-muted small">
-                                {% if eq.criado_em %}
-                                    {{ eq.criado_em.strftime('%d/%m/%Y') }}
-                                {% else %}
-                                    -
-                                {% endif %}
+                            <td data-label="Cadastrado em" class="text-muted small">
+                                <span>{{ eq.criado_em.strftime('%d/%m/%Y') if eq.criado_em else '-' }}</span>
                             </td>
                         </tr>
                         {% else %}

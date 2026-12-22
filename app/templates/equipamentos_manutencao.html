@@ -4,7 +4,8 @@
 {% block extra_styles %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/components/tables.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/components/buttons.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/equipamentos_manutencao.css', v='20261215-status') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/equipamentos_manutencao.css', v='20261221-tabelas') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/components/equipamentos-tabelas.css') }}">
 {% endblock %}
 
 {% block content %}
@@ -66,18 +67,17 @@
     </section>
     <div class="card shadow-sm border-0 rounded-4 overflow-hidden equipamentos-manutencao-table-wrap">
         <div class="card-body p-0">
-            <div class="table-responsive">
-                <table class="table table-hover align-middle mb-0">
+            <div class="table-responsive eq-tabela-wrap">
+                <table class="table table-hover align-middle mb-0 eq-tabela">
                     <thead class="table-light">
                         <tr>
-                            <th class="ps-3">Tipo</th>
-                            <th>Renomação</th>
-                            <th>Modelo</th>
-                            <th>Nº de série / Placa</th>
-                            <th>Equipe</th>
-                            <th>OS / Abertura <span class="maintenance-time-label">São Paulo</span></th>
-                            <th>Status do equipamento</th>
-                            <th class="text-end pe-3">Ações</th>
+                            <th scope="col" class="ps-3">Tipo</th>
+                            <th scope="col">Equipamento / Modelo</th>
+                            <th scope="col">Nº de série / Placa</th>
+                            <th scope="col">Equipe</th>
+                            <th scope="col">OS / Abertura <span class="maintenance-time-label">São Paulo</span></th>
+                            <th scope="col">Status do equipamento</th>
+                            <th scope="col" class="text-end pe-3">Ações</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -98,16 +98,15 @@
                                     {% endif %}
                                 </td>
 
-                                <td class="fw-bold text-danger" data-label="Renomação">
-                                    {{ eq.renomacao }}
-                                </td>
-
-                                <td data-label="Modelo">
-                                    {{ eq.modelo }}
+                                <td data-label="Equipamento / Modelo">
+                                    <div>
+                                        <strong>{{ eq.renomacao }}</strong>
+                                        <div class="small text-muted">{{ eq.modelo }}</div>
+                                    </div>
                                 </td>
 
                                 <td class="text-muted small" data-label="Nº de série / Placa">
-                                    {{ eq.placa if eq.tipo_equipamento == 'veiculos' else (eq.numero_serie or '-') }}
+                                    <span>{{ eq.placa if eq.tipo_equipamento == 'veiculos' else (eq.numero_serie or '-') }}</span>
                                 </td>
 
                                 <td data-label="Equipe">
@@ -121,19 +120,21 @@
                                     {% endif %}
                                 </td>
 
-                                <td class="text-muted small" data-label="OS de manutenção / Abertura">
+                                <td class="text-muted small" data-label="OS / Abertura">
                                     {% if os %}
-                                        <strong>{{ os.numero_os }}</strong><br>{{ (os.aberta_em|maintenance_datetime) }}
+                                        <span><strong>{{ os.numero_os }}</strong><br>{{ os.aberta_em|maintenance_datetime }}</span>
                                     {% else %}
-                                        -
+                                        <span>-</span>
                                     {% endif %}
                                 </td>
 
                                 <td data-label="Status do equipamento">
-                                    {{ status_badge(os.status_equipamento if os else none) }}
-                                    {% if os and os.status_equipamento_em %}
-                                    <small class="d-block text-muted mt-1">Desde {{ os.status_equipamento_em|maintenance_datetime }}</small>
-                                    {% endif %}
+                                    <div>
+                                        {{ status_badge(os.status_equipamento if os else none) }}
+                                        {% if os and os.status_equipamento_em %}
+                                        <small class="d-block text-muted mt-1">Desde {{ os.status_equipamento_em|maintenance_datetime }}</small>
+                                        {% endif %}
+                                    </div>
                                 </td>
                                 <td class="text-end pe-3" data-label="Ações">
                                     {% if eq.tipo_equipamento in ('drones', 'veiculos', 'controles_remotos') %}
@@ -142,9 +143,10 @@
                                       {% set pdf = url_for('main.equipamento_manutencao_historico_pdf', manutencao_id=os.id) if encerrada else url_for('main.equipamento_manutencao_pdf', drone_id=eq.id) %}
                                       <div class="manutencao-actions">
                                         <a href="{{ ficha }}" class="btn btn-sm btn-primary"
+                                           aria-label="{{ 'Ver OS de manutenção' if encerrada else 'Atender OS de manutenção' }} de {{ eq.renomacao }}"
                                            data-ti-allowed="{{ 'true' if (central_ti_url_allowed(ficha) if central_ti_url_allowed is defined else true) else 'false' }}">
                                             <i class="bi bi-clipboard-plus me-1"></i>
-                                            {{ 'Ver OS de manutenção' if encerrada else 'Atender OS de manutenção' }}
+                                            {{ 'Ver OS' if encerrada else 'Atender OS' }}
                                         </a>
                                         <a href="{{ pdf }}"
                                            class="btn btn-sm btn-outline-danger"
@@ -162,7 +164,7 @@
                             {% endfor %}
                         {% else %}
                             <tr>
-                                <td colspan="8" class="text-center py-4 text-muted">
+                                <td colspan="7" class="text-center py-4 text-muted">
                                     {{ 'Nenhum equipamento encontrado para esta busca.' if busca or status_selecionado else 'Nenhum equipamento em manutenção no momento.' }}
                                 </td>
                             </tr>
