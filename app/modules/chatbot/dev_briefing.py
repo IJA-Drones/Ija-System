@@ -6,7 +6,7 @@ from sqlalchemy import case, func
 
 from app.models import AuditoriaUsuario
 from app.modules.chatbot import dev_health, voice
-from app.modules.dev_dashboard.service import _failure_filter
+from app.modules.dev_dashboard.service import _failure_filter, failure_counts
 from app.modules.gestao_ti.permissions import can_access_endpoint
 from app.shared.timezone import BRAZIL_TZ
 
@@ -105,8 +105,7 @@ def build(user):
         raise PermissionError('O resumo de desenvolvimento exige acesso DEV ao painel, aos erros e à Azul.')
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     failures = _recent_failures(now)
-    total = failures.count()
-    server = failures.filter(AuditoriaUsuario.status_code >= 500).count()
+    total, server, mobile_static = failure_counts(failures)
     groups = failures.with_entities(
         AuditoriaUsuario.endpoint, AuditoriaUsuario.path, AuditoriaUsuario.metodo, AuditoriaUsuario.status_code,
         func.count(AuditoriaUsuario.id).label('total'), func.max(AuditoriaUsuario.id).label('example_id'),
@@ -122,7 +121,14 @@ def build(user):
     if total:
         lines.append(f'Nas últimas 24 horas, houve {total} falha'
                      + (' HTTP' if total == 1 else 's HTTP') + f', sendo {server} de servidor.')
+    if mobile_static:
+        lines.append(dev_health.mobile_access_note(mobile_static))
     labels = {'main.admin_dashboard': 'painel administrativo', 'main.financeiro_central': 'central financeira',
+              'main.mobile_me': 'sessão do aplicativo', 'main.mobile_agente_painel': 'painel móvel do agente',
+              'main.mobile_agro_vincular': 'vinculação do controle do Agro',
+              'main.atualizar': 'edição de solicitações', 'main.api_cep_by_address': 'consulta de CEP',
+              'main.os_imagem_principal': 'foto principal da ordem de serviço',
+              'main.os_imagem_complementar': 'fotos complementares da ordem de serviço',
               'main.admin_logs_usuarios': 'auditoria de usuários', 'main.admin_historico_os': 'histórico de ordens de serviço',
               'main.ortomosaico_arquivo': 'arquivo de ortomosaico', 'main.azul_help': 'ajuda da Azul',
               'main.os_upload_complementary_stream': 'upload complementar da ordem de serviço',

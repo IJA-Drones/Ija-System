@@ -21,6 +21,28 @@ PRESENCE_AWAY_WINDOW = timedelta(minutes=30)
 PRESENCE_HISTORY_LIMIT = 40
 UTC_TZ = ZoneInfo("UTC")
 BRAZIL_TZ = ZoneInfo("America/Sao_Paulo")
+MOBILE_SESSION_ENDPOINTS = ("main.mobile_me", "main.mobile_agente_painel")
+STATIC_SOURCE_ROUTE = "/static/<path:filename>"
+
+
+def _mobile_static_access():
+    """A referrer is a clue only. Never use it to suppress a failure or authorize a request."""
+    return and_(
+        AuditoriaUsuario.endpoint.in_(MOBILE_SESSION_ENDPOINTS),
+        AuditoriaUsuario.metodo == "GET",
+        AuditoriaUsuario.usuario_id.is_(None),
+        AuditoriaUsuario.status_code == 401,
+        AuditoriaUsuario.detalhes["roteamento"]["origem"].as_string() == STATIC_SOURCE_ROUTE,
+    )
+
+
+def failure_counts(query):
+    """Count the two subsets in the same time window as the reported total."""
+    return query.with_entities(
+        func.count(AuditoriaUsuario.id),
+        func.count(case((AuditoriaUsuario.status_code >= 500, 1))),
+        func.count(case((_mobile_static_access(), 1))),
+    ).one()
 
 
 def _expected_session_event():
@@ -37,10 +59,42 @@ def _expected_edit_event():
                 func.coalesce(AuditoriaUsuario.endpoint, "") == "edit_control.lease")
 
 
+def photo_storage_timeout(endpoint, status, diagnostic):
+    if endpoint not in ("main.os_imagem_principal", "main.os_imagem_complementar") or status not in (404, 503, 504):
+        return False
+    # Earlier releases captured the exception on the log and returned 404.
+    logs = diagnostic.get("logs")
+    records = [diagnostic] + (logs if isinstance(logs, list) else [])
+    return any(isinstance(item, dict) and isinstance(item.get("excecao"), dict)
+               and item["excecao"].get("tipo") in ("ConnectTimeout", "ReadTimeout", "Timeout")
+               for item in records)
+
+
 def _error_guidance(log):
     status = log.status_code or 0
     details = log.detalhes if isinstance(log.detalhes, dict) else {}
     routing = details.get('roteamento') if isinstance(details.get('roteamento'), dict) else {}
+    diagnostic = details.get('diagnostico') if isinstance(details.get('diagnostico'), dict) else {}
+    exception = diagnostic.get('excecao') if isinstance(diagnostic.get('excecao'), dict) else {}
+    if status == 401 and log.endpoint in MOBILE_SESSION_ENDPOINTS:
+        if (routing.get("origem") == STATIC_SOURCE_ROUTE and getattr(log, "metodo", None) == "GET"
+                and getattr(log, "usuario_id", None) is None):
+            return {"title": "Acesso móvel sem autenticação",
+                    "guidance": "O último acesso indicou um arquivo estático como origem. Confira se várias rotas foram consultadas no mesmo segundo. Pode ser uma leitura automática de links. Confirme a sessão no aplicativo antes de atribuir a falha a um usuário."}
+        return {"title": "Autenticação do aplicativo",
+                "guidance": "Confira se a sessão móvel está válida e se o aplicativo parou de repetir chamadas após receber 401."}
+    if status == 401 and log.endpoint == "main.mobile_agro_vincular":
+        return {"title": "Vínculo do Agro recusado",
+                "guidance": "Confira se o código informado no controle ainda é válido e se já foi usado. Gere um novo código se necessário."}
+    if status == 409 and exception.get("tipo") == "EditConflict" and exception.get("motivo") == "expired":
+        return {"title": "Reserva de edição expirada",
+                "guidance": "Confira a versão mais recente antes de retomar a edição. A reserva venceu antes de salvar."}
+    if status == 500 and log.endpoint == "main.atualizar" and exception.get("tipo") == "DataError":
+        return {"title": "Dados recusados pelo banco",
+                "guidance": "Confira os limites dos campos da solicitação na versão do registro e a migração da justificativa. O tipo de exceção sozinho não identifica o campo."}
+    if photo_storage_timeout(log.endpoint, status, diagnostic):
+        return {"title": "Tempo esgotado ao buscar a foto",
+                "guidance": "O armazenamento não respondeu a tempo. Verifique a conexão antes de concluir que a foto está ausente."}
     if status == 404 and log.path == '/rota-nao-encontrada':
         return {"title": "Endereço desconhecido (registro antigo)", "guidance": "Este registro não preservou o endereço original. O grupo pode reunir URLs diferentes; não é possível reconstruí-las pela auditoria."}
     if status == 404 and routing.get('tipo') == 'rota_desconhecida':
@@ -178,8 +232,9 @@ def _serialize_error_log(log):
     diagnostic = details.get('diagnostico') if isinstance(details.get('diagnostico'), dict) else {}
     routing = details.get('roteamento') if isinstance(details.get('roteamento'), dict) else {}
     release = diagnostic.get('release_sha', '')
+    guidance = _error_guidance(log)
     return {
-        **_error_guidance(log),
+        "guidance": guidance["guidance"],
         "occurrences": getattr(log, "occurrences", 1),
         "id": log.id,
         "created_at": _serialize_datetime(log.criado_em),
@@ -192,7 +247,7 @@ def _serialize_error_log(log):
         "title": "Sessão expirada" if (
             (log.tipo_evento == "SESSAO_EXPIRADA" and log.status_code < 500)
             or (log.status_code == 401 and log.endpoint in {"session_security.status", "session_security.activity"})
-        ) else _error_guidance(log)["title"],
+        ) else guidance["title"],
         "endpoint": log.endpoint,
         "path": log.path,
         "query_string": log.query_string,
@@ -450,10 +505,10 @@ def _base_dev_dashboard_context():
     since_7d = now - timedelta(days=7)
 
     total_24h = AuditoriaUsuario.query.filter(AuditoriaUsuario.criado_em >= since_24h).count()
-    errors_24h = AuditoriaUsuario.query.filter(
+    errors_24h, _, mobile_static_401_24h = failure_counts(AuditoriaUsuario.query.filter(
         AuditoriaUsuario.criado_em >= since_24h,
         _failure_filter(),
-    ).count()
+    ))
     server_errors_7d = AuditoriaUsuario.query.filter(
         AuditoriaUsuario.criado_em >= since_7d,
         AuditoriaUsuario.status_code >= 500,
@@ -619,6 +674,7 @@ def _base_dev_dashboard_context():
         "metrics": {
             "audited_24h": total_24h,
             "expired_sessions_24h": expired_sessions_24h,
+            "mobile_static_401_24h": mobile_static_401_24h,
             "errors_24h": errors_24h,
             "error_rate": error_rate,
             "server_errors_7d": server_errors_7d,

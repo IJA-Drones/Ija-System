@@ -445,7 +445,11 @@
       <i class="bi bi-shield-check dev-summary-icon" aria-hidden="true"></i>
       <div><div class="dev-label">Autenticação · últimas 24h</div>
         <strong>Sessões expiradas · <span id="metricExpiredSessions24h">{{ metrics.expired_sessions_24h }}</span></strong>
-        <p>Eventos esperados, preservados na auditoria e excluídos dos indicadores de falha.</p>
+        <p>As sessões expiradas ficam na auditoria e fora da contagem de falhas.</p>
+        <div id="devMobileStaticAccess" {% if not metrics.mobile_static_401_24h %}hidden{% endif %}>
+          <strong>401 no app com origem estática · <span id="metricMobileStatic401">{{ metrics.mobile_static_401_24h }}</span></strong>
+          <p>Incluídos no total. Podem ser consultas automáticas a links do aplicativo.</p>
+        </div>
       </div>
     </div>
     <div class="dev-session-summary">
@@ -676,6 +680,8 @@
       setText("metricAudited24h", metrics.audited_24h ?? 0);
       setText("metricActiveUsers24h", metrics.active_users_24h ?? 0);
       setText("metricExpiredSessions24h", metrics.expired_sessions_24h ?? 0);
+      setText("metricMobileStatic401", metrics.mobile_static_401_24h ?? 0);
+      document.getElementById("devMobileStaticAccess").hidden = !metrics.mobile_static_401_24h;
       setText("metricErrors24h", metrics.errors_24h ?? 0);
       const errorRate = Number(metrics.error_rate ?? 0);
       setText("metricErrorRate", errorRate.toLocaleString("pt-BR"));

@@ -31,6 +31,62 @@ def seed(app):
         db.session.commit()
 
 
+def test_mobile_static_sources_are_a_subset_not_an_exemption(app):
+    from app.modules.chatbot import dev_briefing
+    from app.modules.dev_dashboard.service import get_dev_error_detail
+
+    for endpoint in ('mobile_me', 'mobile_agente_painel'):
+        app.add_url_rule('/' + endpoint, endpoint='main.' + endpoint, view_func=lambda: '')
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    with app.test_request_context():
+        for name, code, verb, uid, age, origin in [
+            ('mobile_me', 401, 'GET', None, 1, '/static/<path:filename>'),
+            ('mobile_agente_painel', 401, 'GET', None, 1, '/static/<path:filename>'),
+            ('mobile_me', 401, 'GET', None, 2, '/m/'),
+            ('mobile_me', 401, 'GET', 1, 2, '/static/<path:filename>'),
+            ('mobile_me', 401, 'POST', None, 2, '/static/<path:filename>'),
+            ('mobile_me', 500, 'GET', None, 2, '/static/<path:filename>'),
+            ('mobile_agro_vincular', 401, 'POST', None, 1, None),
+            ('mobile_me', 401, 'GET', None, 26, '/static/<path:filename>'),
+        ]:
+            db.session.add(AuditoriaUsuario(usuario_nome='PRIVATE_NAME', usuario_id=uid, metodo=verb,
+                endpoint='main.' + name, path='/PRIVATE_PATH', status_code=code, tipo_evento='ACESSO_NEGADO',
+                criado_em=now - timedelta(hours=age), detalhes={'roteamento': {'origem': origin}}))
+        db.session.commit()
+        dev = db.session.get(Usuario, 1)
+        data = dev_health.evidence(dev)
+        note = dev_briefing.build(dev)
+        first = AuditoriaUsuario.query.order_by(AuditoriaUsuario.id).first()
+        assert 'arquivo estático' in get_dev_error_detail(first.id)['guidance']
+    assert data['metricas']['mobile_static_401_24h'] == 2
+    assert data['metricas']['errors_24h'] == note['metrics']['errors_24h'] == 7
+    assert data['metricas']['server_errors_7d'] == 1
+    for reply in (dev_health.local_answer(data), note['answer']):
+        assert '2 respostas 401' in reply and 'automática' in reply
+        assert 'PRIVATE_' not in reply
+
+
+@pytest.mark.parametrize('code,diagnostic', [
+    (404, {'logs': [{'excecao': {'tipo': 'ConnectTimeout'}}]}),
+    (504, {'excecao': {'tipo': 'ReadTimeout'}}),
+])
+def test_azul_recognizes_storage_timeouts_only_with_audit_evidence(app, code, diagnostic):
+    from app.modules.dev_dashboard.service import get_dev_error_detail
+    app.add_url_rule('/photo', endpoint='main.os_imagem_principal', view_func=lambda: '')
+    with app.test_request_context():
+        row = AuditoriaUsuario(usuario_nome='Teste', metodo='GET', path='/photo', endpoint='main.os_imagem_principal',
+            status_code=code, tipo_evento='CONSULTA', criado_em=datetime.now(timezone.utc).replace(tzinfo=None),
+            detalhes={'diagnostico': {'versao': 1, **diagnostic}})
+        db.session.add(row)
+        db.session.commit()
+        assert 'Tempo esgotado' in get_dev_error_detail(row.id)['title']
+        assert 'armazenamento' in dev_health.evidence(db.session.get(Usuario, 1))['plano'][0]['acao']
+        row.detalhes = {}
+        row.status_code = 404
+        db.session.commit()
+        assert get_dev_error_detail(row.id)['title'] == 'Recurso não encontrado'
+
+
 def test_full_ranking_separates_frequency_gravity_and_time_windows(app):
     seed(app)
     with app.test_request_context():
@@ -153,6 +209,9 @@ def test_ranking_includes_repeated_group_beyond_dashboard_limit(app):
 
 
 def test_overview_followups_keep_scope_but_stop_at_other_task():
+    assert dev_health.requested('Azul, como estão os erros do sistema?')
+    assert dev_health.requested('Quantos erros tivemos nas últimas 24 horas?')
+    assert not dev_health.requested('Como corrigir os erros do meu cadastro?')
     history = [{'role': 'user', 'content': 'Analise a saúde do sistema'}]
     assert dev_health.requested('Por onde começo a corrigir?', history=history)
     assert not dev_health.requested('Analise o erro #42', history=history)

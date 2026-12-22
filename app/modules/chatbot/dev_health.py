@@ -26,6 +26,8 @@ registro #ID, evidência técnica disponível, ação específica e teste de val
 Use rota.destino, rota.categoria e rota.explicacao para explicar 404/405; não escreva só 'rota não identificada'.
 Uma rota registrada que devolve 404 pode ter recurso/sessão ausente. Não confunda com endereço sem rota.
 Sondagem comum é apenas um padrão compatível, não prova de ataque ou defeito; separe-a das funções do produto.
+mobile_static_401_24h já faz parte do total. Quando positivo, mencione quantos 401 do aplicativo indicam origem
+em arquivo estático. Uma leitura automática de links é possível. A origem sozinha não confirma a causa.
 Use excecao e logs quando presentes e cite #ID. Código atual e trechos parciais não comprovam causa histórica.
 Cite arquivo:linha somente se fornecido. Não invente stack trace, logs, código, impacto, causa ou medições.
 Se faltar a exceção, diga uma vez qual evidência falta e como obtê-la. Não declare que faltam logs se foram fornecidos.
@@ -46,6 +48,8 @@ def requested(message, intent=None, history=None):
     if re.search(r'\berro\s*#[0-9]+', normalized):
         return False
     direct = bool(re.search(r'saude (?:geral )?do sistema|saude da aplicacao|visao geral (?:do sistema|da saude)|'
+                            r'\b(?:erros|falhas) (?:do|no) (?:sistema|painel dev)\b|'
+                            r'\b(?:quantos erros|quantas falhas) (?:tivemos|houve|ocorreram) (?:hoje|nas ultimas 24)\b|'
                             r'erros? (?:que )?mais (?:se )?(?:repet|recorr|acontec)|erros? (?:mais )?(?:recorrentes|repetidos)|'
                             r'diagnostico geral (?:do sistema|do painel)', normalized))
     if direct:
@@ -121,7 +125,7 @@ def evidence(user):
         plan.append({**item, 'motivo_prioridade': reason, **investigation(item, user)})
     return {
         'gerado_em': _serialize_datetime(context['generated_at']),
-        'metricas': {key: metrics[key] for key in ('audited_24h', 'errors_24h', 'error_rate', 'server_errors_7d',
+        'metricas': {key: metrics[key] for key in ('audited_24h', 'errors_24h', 'error_rate', 'server_errors_7d', 'mobile_static_401_24h',
                                                    'healthy_checks', 'total_checks', 'online_users')},
         # Raw check details may contain paths, database errors or configuration values.
         'verificacoes': [{'nome': item['name'], 'status': item['status'], 'severidade': item['severity'],
@@ -138,12 +142,21 @@ def evidence(user):
     }
 
 
+def mobile_access_note(count):
+    return (f'O total das últimas 24 horas inclui {count} '
+            + ('resposta 401 do aplicativo' if count == 1 else 'respostas 401 do aplicativo')
+            + ' com origem em arquivo estático. Pode ser uma consulta automática a links. '
+              'Confira se houve chamadas simultâneas antes de atribuir o problema a uma sessão de usuário.')
+
+
 def local_answer(data):
     metrics = data['metricas']
     lines = ['## Situação agora',
              f"**{metrics['errors_24h']} falhas em 24h** · {metrics['error_rate']}% de {metrics['audited_24h']} ações auditadas. "
              f"**{metrics['healthy_checks']}/{metrics['total_checks']} verificações OK**. {metrics['server_errors_7d']} respostas 5xx em 7 dias.",
              '\n## Prioridades']
+    if metrics.get('mobile_static_401_24h'):
+        lines.insert(-1, mobile_access_note(metrics['mobile_static_401_24h']))
     for number, item in enumerate(data['plano'], 1):
         lines.extend([
             f"### {number}. {item['problema']} · `{item['metodo']} {item['rota']['destino']}`",
