@@ -192,6 +192,21 @@
                    href="{{ detail_url }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(detail_url, 'GET') if central_ti_url_allowed is defined else true) else 'false' }}">
                   <i class="bi bi-card-list me-1"></i> Ver checklist
                 </a>
+                {% if checklist_agro and pode_exportar %}
+                <div class="d-flex flex-wrap justify-content-center gap-1 mt-2">
+                  {% for registros, rotulo in [(grupo.veiculos, 'PDF do veículo'), (grupo.drones, 'PDF do drone')] %}
+                    {% for registro in registros %}
+                    {% set pdf_url = url_for('main.agro_checklist_semanal_pdf', checklist_id=registro.id) %}
+                    <a class="btn btn-sm btn-outline-success rounded-pill px-3"
+                       href="{{ pdf_url }}" title="{{ rotulo }} · {{ registro.subtitulo }}"
+                       aria-label="{{ rotulo }} · {{ registro.subtitulo }}"
+                       data-ti-allowed="{{ 'true' if central_ti_url_allowed is not defined or central_ti_url_allowed(pdf_url, 'GET') else 'false' }}">
+                      <i class="bi bi-file-earmark-pdf me-1" aria-hidden="true"></i>{{ rotulo }}{% if registros|length > 1 %} · {{ registro.subtitulo }}{% endif %}
+                    </a>
+                    {% endfor %}
+                  {% endfor %}
+                </div>
+                {% endif %}
               </td>
             </tr>
             {% else %}

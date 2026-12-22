@@ -158,6 +158,8 @@ def current_rules(profile_code):
             allow("agro.relatos_ia", "consultar")
             allow("agro.comercial", "exportar")
             allow("agro.contratos", "consultar exportar midias")
+            if role in {"diretor", "dev"}:
+                allow("agro.checklists", "exportar")
             if can_edit_agro_panel(user):
                 for module in ("clientes", "comercial", "equipes", "equipamentos"):
                     allow(f"agro.{module}", "criar editar excluir")

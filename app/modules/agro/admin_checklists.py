@@ -2,14 +2,20 @@ import hashlib
 import json
 from datetime import date, datetime, time
 
-from flask import abort, flash, redirect, render_template, request, url_for
+from flask import abort, flash, redirect, render_template, request, send_file, url_for
 from flask_login import current_user, login_required
-from sqlalchemy.orm import defer
+from sqlalchemy.orm import defer, selectinload
+from werkzeug.utils import secure_filename
 
 from app.extensions import db
-from app.models import ChecklistSemanalAgro, EquipamentoAgro, EquipeAgro, PilotoAgro
+from app.models import ChecklistSemanalAgro, ChecklistSemanalAgroImagem, EquipamentoAgro, EquipeAgro, PilotoAgro
 from app.modules.admin_checklists.service import build_admin_checklists_totals, group_admin_checklists_by_week
-from app.modules.agro.checklists import GROUPS, GROUP_TITLES, ITEM_LABELS, MAX_OBSERVACAO, SIGNATURE_PREFIX, validate_inspection
+from app.modules.agro import checklist_images
+from app.modules.agro.checklists import (
+    ADMIN_EDIT_ENDPOINT, GROUPS, GROUP_TITLES, HISTORY_ENDPOINT, ITEM_LABELS, MAX_OBSERVACAO,
+    PILOT_EDIT_ENDPOINT, SAVE_ERRORS, SIGNATURE_PREFIX, pilot_history, remind_image_selection,
+    save_error, validate_inspection,
+)
 from app.modules.agro.service import can_access_agro_panel, can_edit_agro_panel
 from app.modules.auditoria.recorder import mark_outcome
 from app.modules.gestao_ti.permissions import can_access_endpoint, route_access
@@ -19,7 +25,13 @@ from app.shared.query_filters import id_search_clause
 
 LIST_ENDPOINT = "main.agro_checklists_semanais"
 DETAIL_ENDPOINT = "main.agro_checklist_semanal_detalhe"
-EDIT_ENDPOINT = "main.agro_checklist_semanal_editar"
+PDF_ENDPOINT = "main.agro_checklist_semanal_pdf"
+
+
+def _can_export():
+    return normalize_role(current_user.tipo_usuario) in {"diretor", "dev"} and can_access_endpoint(
+        current_user, PDF_ENDPOINT, legacy=can_access_agro_panel(current_user),
+    )
 
 
 def _require_admin(*, correction=False):
@@ -66,7 +78,7 @@ def _labels(checklist):
     return bool_labels, text_labels
 
 
-def _record(checklist, pilot_name, team_name, serial, *, show_signature=False):
+def _record(checklist, pilot_name, team_name, serial, *, show_details=False):
     answers = checklist.respostas
     bool_labels, text_labels = _labels(checklist)
     items = [{"label": label, "ok": answers.get(field) is True} for field, label in bool_labels]
@@ -96,7 +108,7 @@ def _record(checklist, pilot_name, team_name, serial, *, show_signature=False):
         meta.extend([("Série", serial or "-"), ("Baterias", answers.get("num_baterias", "-")),
                      ("Baterias WB", answers.get("num_baterias_wb", "-"))])
 
-    signature = checklist.assinatura_piloto if show_signature else ""
+    signature = checklist.assinatura_piloto if show_details else ""
     return {
         "id": checklist.id, "tipo": checklist.tipo, "tipo_label": "Veículo" if vehicle else "Drone",
         "data_registro": checklist.data_registro, "semana_inicio": checklist.semana_inicio,
@@ -107,16 +119,32 @@ def _record(checklist, pilot_name, team_name, serial, *, show_signature=False):
         "falhas": failures, "itens_ok": len(items) - failures, "itens_total": len(items),
         "observacoes_total": len(notes), "meta": [{"label": label, "value": value} for label, value in meta],
         "detalhes_itens": items, "observacoes": notes,
+        "imagens": checklist_images.image_links(checklist) if show_details else [],
         "assinatura": signature if signature and signature.startswith(SIGNATURE_PREFIX) else "",
     }
 
 
 def _revision(checklist):
-    content = json.dumps([checklist.data_registro.isoformat(), checklist.respostas], sort_keys=True)
+    content = json.dumps([checklist.data_registro.isoformat(), checklist.respostas,
+                          [image.id for image in checklist.imagens]], sort_keys=True)
     return hashlib.sha256(content.encode()).hexdigest()
 
 
 def register_routes(bp):
+    @bp.get("/agro/piloto/checklists/historico")
+    @login_required
+    def agro_piloto_checklists_historico():
+        record = ChecklistSemanalAgro
+        page = pilot_history().options(
+            defer(record.assinatura_piloto), defer(record.respostas), selectinload(record.imagens),
+        ).order_by(record.semana_inicio.desc(), record.data_registro.desc(), record.id.desc()).paginate(
+            per_page=20, error_out=False,
+        )
+        return render_template(
+            "agro/piloto_checklists_historico.html", page=page, image_links=checklist_images.image_links,
+            can_edit=can_access_endpoint(current_user, PILOT_EDIT_ENDPOINT, "POST"),
+        )
+
     @bp.get("/agro/checklists/semanais")
     @login_required
     def agro_checklists_semanais():
@@ -145,6 +173,7 @@ def register_routes(bp):
         return render_template(
             "admin_checklists_semanais.html", grupos=groups, totais=build_admin_checklists_totals(groups), filters=filters,
             lista_url=url_for(LIST_ENDPOINT), central_url=url_for("main.admin_agro"), checklist_agro=True,
+            pode_exportar=_can_export(),
         )
 
     @bp.get("/agro/checklists/semanais/<int:checklist_id>")
@@ -161,29 +190,70 @@ def register_routes(bp):
         else:
             query = query.filter_by(id=anchor.id)
 
-        records = [_record(*row, show_signature=True)
+        query = query.options(selectinload(record.imagens))
+        records = [_record(*row, show_details=True)
                    for row in _with_labels(query).order_by(record.data_registro.desc(), record.id.desc())]
         if not records:
             abort(404)
         group = group_admin_checklists_by_week(records)[0]
-        can_correct = can_access_endpoint(current_user, EDIT_ENDPOINT, legacy=can_edit_agro_panel(current_user))
+        can_correct = can_access_endpoint(current_user, ADMIN_EDIT_ENDPOINT, legacy=can_edit_agro_panel(current_user))
         for item in records:
-            item["editar_url"] = url_for(EDIT_ENDPOINT, checklist_id=item["id"])
+            item["editar_url"] = url_for(ADMIN_EDIT_ENDPOINT, checklist_id=item["id"])
             item["pode_corrigir"] = can_correct
         totals = {"veiculo": len(group["veiculos"]), "drone": len(group["drones"]), "pendencias": group["falhas"],
                   "itens_ok": group["itens_ok"], "itens_total": group["itens_total"]}
-        return render_template("admin_checklist_semanal_detalhe.html", **group, totais=totals, lista_url=url_for(LIST_ENDPOINT))
+        return render_template(
+            "admin_checklist_semanal_detalhe.html", **group, totais=totals,
+            lista_url=url_for(LIST_ENDPOINT), checklist_agro=True, pode_exportar=_can_export(),
+        )
 
+    @bp.get("/agro/checklists/semanais/<int:checklist_id>/pdf")
+    @login_required
+    def agro_checklist_semanal_pdf(checklist_id):
+        if not _can_export():
+            abort(403)
+        from app.modules.agro.checklist_pdf import build_checklist_pdf
+
+        query = _scope().filter_by(id=checklist_id).options(selectinload(ChecklistSemanalAgro.imagens))
+        row = _with_labels(query).first_or_404()
+        checklist = row[0]
+        identifier = secure_filename(checklist.equipamento_identificacao) or str(checklist.id)
+        filename = f"ija-drones-checklist-{checklist.tipo}-{identifier}-{checklist.semana_inicio}-{checklist.id}.pdf"
+        pdf = build_checklist_pdf(_record(*row), checklist)
+        response = send_file(pdf, mimetype="application/pdf", as_attachment=True, download_name=filename)
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
+
+    @bp.get("/agro/checklists/semanais/<int:checklist_id>/imagens/<int:imagem_id>")
+    @login_required
+    def agro_checklist_semanal_imagem(checklist_id, imagem_id):
+        if normalize_role(current_user.tipo_usuario) == "piloto_agro":
+            query = pilot_history()
+        else:
+            _require_admin()
+            query = _scope()
+        image = query.filter_by(id=checklist_id).join(ChecklistSemanalAgro.imagens).filter(
+            ChecklistSemanalAgroImagem.id == imagem_id,
+        ).with_entities(ChecklistSemanalAgroImagem).first_or_404()
+        return checklist_images.serve_image(image.arquivo_path)
+
+    @bp.route("/agro/piloto/checklists/<int:checklist_id>/editar", methods=["GET", "POST"],
+              endpoint="agro_piloto_checklist_semanal_editar")
     @bp.route("/agro/checklists/<int:checklist_id>/editar", methods=["GET", "POST"])
     @login_required
     def agro_checklist_semanal_editar(checklist_id):
-        _require_admin(correction=True)
-        query = _scope().filter_by(id=checklist_id)
+        if request.endpoint == PILOT_EDIT_ENDPOINT:
+            query = pilot_history()
+            back = url_for(HISTORY_ENDPOINT)
+        else:
+            _require_admin(correction=True)
+            query = _scope()
+            back = url_for(DETAIL_ENDPOINT, checklist_id=checklist_id)
+        query = query.filter_by(id=checklist_id)
         if request.method == "POST":
             query = query.with_for_update(of=ChecklistSemanalAgro)
         row = _with_labels(query).first_or_404()
         checklist = row[0]
-        back = url_for(DETAIL_ENDPOINT, checklist_id=checklist_id)
         revision = _revision(checklist)
         errors = []
         form_data = {}
@@ -198,16 +268,24 @@ def register_routes(bp):
                 if errors:
                     status = 400
                 else:
-                    checklist.respostas = answers
-                    db.session.commit()
-                    mark_outcome("CHECKLIST_AGRO_CORRIGIDO", "SUCESSO")
-                    flash("Checklist corrigido com sucesso.", "success")
-                    return redirect(back, code=303)
+                    try:
+                        changes = checklist_images.prepare_changes(request.files, form_data, {checklist.tipo})
+                        checklist.respostas = answers
+                        checklist_images.commit_with_images({checklist.tipo: checklist.id}, checklist.semana_inicio, changes)
+                    except SAVE_ERRORS as exc:
+                        status = save_error(exc, errors, invalid_status=400)
+                    else:
+                        mark_outcome("CHECKLIST_AGRO_EDIT", "SUCESSO")
+                        flash("Checklist atualizado com sucesso.", "success")
+                        return redirect(back, code=303)
+            remind_image_selection(errors)
 
         bool_labels, text_labels = _labels(checklist)
-        item = _record(*row)
+        item = _record(*row, show_details=True)
         return render_template(
             "admin_checklist_editar.html", registro=item, actor_nome=item["piloto_nome"],
+            checklist_agro=True, can_save=True, max_images=checklist_images.MAX_IMAGES,
+            max_image_mb=checklist_images.MAX_IMAGE_MB, max_megapixels=checklist_images.MAX_MEGAPIXELS,
             checklist={**checklist.respostas, "data_registro": checklist.data_registro},
             bool_labels=bool_labels, text_labels=text_labels, voltar_url=back, form_data=form_data,
             checklist_revision=revision, errors=errors, max_observation=MAX_OBSERVACAO,

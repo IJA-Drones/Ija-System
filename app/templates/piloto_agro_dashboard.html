@@ -27,6 +27,11 @@
            data-ti-allowed="{{ 'true' if (central_ti_url_allowed(checklist_agro_url, 'GET') if central_ti_url_allowed is defined else true) else 'false' }}">
           <i class="bi bi-ui-checks-grid"></i> Checklist semanal
         </a>
+        {% set history_url = url_for('main.agro_piloto_checklists_historico') %}
+        <a href="{{ history_url }}" class="btn btn-outline-primary btn-sm d-flex align-items-center gap-2"
+           data-ti-allowed="{{ 'true' if central_ti_url_allowed is not defined or central_ti_url_allowed(history_url, 'GET') else 'false' }}">
+          <i class="bi bi-clock-history" aria-hidden="true"></i> Meus checklists
+        </a>
         <a href="{{ url_for('main.agro_piloto_mapeamentos_listar') }}" class="btn btn-outline-primary btn-sm d-flex align-items-center gap-2" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(url_for('main.agro_piloto_mapeamentos_listar')) if central_ti_url_allowed is defined else true) else 'false' }}">
           <i class="bi bi-map"></i> Meus mapeamentos
         </a>

@@ -181,7 +181,7 @@ _SCREEN_ROOMS = {
 _RESOURCES = {
     "acoes_midia", "admin_auditoria_arquivo", "agenda_rotas_dia", "agro_orcamento_anexo",
     "agro_contrato_comprovante_pagamento", "agro_financeiro_competencias_consultar",
-    "agro_ia_ao_vivo", "agro_ia_imagem",
+    "agro_checklist_semanal_imagem", "agro_ia_ao_vivo", "agro_ia_imagem",
     "agro_parceiros_exportar", "agro_talento_pdf", "baixar_anexo", "baixar_anexo_admin",
     "configuracoes_documentos_imagem", "consultas_catalogo", "denuncia_anexo",
     "dev_dashboard_briefing", "dev_dashboard_error_detail", "equipamento_manutencao_imagem",

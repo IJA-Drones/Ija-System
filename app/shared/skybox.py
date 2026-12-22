@@ -291,11 +291,11 @@ def delete_skybox_file(value, *, reference_aliases=()):
     raise SkyboxError(f"Falha ao remover arquivo do Skybox ({response.status_code}).")
 
 
-def download_skybox_bytes(value, *, max_bytes):
+def download_skybox_bytes(value, *, max_bytes, timeout=REQUEST_TIMEOUT):
     """Read a bounded private asset, also usable outside a request in PDF jobs."""
     if not skybox_enabled():
         raise SkyboxError("Skybox nao esta configurado.")
-    with _request("GET", remote_path_from_marker(value), stream=True) as upstream:
+    with _request("GET", remote_path_from_marker(value), stream=True, timeout=timeout) as upstream:
         if upstream.status_code != 200:
             raise SkyboxError(f"Falha ao baixar arquivo do Skybox ({upstream.status_code}).")
         output = bytearray()

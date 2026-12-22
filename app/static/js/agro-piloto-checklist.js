@@ -1,3 +1,5 @@
+import { setupImages } from './agro-checklist-images.js';
+
 (() => {
   const form = document.getElementById('agro-weekly-checklist');
   if (!form) return;
@@ -26,7 +28,8 @@
     if (!select) continue;
     const fields = section.querySelector('[data-checklist-fields]');
     const groups = [...fields.querySelectorAll('[data-inspection-group]')];
-    const inputs = [...fields.querySelectorAll('input, textarea')];
+    const inputs = [...fields.querySelectorAll('input:not([type="file"]), textarea')];
+    const showImages = setupImages(section.querySelector('[data-checklist-images]'));
     const tank = section.querySelector('[data-tank-row]');
     const status = section.querySelector('[data-saved-status]');
     const drafts = new Map();
@@ -57,6 +60,7 @@
           ? 'Trem de pouso e câmeras' : 'Tanque, trem de pouso e câmeras';
       }
       groups.forEach(updateObservation);
+      showImages(record?.images, activeId);
       syncSubmit();
     }
 
@@ -135,6 +139,8 @@
   form.addEventListener('submit', event => {
     if (!input.value) {
       event.preventDefault();
+      // A assinatura pendente não deve ativar o bloqueio de envio do formulário em base.html.
+      event.stopImmediatePropagation();
       error.hidden = false;
       error.scrollIntoView({ block: 'nearest' });
     }

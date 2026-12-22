@@ -203,6 +203,15 @@ class CentralTiTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             current_rules("unknown")
 
+    def test_agro_checklist_export_defaults_only_to_director_and_dev(self):
+        from app.modules.gestao_ti.permissions import route_options
+        permission = "agro.checklists.exportar"
+        self.assertIn(permission, PERMISSION_CODES)
+        self.assertEqual(route_options("main.agro_checklist_semanal_pdf"), (permission,))
+        roles = {profile["id"] for profile in CATALOG["profiles"]
+                 if permission in current_rules(profile["id"])["permissions"]}
+        self.assertEqual(roles, {"diretor", "dev"})
+
     def test_save_persists_several_profiles_with_shared_audit_batch(self):
         self.login()
         self.editor_data()

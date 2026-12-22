@@ -221,9 +221,9 @@
         [
           "checklists",
           "Checklists semanais",
-          "Preenchimento e acompanhamento das inspeções de veículos e drones do Agro.",
+          "Inspeções de veículos e drones do Agro. Exportação em PDF para diretor e dev.",
           "bi-ui-checks-grid",
-          "consultar editar corrigir"
+          "consultar editar corrigir exportar"
         ],
         [
           "voos",

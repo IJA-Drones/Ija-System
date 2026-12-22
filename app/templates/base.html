@@ -622,7 +622,7 @@
           </li>
           {% set checklist_agro_url = url_for('main.agro_piloto_checklist_semanal') %}
           <li class="nav-item" data-menu-group="campo">
-            <a data-menu-key="agro_piloto_checklist_semanal" class="nav-link {% if request.endpoint == 'main.agro_piloto_checklist_semanal' %}active{% endif %}"
+            <a data-menu-key="agro_piloto_checklist_semanal" class="nav-link {% if request.endpoint in ['main.agro_piloto_checklist_semanal', 'main.agro_piloto_checklists_historico', 'main.agro_piloto_checklist_semanal_editar'] %}active{% endif %}"
                href="{{ checklist_agro_url }}"
                data-ti-allowed="{{ 'true' if (central_ti_url_allowed(checklist_agro_url, 'GET') if central_ti_url_allowed is defined else true) else 'false' }}">
               <i class="bi bi-ui-checks-grid me-2"></i><span>Checklist semanal</span>

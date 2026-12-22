@@ -25,6 +25,7 @@
           </thead>
           <tbody>
             {% for registro in registros %}
+            {% set fotos = registro.imagens if checklist_agro|default(false) else [] %}
             <tr>
               <td class="ps-4 text-start" data-label="Registro">
                 {{ registro.data_registro.strftime('%d/%m/%Y %H:%M') if registro.data_registro else '-' }}
@@ -39,6 +40,9 @@
               <td data-label="Resumo">
                 <div class="fw-semibold text-dark">{{ registro.itens_ok }}/{{ registro.itens_total }} itens ok</div>
                 <div class="small text-muted">{{ registro.observacoes_total }} observacao(oes)</div>
+                {% if fotos %}
+                  <div class="small text-primary"><i class="bi bi-images me-1" aria-hidden="true"></i>{{ fotos|length }} {{ 'foto' if fotos|length == 1 else 'fotos' }}</div>
+                {% endif %}
               </td>
               <td data-label="Status">
                 <span class="badge rounded-pill px-3 {{ 'text-bg-danger' if registro.urgencias else ('bg-warning-subtle text-warning-emphasis' if registro.falhas else 'bg-success-subtle text-success-emphasis') }}">
@@ -55,11 +59,19 @@
                         aria-expanded="false" aria-controls="{{ prefix }}-{{ registro.id }}">
                   <i class="bi bi-card-list me-1"></i> Ver dados
                 </button>
+                {% if checklist_agro and pode_exportar %}
+                {% set pdf_url = url_for('main.agro_checklist_semanal_pdf', checklist_id=registro.id) %}
+                <a class="btn btn-sm btn-outline-success rounded-pill px-3" href="{{ pdf_url }}"
+                   title="Exportar PDF · {{ registro.subtitulo }}"
+                   data-ti-allowed="{{ 'true' if central_ti_url_allowed is not defined or central_ti_url_allowed(pdf_url, 'GET') else 'false' }}">
+                  <i class="bi bi-file-earmark-pdf me-1" aria-hidden="true"></i> Exportar PDF
+                </a>
+                {% endif %}
                 {% set edit_url = registro.editar_url or url_for('main.editar_checklist_semanal', tipo=registro.tipo, checklist_id=registro.id, **filtros_lista|default({})) %}
                 {% if registro.pode_corrigir is not defined or registro.pode_corrigir %}
                 <a class="btn btn-sm btn-outline-secondary rounded-pill px-3"
                    href="{{ edit_url }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(edit_url, 'GET') if central_ti_url_allowed is defined else true) else 'false' }}">
-                  <i class="bi bi-pencil me-1"></i> Corrigir
+                  <i class="bi bi-pencil me-1"></i> {{ 'Editar e anexar fotos' if checklist_agro|default(false) else 'Corrigir' }}
                 </a>
                 {% endif %}
               </td>
@@ -118,6 +130,24 @@
                           </div>
                         </div>
                       </div>
+                      {% if fotos %}
+                      <div class="col-12">
+                        <div class="card border-0 shadow-sm">
+                          <div class="card-body">
+                            <h6 class="fw-bold mb-2">Fotos da inspeção</h6>
+                            <div class="d-flex flex-wrap justify-content-center gap-2">
+                              {% for imagem in fotos %}
+                                <a href="{{ imagem.url }}" target="_blank" rel="noopener">
+                                  <img src="{{ imagem.url }}" loading="lazy" width="136" height="102"
+                                       class="rounded border object-fit-cover"
+                                       alt="Abrir foto {{ loop.index }} de {{ registro.subtitulo }} em nova aba">
+                                </a>
+                              {% endfor %}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                      {% endif %}
                       <div class="col-12">
                         <div class="card border-0 shadow-sm">
                           <div class="card-body">

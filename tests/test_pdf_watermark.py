@@ -245,7 +245,7 @@ def test_equipment_and_agro_exporters_apply_their_document_city(database):
     # HTTP context. The municipality comes from each document, not the operator.
     db.session.get(PrefeituraDocumentoConfig,1).identificar_usuario=False
     db.session.commit()
-    drone=SimpleNamespace(prefeitura_id=1,renomacao='DEMO',modelo='Drone teste',numero_serie='FICTICIO',status='Disponivel',equipe=None)
+    drone=SimpleNamespace(prefeitura_id=1,tipo_equipamento='drones',renomacao='DEMO',modelo='Drone teste',numero_serie='FICTICIO',status='Disponivel',equipe=None)
     path=build_manutencao_pdf(drone,[])
     try:
         assert all(any(image.image.size == (200,120) for image in p.images) for p in PdfReader(path).pages)
