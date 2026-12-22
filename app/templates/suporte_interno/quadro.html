@@ -4,69 +4,76 @@
 {% block title %}Quadro da equipe · Suporte Oceano Azul{% endblock %}
 {% block central %}
 <header class="sup-quadro-cabecalho">
-  <div>
-    <a href="{{ url_for('suporte_interno.index') }}">{{ ui.icon('headset') }} Suporte e melhorias</a>
-    <h1>Quadro da equipe</h1>
-  </div>
-  <a class="sup-button" href="{{ url_for('suporte_interno.nova_tarefa') }}">{{ ui.icon('plus-lg') }} Nova tarefa interna</a>
+  <h1>Quadro da equipe</h1>
+  <a class="sup-button" href="{{ url_for('suporte_interno.nova_tarefa') }}" aria-label="Nova tarefa interna">{{ ui.icon('plus-lg') }} <span>Nova tarefa</span></a>
 </header>
 {% include 'suporte_interno/_navegacao.html' %}
 {{ ui.erro(erro) }}
-<section class="sup-quadro-sprints" aria-label="Sprints" data-sup-sprints>
-  {% include 'suporte_interno/_quadro_sprints.html' %}
-</section>
-<nav class="sup-quadro-pendencias" aria-label="Atalhos do Kanban" data-sup-pendencias>
-  <a class="sup-button sup-button-quiet" href="{{ url_for('suporte_interno.quadro', **dict(filtros, pendencia=none)) }}"
-     {% if not filtros.pendencia %}aria-current="page"{% endif %}>Todos os cards</a>
-  {% for chave, nome, icone in (('revisao', 'Em revisão', 'eye'), ('encerrar', 'Chamados a encerrar', 'chat-dots')) %}
-  <a class="sup-button sup-button-quiet" href="{{ url_for('suporte_interno.quadro', **dict(filtros, pendencia=chave)) }}"
-     {% if filtros.pendencia == chave %}aria-current="page"{% endif %}>
-    {{ ui.icon(icone) }} <span>{{ nome }}</span>
-    <span class="sup-quadro-pendencia-total" data-sup-contagem-pendencia="{{ chave }}" aria-live="polite">{{ pendencias[chave] }}</span>
-  </a>
-  {% endfor %}
-</nav>
+{% set pendencia_labels = {'revisao': 'Em revisão', 'encerrar': 'Chamados a encerrar'} %}
+{% set atribuicao_labels = {'1': 'Minhas tarefas', 'sem': 'Sem responsável'} %}
+{% set origem_labels = {'internas': 'Tarefas internas', 'chamados': 'Vinculadas a chamados'} %}
+{% set sprint_label = sprint_selecionada.nome if sprint_selecionada else {'sem': 'Sem sprint', 'atual': 'Sprint atual'}.get(filtros.sprint) %}
+{% set resumo = [pendencia_labels.get(filtros.pendencia), sprint_label, atribuicao_labels.get(filtros.minhas),
+                 origem_labels.get(filtros.origem), CANAIS_TAREFA.get(filtros.canal)]|select|list %}
 <div class="sup-quadro-barra">
-  <button class="sup-button sup-button-quiet sup-quadro-expandir" type="button" aria-controls="quadro-filtros" aria-expanded="false" hidden>
-    {{ ui.icon('sliders') }} Filtros{% if filtros_ativos %} ({{ filtros_ativos }}){% endif %}
-  </button>
-  <form class="sup-quadro-filtros" id="quadro-filtros" method="get" action="{{ url_for('suporte_interno.quadro') }}" aria-label="Filtrar tarefas">
-    {% if filtros.pendencia %}<input type="hidden" name="pendencia" value="{{ filtros.pendencia }}">{% endif %}
-    {% if filtros.sprint %}<input type="hidden" name="sprint" value="{{ filtros.sprint }}">{% endif %}
-    <label class="sup-quadro-filtro" for="quadro-minhas">
-      {{ ui.icon('people') }}<span class="visually-hidden">Atribuição</span>
-      <select name="minhas" id="quadro-minhas">
-        <option value="">{{ 'Toda a equipe' if gerencia_quadro else 'Minhas e disponíveis' }}</option>
-        <option value="1" {% if filtros.minhas == '1' %}selected{% endif %}>Minhas tarefas</option>
-        <option value="sem" {% if filtros.minhas == 'sem' %}selected{% endif %}>Sem responsável</option>
-      </select>
-      {{ ui.icon('chevron-down') }}
-    </label>
-    <label class="sup-quadro-filtro" for="quadro-origem">
-      {{ ui.icon('layers') }}<span class="visually-hidden">Tipo de tarefa</span>
-      <select name="origem" id="quadro-origem">
-        <option value="">Todas as tarefas</option>
-        <option value="internas" {% if filtros.origem == 'internas' %}selected{% endif %}>Tarefas internas</option>
-        <option value="chamados" {% if filtros.origem == 'chamados' %}selected{% endif %}>Vinculadas a chamados</option>
-      </select>
-      {{ ui.icon('chevron-down') }}
-    </label>
-    <label class="sup-quadro-filtro" for="quadro-canal">
-      {{ ui.icon('chat-left-text') }}<span class="visually-hidden">Origem da demanda</span>
-      <select name="canal" id="quadro-canal">
-        <option value="">Todos os canais</option>
-        {% for valor, label in CANAIS_TAREFA.items() %}
-        <option value="{{ valor }}" {% if filtros.canal == valor %}selected{% endif %}>{{ label }}</option>
-        {% endfor %}
-      </select>
-      {{ ui.icon('chevron-down') }}
-    </label>
-    <button type="submit" class="sup-button sup-button-quiet">{{ ui.icon('funnel') }} Filtrar</button>
-    {% if filtros_ativos %}<a class="sup-link" href="{{ url_for('suporte_interno.quadro', pendencia=filtros.pendencia, sprint=filtros.sprint) }}">Limpar</a>{% endif %}
-  </form>
+  <details class="sup-quadro-sprints" data-sup-sprints>
+    {% include 'suporte_interno/_quadro_sprints.html' %}
+  </details>
   <div class="sup-quadro-progresso" data-sup-progresso aria-live="polite" {% if not colunas.values()|select|list %}hidden{% endif %}>
     {% include 'suporte_interno/_quadro_progresso.html' %}
   </div>
+  <button class="sup-button sup-button-quiet sup-quadro-expandir" type="button" aria-controls="quadro-filtros" aria-expanded="false" hidden>
+    {{ ui.icon('sliders') }} Filtros{% if resumo %} ({{ resumo|length }}){% endif %}
+  </button>
+  <form class="sup-quadro-filtros" id="quadro-filtros" method="get" action="{{ url_for('suporte_interno.quadro') }}" aria-label="Filtrar tarefas">
+    <fieldset class="sup-quadro-pendencias" data-sup-pendencias>
+      <legend class="visually-hidden">Pendências</legend>
+      <label>
+        <input type="radio" name="pendencia" value="" {% if not filtros.pendencia %}checked{% endif %}>
+        Todos os cards
+      </label>
+      {% for chave, nome in pendencia_labels.items() %}
+      <label>
+        <input type="radio" name="pendencia" value="{{ chave }}" {% if filtros.pendencia == chave %}checked{% endif %}>
+        {{ nome }}
+        <span class="sup-quadro-pendencia-total" data-sup-contagem-pendencia="{{ chave }}" aria-live="polite">{{ pendencias[chave] }}</span>
+      </label>
+      {% endfor %}
+    </fieldset>
+    <div class="sup-quadro-criterios">
+      <label class="sup-field" for="quadro-minhas">Responsável
+        <select name="minhas" id="quadro-minhas">
+          <option value="">{{ 'Toda a equipe' if gerencia_quadro else 'Minhas e disponíveis' }}</option>
+          {% for valor, nome in atribuicao_labels.items() %}
+          <option value="{{ valor }}" {% if filtros.minhas == valor %}selected{% endif %}>{{ nome }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="sup-field" for="quadro-origem">Tipo de tarefa
+        <select name="origem" id="quadro-origem">
+          <option value="">Todas as tarefas</option>
+          {% for valor, nome in origem_labels.items() %}
+          <option value="{{ valor }}" {% if filtros.origem == valor %}selected{% endif %}>{{ nome }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="sup-field" for="quadro-canal">Canal
+        <select name="canal" id="quadro-canal">
+          <option value="">Todos os canais</option>
+          {% for valor, nome in CANAIS_TAREFA.items() %}
+          <option value="{{ valor }}" {% if filtros.canal == valor %}selected{% endif %}>{{ nome }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <button type="submit" class="sup-button">Aplicar</button>
+    </div>
+  </form>
+  {% if resumo %}
+  <div class="sup-quadro-resumo-filtros">
+    <span><span class="visually-hidden">Filtros ativos</span>{{ resumo|join(' · ') }}</span>
+    <a class="sup-link" href="{{ url_for('suporte_interno.quadro') }}">Limpar filtros</a>
+  </div>
+  {% endif %}
 </div>
 <div class="sup-warning" data-sup-aviso-quadro role="status" hidden></div>
 <div class="sup-quadro" data-sup-quadro data-revisao="{{ revisao }}" data-perfil="{{ perfil }}"
