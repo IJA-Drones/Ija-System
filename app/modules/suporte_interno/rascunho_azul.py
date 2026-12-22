@@ -20,6 +20,8 @@ from . import azul, service
 
 CHAVE = 'azul_rascunho_tarefa'
 VALIDADE = 15 * 60
+# A entrada já teve os espaços normalizados. A tabulação marca só os campos extraídos.
+CAMPO_REMOVIDO = '\t'
 PEDIDO = re.compile(
     r'\b(?:(?:cri|adicion|cadastr|mont|prepar|ger|registr)(?:a|e|ar)|abr(?:a|e|ir))\s+'
     r'(?:(?:um|uma|a|o|nov[ao]|rascunho\s+de|para\s+mim|pra\s+mim)\s+)*'
@@ -35,7 +37,7 @@ SPRINT = re.compile(
 RESPONSAVEL = re.compile(
     r'\b(?:(?P<explicito>respons[aá]vel\b\s*[:=]?\s*|atribu(?:[ií]d[ao]|[ai])\s+(?:para |ao |à )?)|'
     r'(?:para|pra|pro)\s+)(?:o\s+|a\s+)?'
-    r'(?P<nome>[\w-]+(?:\s+[\w-]+){0,5}?)(?=\s+[\w-]+(?:ar|er|ir|or)\b|\s*[,;:.!?-]|\s*$)', re.I)
+    r'(?P<nome>[\w-]+(?:\s+[\w-]+){0,5}?)(?= +e +\t|\s+[\w-]+(?:ar|er|ir|or)\b|\s*[,;:.!?-]|\s*$)', re.I)
 LIMITES = {'titulo': 160, 'descricao': 900, 'criterios': 650}
 INSTRUCOES = """Prepare um rascunho de tarefa para a equipe de desenvolvimento da Oceano Azul.
 Responda em português brasileiro. Dê um título de ação curto, uma descrição objetiva do pedido
@@ -52,7 +54,7 @@ def _responsavel(texto, usuario, gestor, avisos):
     if sem:
         if not gestor:
             avisos.append('Seu perfil exige um responsável. Confira a seleção no formulário.')
-        return texto[:sem.start()] + texto[sem.end():], padrao
+        return texto[:sem.start()] + CAMPO_REMOVIDO + texto[sem.end():], padrao
     pedidos = list(RESPONSAVEL.finditer(texto))
     if not pedidos:
         return texto, padrao
@@ -71,7 +73,7 @@ def _responsavel(texto, usuario, gestor, avisos):
             escolhido = padrao
         else:
             escolhido = candidatos[0]
-    return texto[:pedido.start()] + texto[pedido.end():], escolhido
+    return texto[:pedido.start()] + CAMPO_REMOVIDO + texto[pedido.end():], escolhido
 
 
 def _sprint(pedido, avisos):
@@ -97,7 +99,7 @@ def _organizacao(texto, usuario, avisos):
     gestor = service.can_manage_team_board(usuario)
     prioridades = {normalize(a or b or 'urgente') for a, b in PRIORIDADE.findall(texto)}
     sprints = [a or b or c.strip() for a, b, c in SPRINT.findall(texto)]
-    texto = SPRINT.sub(' ', PRIORIDADE.sub(' ', texto))
+    texto = SPRINT.sub(CAMPO_REMOVIDO, PRIORIDADE.sub(CAMPO_REMOVIDO, texto))
     texto, responsavel = _responsavel(texto, usuario, gestor, avisos)
     prioridade, sprint = 'medium', ''
     if not gestor and (prioridades or sprints):
@@ -111,6 +113,10 @@ def _organizacao(texto, usuario, avisos):
             sprint = _sprint(sprints[0], avisos)
         elif sprints:
             avisos.append('Há mais de uma sprint no pedido. Escolha uma no formulário.')
+    # Agrupe listas de campos e remova apenas seus conectivos e frases vazias.
+    texto = re.sub(r'\t(?:[ ,;]*(?:e +)?\t)+', CAMPO_REMOVIDO, texto, flags=re.I)
+    texto = re.sub(r'(?<=[.!?]) *\t *[.!?]', '', texto)
+    texto = re.sub(r'(?: *[,;]| +e\b)? *\t *(?=[,;.!?]|$)', '', texto, flags=re.I)
     texto = re.sub(r'^[\s,;:.-]*(?:(?:para|pra|de|sobre|chamad[oa]|intitulad[oa])\s+)?', '', texto, flags=re.I)
     texto = re.sub(r'(?:\s+e)?[\s,;:.-]*$', '', texto, flags=re.I)
     texto = ' '.join(texto.split()).strip(' ,;:.-"“”?!')
@@ -118,7 +124,7 @@ def _organizacao(texto, usuario, avisos):
 
 
 def _conteudo_local(texto):
-    partes = re.split(r'\bcrit[eé]rios?(?: de aceitaç[ãa]o)?\s*[:=]\s*', texto, maxsplit=1, flags=re.I)
+    partes = re.split(r'\bcrit[eé]rios?(?: de (?:aceite|aceitaç[ãa]o))?\s*[:=]\s*', texto, maxsplit=1, flags=re.I)
     descricao = partes[0].strip(' ,;.')
     descricao = descricao[:1].upper() + descricao[1:]
     titulo = re.split(r'[.;!?]\s', descricao, maxsplit=1)[0][:160]

@@ -148,6 +148,37 @@ def test_campos_explicitos_e_sprint_por_nome(app, preparar):
     assert 'value="Revisar o caixa"' in previa and '>saldos devem coincidir</textarea>' in previa
 
 
+@pytest.mark.parametrize('campos, prioridade, sprint', [
+    ('. Prioridade baixa, sem responsável e sem sprint', 'low', ''),
+    (', prioridade baixa, sem responsável e sem sprint', 'low', ''),
+    ('. Prioridade alta. Sem responsável. Na sprint atual', 'high', 1),
+])
+def test_campos_antes_do_criterio_nao_deixam_fragmentos_no_pedido(app, preparar, campos, prioridade, sprint):
+    dev = logged_in(app, 3)
+    tarefa = 'revisar o contraste dos filtros do Kanban'
+    criterio = 'os filtros devem ficar legíveis no celular e no computador'
+    with patch.object(draft, '_conteudo_ia', return_value=None) as gerar:
+        preparar(dev, f'Crie uma tarefa para {tarefa}{campos}. Critério de aceite: {criterio}.')
+    gerar.assert_called_once_with(f'{tarefa}. Critério de aceite: {criterio}')
+    with dev.session_transaction() as dados:
+        assert dados[draft.CHAVE]['form'] == dict(
+            titulo='Revisar o contraste dos filtros do Kanban',
+            descricao='Revisar o contraste dos filtros do Kanban',
+            criterios=criterio, prioridade=prioridade, responsavel_id='', sprint_id=sprint,
+        )
+
+
+def test_conectivo_entre_campos_nao_entra_no_nome_nem_altera_a_descricao(app, preparar):
+    dev = logged_in(app, 3)
+    preparar(dev, 'Crie um card para somar R$ 1,50 e R$ 2,50. Prioridade alta, responsável: Ester e sem sprint. '
+                  'Critérios de aceitação: exibir R$ 4,00 e permitir exportar.')
+    with dev.session_transaction() as dados:
+        form = dados[draft.CHAVE]['form']
+        assert form['responsavel_id'] == 5
+        assert form['descricao'] == 'Somar R$ 1,50 e R$ 2,50'
+        assert form['criterios'] == 'exibir R$ 4,00 e permitir exportar'
+
+
 def test_ambiguidade_e_estagio_sem_acesso_a_planejamento(app, preparar, board_members):
     estagiario, colega, dev = board_members
     with app.app_context():
