@@ -2,6 +2,7 @@
 import base64
 import io
 import json
+import re
 import ssl
 import struct
 import time
@@ -13,6 +14,35 @@ from flask import current_app, has_request_context
 from app.modules.chatbot import metering, voice_profiles
 
 MAX_SESSION_SECONDS = 170
+_DIGITS = ('zero', 'um', 'dois', 'três', 'quatro', 'cinco', 'seis', 'sete', 'oito', 'nove')
+_COUNTS = ('zero', 'uma', 'duas', *_DIGITS[3:], 'dez', 'onze', 'doze', 'treze', 'quatorze',
+           'quinze', 'dezesseis', 'dezessete', 'dezoito', 'dezenove')
+
+
+def _spoken_http_figures(text):
+    """Live may transcribe 'HTTP 404' and '2 ocorrências' as Portuguese words."""
+    def pronounce(match):
+        code, count = match.groups()
+        return ' '.join(_DIGITS[int(d)] for d in code) if code else _COUNTS[int(count)]
+
+    return re.sub(r'(?<=\bHTTP )([45][0-9]{2})\b|\b([0-9]|1[0-9])(?= ocorrências?\b)',
+                  pronounce, text, flags=re.IGNORECASE)
+
+
+def _trim_padding(pcm):
+    """Leave a 200 ms margin around the speech, including quiet consonants."""
+    frame = 960  # 20 ms of mono PCM16 at 24 kHz
+    margin = 10 * frame
+    start, end = 0, len(pcm)
+
+    def quiet(data):
+        return all(abs(value) <= 32 for value, in struct.iter_unpack('<h', data))
+
+    while start + frame <= end and quiet(pcm[start:start + frame]):
+        start += frame
+    while end - frame >= start and quiet(pcm[end - frame:end]):
+        end -= frame
+    return memoryview(pcm)[max(0, start - margin):end + margin]
 
 
 def synthesize(text, chosen, *, max_audio):
@@ -36,6 +66,12 @@ def synthesize(text, chosen, *, max_audio):
     last_active = None
     failed = True
     expected = normalized(text)
+    spoken = normalized(_spoken_http_figures(text))
+
+    def matches_text():
+        return bool(transcript) and (normalized(transcript) == expected or
+               (spoken != expected and normalized(_spoken_http_figures(transcript)) == spoken))
+
     try:
         with connect(
             'wss://api.openai.com/v1/live/sessions',
@@ -63,8 +99,7 @@ def synthesize(text, chosen, *, max_audio):
                 now = time.monotonic()
                 if now >= deadline:
                     raise TimeoutError('Narration deadline exceeded')
-                matches = bool(transcript) and normalized(transcript) == expected
-                finished_speaking = matches and last_active is not None and now - last_active >= 1.2
+                finished_speaking = last_active is not None and now - last_active >= 1.2 and matches_text()
                 if ready and not closing and (finished_speaking or now >= deadline - 8):
                     connection.send(json.dumps({'type': 'session.close', 'event_id': 'narration_close'}))
                     closing = True
@@ -99,14 +134,14 @@ def synthesize(text, chosen, *, max_audio):
             else:
                 raise ValueError('Narration event limit exceeded')
         # Never play altered words, numbers, partial speech, or an unfinalized call.
-        if not finalized or not pcm or last_active is None or normalized(transcript) != expected:
+        if not finalized or not pcm or last_active is None or not matches_text():
             raise ValueError('Narration does not match the approved text')
         output = io.BytesIO()
         with wave.open(output, 'wb') as audio:
             audio.setnchannels(1)
             audio.setsampwidth(2)
             audio.setframerate(24000)
-            audio.writeframes(pcm)
+            audio.writeframes(_trim_padding(pcm))
         output.seek(0)
         failed = False
         return output

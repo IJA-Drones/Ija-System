@@ -213,6 +213,62 @@ def test_admin_can_correct_status_after_validation_with_same_form_reservation(ap
         assert (row.status, row.protocolo, row.justificativa) == ('EM ANÁLISE', 'PROTOCOLO-TESTE', 'Texto de teste')
 
 
+def test_admin_database_error_keeps_diagnostics_without_text_or_partial_writes(app, caplog):
+    from sqlalchemy.exc import DataError
+    editor = client(app, 2)
+    signed = ticket(editor)
+    token = reserve(editor, signed).json['token']
+    private = "CONTEUDO_PRIVADO_DA_JUSTIFICATIVA"
+    with patch.object(db.session, 'commit', side_effect=DataError('UPDATE', {'justificativa': private}, ValueError())):
+        response = save(editor, signed, token, justificativa=private)
+    assert response.status_code == 500
+    assert private not in caplog.text and private not in response.text
+    with app.app_context():
+        assert db.session.get(Solicitacao, 1).protocolo is None
+        event = AuditoriaUsuario.query.filter_by(endpoint='main.atualizar', status_code=500).one()
+        assert event.detalhes['diagnostico']['excecao']['tipo'] == 'DataError'
+        assert private not in str(event.detalhes)
+
+
+def test_long_admin_explanation_survives_team_lookup_and_edit_lease(app):
+    editor = client(app, 2)
+    signed = ticket(editor)
+    token = reserve(editor, signed).json['token']
+    reason = "Restrição temporária da área.\n" * 42
+    response = save(editor, signed, token, status='NEGADO', justificativa=reason)
+    assert response.status_code == 200
+    assert response.headers['X-Edit-Released'] == '1'
+    with app.app_context():
+        row = db.session.get(Solicitacao, 1)
+        assert (row.justificativa, row.equipe_id, row.status) == (reason, 1, 'NEGADO')
+        assert row.versao_edicao == 2
+        assert not any('Restrição temporária' in str(e.detalhes) for e in AuditoriaUsuario.query)
+
+
+@pytest.mark.parametrize('field,invalid', [
+    ('protocolo', 'p' * 51), ('status', 's' * 31),
+    ('latitude', '1' * 51), ('longitude', '2' * 51),
+    ('equipe_id', '99999999999999'), ('justificativa', 'texto\x00inválido'),
+    ('anexo', '.pdf'), ('anexo', 'a' * 252 + '.pdf'),
+])
+def test_invalid_admin_fields_rejected_before_write_and_same_lease_can_retry(app, field, invalid):
+    from io import BytesIO
+    editor = client(app, 2)
+    signed = ticket(editor)
+    token = reserve(editor, signed).json['token']
+    if field == 'anexo':
+        invalid = (BytesIO(b'pdf'), invalid)
+    with patch('app.modules.admin_dashboard.service.save_file') as store:
+        response = save(editor, signed, token, **{field: invalid})
+        store.assert_not_called()
+    assert response.status_code == 400
+    assert response.json['error']
+    with app.app_context():
+        row = db.session.get(Solicitacao, 1)
+        assert row.protocolo is None and row.versao_edicao == 1
+    assert save(editor, signed, token, protocolo='p' * 50).status_code == 200
+
+
 def test_cioest_with_edit_permission_can_save_only_in_linked_municipality(app):
     with app.app_context():
         app.config.update(CENTRAL_TI_ENABLED=True, CENTRAL_TI_ENFORCE_PERMISSIONS=True)

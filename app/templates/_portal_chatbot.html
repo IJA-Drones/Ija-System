@@ -1,4 +1,5 @@
 {% from '_azul_drone.html' import drone %}
+{% set azul_microphone = public_azul_transcribe_url|default('') and public_azul_audio_policy.microphone_enabled %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/components/screen-guide.css', v='20261119-ia-modulos-2') }}">
 <script src="{{ url_for('static', filename='js/screen-guide.js', v='20261119-ia-modulos-2') }}" defer></script>
 <link rel="stylesheet" href="{{ url_for('static', filename='css/components/azul-help.css', v='20261110-1') }}">
@@ -7,7 +8,7 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/portal_chatbot.css', v='20261110-2') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/components/azul-composer.css', v='20261111-1') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/components/azul-voice-call.css', v='20261110-3') }}">
-<div class="portal-chat azul-help" data-portal-chat data-azul-companion data-usage-scope="{{ public_azul_usage_scope|default('') }}" data-voice-url="{{ url_for('main.portal_azul_voice') }}"
+<div class="portal-chat azul-help" data-portal-chat data-azul-companion data-usage-scope="{{ public_azul_usage_scope|default('') }}"
      data-transcribe-url="{{ public_azul_transcribe_url|default('') }}"
      data-tutorial-url="{{ public_azul_tutorial_url|default('', true) }}" data-url="{{ url_for('main.portal_cidadao_chatbot') }}" data-token="{{ portal_chat_token }}" data-report-url="{{ public_azul_report_url|default('') }}"
      data-csrf="{{ csrf_token() if csrf_token is defined else '' }}">
@@ -27,7 +28,7 @@
     </header>
     <details class="portal-chat-notice"><summary>Sobre a Azul</summary><p>A Azul responde sobre saúde, prevenção, vigilância e uso do portal. Também orienta sobre contatos públicos das prefeituras e o canal institucional da Oceano Azul. Para informações de saúde, consulta fontes oficiais. Preencha dados pessoais e de saúde somente nos formulários.</p></details>
     {% with azul_guide=public_azul_guide|default([]) %}{% include '_azul_guide.html' %}{% endwith %}
-    {% include '_azul_voice_call.html' %}
+    {% if azul_microphone %}{% include '_azul_voice_call.html' %}{% endif %}
     <div class="portal-chat-messages" role="log" aria-live="polite" aria-relevant="additions text"></div>
     <details class="azul-suggestions-drawer portal-chat-drawer"><summary>Perguntas e atalhos</summary><div class="azul-suggestions-content">
     <div class="portal-chat-links">
@@ -53,9 +54,9 @@
   {% include '_azul_runtime.html' %}
   <script type="application/json" data-portal-speech>{{ public_azul_speech|default({})|tojson }}</script>
 </div>
-<script src="{{ url_for('static', filename='js/azul-runtime.js', v='20261124-bossa-v1') }}" defer></script>
-<script src="{{ url_for('static', filename='js/azul-companion.js', v='20261124-bossa-v1') }}" defer></script>
-<script src="{{ url_for('static', filename='js/azul-voice-chat.js', v='20261124-bossa-v1') }}" defer></script>
+<script src="{{ url_for('static', filename='js/azul-runtime.js', v='20261222-voice') }}" defer></script>
+<script src="{{ url_for('static', filename='js/azul-companion.js', v='20261222-segments') }}" defer></script>
+{% if azul_microphone %}<script src="{{ url_for('static', filename='js/azul-voice-chat.js', v='20261222-voice') }}" defer></script>{% endif %}
 <script src="{{ url_for('static', filename='js/azul-tutorial-launcher.js', v='20261119-1') }}" defer></script>
 <script src="{{ url_for('static', filename='js/azul-drag.js', v='20261106-2') }}" defer></script>
 <script src="{{ url_for('static', filename='js/portal-chat-mobile.js', v='20261106-2') }}" defer></script>

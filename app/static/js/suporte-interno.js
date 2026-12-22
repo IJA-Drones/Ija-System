@@ -104,25 +104,20 @@
 
   const azul = document.querySelector('[data-sup-azul]');
   if (azul) {
-    const form = azul.querySelector('form');
-    const submit = form.querySelector('button[type="submit"]');
+    const submit = azul.querySelector('button[type="submit"]');
+    const form = submit.form;
     const status = azul.querySelector('[data-sup-azul-status]');
     const result = azul.querySelector('[data-sup-azul-resultado]');
-    const notice = azul.querySelector('[data-sup-azul-aviso]');
     const coverage = azul.querySelector('[data-sup-azul-cobertura]');
     const prompt = azul.querySelector('#azul-prompt');
     const copyStatus = azul.querySelector('[data-sup-azul-copia-status]');
-    const headings = {
-      resumo: azul.querySelector('[data-sup-azul-resumo]'),
-      pontos: azul.querySelector('[data-sup-azul-pontos]'),
-      roteiro: azul.querySelector('[data-sup-azul-roteiro]'),
-    };
+    const fields = azul.querySelectorAll('[data-sup-azul-campo]');
 
     form.addEventListener('submit', async event => {
       event.preventDefault();
       if (submit.disabled) return;
       submit.disabled = true;
-      status.textContent = 'Reunindo as informações do chamado…';
+      status.textContent = 'Preparando a análise…';
       copyStatus.textContent = '';
       result.hidden = true;
       try {
@@ -132,13 +127,15 @@
           body: new URLSearchParams(new FormData(form)),
           redirect: 'error',
         });
+        if (response.status === 409) {
+          status.textContent = 'A tarefa foi alterada. Atualize a página antes de pedir outra análise.';
+          return;
+        }
         if (!response.ok) throw new Error('Análise indisponível');
         const data = await response.json();
-        for (const [key, element] of Object.entries(headings)) {
-          element.textContent = data[key];
+        for (const element of fields) {
+          element.textContent = data[element.dataset.supAzulCampo];
         }
-        notice.textContent = data.aviso || '';
-        notice.hidden = !data.aviso;
         const details = [];
         if (data.imagens_anexadas) {
           details.push(`Imagens anexadas usadas na análise (${data.imagens_analisadas}/${data.imagens_anexadas}).`);
@@ -150,7 +147,7 @@
         coverage.hidden = !details.length;
         prompt.value = data.prompt;
         result.hidden = false;
-        status.textContent = data.modo === 'ia' ? 'Análise concluída.' : 'Resumo local pronto.';
+        status.textContent = data.aviso || 'Análise concluída.';
       } catch (_) {
         status.textContent = 'Não foi possível carregar a análise. Confira sua sessão ou tente novamente.';
       } finally {
@@ -258,6 +255,9 @@
     const progresso = document.querySelector('[data-sup-progresso]');
     const aviso = document.querySelector('[data-sup-aviso-quadro]');
     const sprints = document.querySelector('[data-sup-sprints]');
+    const criterios = document.querySelector('.sup-quadro-criterios');
+    const filtroSprint = sprints?.querySelector('[data-sup-filtro-sprint]');
+    if (filtroSprint) criterios.prepend(filtroSprint);
     const atalhos = document.querySelector('[data-sup-pendencias]');
     const contadores = atalhos?.querySelectorAll('[data-sup-contagem-pendencia]') ?? [];
     const dialogApagar = document.querySelector('[data-sup-dialog-apagar]');
@@ -292,8 +292,23 @@
       quadro.replaceChildren();
       progresso.replaceChildren();
       sprints?.replaceChildren();
+      filtroSprint?.remove();
+      document.querySelector('.sup-quadro-resumo-filtros')?.remove();
       if (atalhos) atalhos.hidden = true;
       window.location.replace(quadro.dataset.pagina);
+    }
+
+    // O calendário chega junto com as sprints. Mantenha o foco e a seleção ainda não aplicada.
+    function atualizarFiltroSprint() {
+      const campo = sprints.querySelector('[data-sup-filtro-sprint]');
+      if (!campo || !filtroSprint) return;
+      campo.remove();
+      const seletor = filtroSprint.querySelector('select');
+      const opcoes = campo.querySelector('select');
+      if (seletor.innerHTML === opcoes.innerHTML) return;
+      const valor = seletor.value;
+      seletor.replaceChildren(...opcoes.childNodes);
+      if (Array.from(seletor.options).some(opcao => opcao.value === valor)) seletor.value = valor;
     }
 
     function aplicar(dados) {
@@ -308,6 +323,7 @@
       if (sprints && typeof dados.sprints === 'string' && dados.sprints !== conteudoSprints) {
         const atalho = sprints.contains(foco) ? foco.id : null;
         sprints.innerHTML = dados.sprints;
+        atualizarFiltroSprint();
         conteudoSprints = dados.sprints;
         if (atalho) document.getElementById(atalho)?.focus({preventScroll: true});
       }

@@ -3,12 +3,23 @@ import hashlib
 import json
 import secrets
 
-from flask import session
+from flask import current_app, has_request_context, session
+from flask_login import current_user
 
-from app.modules.gestao_ti.permissions import active_configuration
+from app.modules.gestao_ti.permissions import active_configuration, can_access_endpoint
 from app.shared.access import (
-    central_ti_team_ids, get_user_prefeitura_id, get_user_regiao, normalize_role,
+    central_ti_team_ids, get_user_prefeitura_id, get_user_regiao, is_dev_user, normalize_role,
 )
+
+
+def can_use_voice(user=None):
+    """Both DEV profiles share tipo_usuario=dev. A portal token alone grants no voice access."""
+    if user is None:
+        if not has_request_context() or not hasattr(current_app, 'login_manager'):
+            return False
+        user = current_user
+    return (getattr(user, 'is_authenticated', False) and is_dev_user(user)
+            and can_access_endpoint(user, 'main.azul_help', 'POST', legacy=True))
 
 
 def access_fingerprint(user):
@@ -29,6 +40,7 @@ def access_fingerprint(user):
         'agro_team': getattr(agro_pilot, 'equipe_agro_id', None),
         'agro_active': bool(getattr(agro_pilot, 'ativo', False)),
         'agro_employee': bool(getattr(user, 'trabalha_agro', False)),
+        'dev_intern': bool(getattr(user, 'estagiario_dev', False)),
         'employee': bool(getattr(user, 'trabalha_oceano_azul', False)),
         'permissions': sorted(permissions) if permissions is not None else None,
     }

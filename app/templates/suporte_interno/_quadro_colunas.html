@@ -41,10 +41,34 @@
           {% else %}
           <span class="sup-canal">{{ ui.icon('clipboard2') }} Tarefa interna</span>
           {% endif %}
-          {% if item.sprint %}
-          <span class="sup-canal sup-quadro-sprint-tag" {% if sprint_atual and item.sprint_id == sprint_atual.id %}data-sprint-atual{% endif %}>
-            {{ ui.icon('calendar-week') }} {{ item.sprint.nome }}
-          </span>
+          {% if gerencia_quadro and (sprints or item.sprint_id) %}
+          <details class="sup-quadro-planejar" name="acao-tarefa">
+            <summary class="sup-quadro-sprint-tag" title="{{ 'Alterar sprint' if item.sprint_id else 'Adicionar à sprint' }}"
+                     aria-label="{% if item.sprint_id %}{{ item.sprint.nome }} · Alterar sprint da tarefa #{{ item.id }}{% else %}Adicionar tarefa #{{ item.id }} à sprint{% endif %}">
+              {{ ui.icon('calendar-week' if item.sprint_id else 'calendar-plus') }}
+              <span>{{ item.sprint.nome if item.sprint else 'Adicionar à sprint' }}</span>
+              {{ ui.icon('chevron-down') }}
+            </summary>
+            <form class="form-no-loading" method="post" action="{{ url_for('suporte_interno.planejar_tarefa', tarefa_id=item.id, **filtros) }}">
+              {{ ui.csrf(suporte_csrf) }}
+              <input type="hidden" name="versao" value="{{ item.versao }}">
+              <label class="sup-field">Sprint do card
+                <select name="sprint_id" required>
+                  {% if not item.sprint_id %}<option value="" selected disabled>Selecione uma sprint</option>{% endif %}
+                  {% if item.sprint_id %}<option value="sem">Sem sprint · retirar card</option>{% endif %}
+                  {% if item.sprint and item.sprint_id not in sprints|map(attribute='id')|list %}
+                  <option value="" selected disabled>{{ item.sprint.nome }} · encerrada</option>
+                  {% endif %}
+                  {% for sprint in sprints %}
+                  <option value="{{ sprint.id }}" {% if item.sprint_id == sprint.id %}selected{% endif %}>{{ sprint.nome }} · {{ sprint.inicio.strftime('%d/%m') }}</option>
+                  {% endfor %}
+                </select>
+              </label>
+              <button class="sup-button sup-button-quiet" type="submit">Salvar sprint</button>
+            </form>
+          </details>
+          {% elif item.sprint %}
+          <span class="sup-quadro-sprint-tag">{{ ui.icon('calendar-week') }} {{ item.sprint.nome }}</span>
           {% endif %}
         </div>
         {% if status_chamado %}
@@ -90,35 +114,10 @@
           {% endif %}
         </footer>
         {% if is_dev and status_chamado and status_chamado not in CHAMADOS_ENCERRADOS %}
-        <a class="sup-button{% if item.status != 'concluido' %} sup-button-quiet{% endif %} sup-quadro-retorno" draggable="false"
+        <a class="sup-link sup-quadro-retorno" draggable="false"
            href="{{ url_for('suporte_interno.detalhe', ticket_id=item.chamado_id, _anchor='triagem-chamado') }}">
           {{ ui.icon('chat-dots') }} Dar retorno ao solicitante
         </a>
-        {% endif %}
-        {% if gerencia_quadro and (sprints or item.sprint_id) %}
-        <details class="sup-quadro-planejar" name="acao-tarefa">
-          <summary aria-label="{% if item.sprint_id %}Alterar sprint da tarefa #{{ item.id }}{% else %}Adicionar tarefa #{{ item.id }} à sprint{% endif %}">
-            {{ ui.icon('calendar-week' if item.sprint_id else 'calendar-plus') }}
-            {{ 'Alterar sprint' if item.sprint_id else 'Adicionar à sprint' }}
-          </summary>
-          <form class="form-no-loading" method="post" action="{{ url_for('suporte_interno.planejar_tarefa', tarefa_id=item.id, **filtros) }}">
-            {{ ui.csrf(suporte_csrf) }}
-            <input type="hidden" name="versao" value="{{ item.versao }}">
-            <label class="sup-field">Sprint do card
-              <select name="sprint_id" required>
-                {% if not item.sprint_id %}<option value="" selected disabled>Selecione uma sprint</option>{% endif %}
-                {% if item.sprint_id %}<option value="sem">Sem sprint · retirar card</option>{% endif %}
-                {% if item.sprint and item.sprint_id not in sprints|map(attribute='id')|list %}
-                <option value="" selected disabled>{{ item.sprint.nome }} · encerrada</option>
-                {% endif %}
-                {% for sprint in sprints %}
-                <option value="{{ sprint.id }}" {% if item.sprint_id == sprint.id %}selected{% endif %}>{{ sprint.nome }} · {{ sprint.inicio.strftime('%d/%m') }}</option>
-                {% endfor %}
-              </select>
-            </label>
-            <button class="sup-button sup-button-quiet" type="submit">Salvar sprint</button>
-          </form>
-        </details>
         {% endif %}
       </li>
       {% endfor %}

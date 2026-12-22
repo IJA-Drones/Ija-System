@@ -1,7 +1,9 @@
-import requests
+import re
 import unicodedata
-from flask import current_app
 from urllib.parse import quote
+
+import requests
+from flask import current_app
 
 
 class CepNotFoundError(Exception):
@@ -14,7 +16,7 @@ class CepLookupError(Exception):
 
 def _request_json(url: str, timeout: int = 3):
     headers = {"User-Agent": "Mozilla/5.0"}
-    response = requests.get(url, timeout=timeout, headers=headers, verify=False)
+    response = requests.get(url, timeout=timeout, headers=headers)
     response.raise_for_status()
     return response.json()
 
@@ -65,47 +67,60 @@ def lookup_cep(cep_digits: str, logger=None):
         raise CepLookupError("Falha ao consultar o servico de CEP.") from exc
 
 
+def _valid_address(item):
+    if not isinstance(item, dict) or not re.fullmatch(r"[0-9]{5}-?[0-9]{3}", str(item.get("cep") or "")):
+        return False
+    fields = ("bairro", "logradouro", "complemento", "localidade", "uf")
+    return all(isinstance(item.get(key, ""), str) for key in fields)
+
+
+def _address_matches(url, logger):
+    # Só a consulta GET ao ViaCEP pode ser repetida, uma vez, em falha transitória.
+    for attempt in range(2):
+        try:
+            data = _request_json(url)
+            if not isinstance(data, list) or not all(map(_valid_address, data)):
+                raise ValueError("Resposta inesperada do ViaCEP.")
+            return data
+        except (requests.RequestException, ValueError) as exc:
+            response = getattr(exc, "response", None)
+            status = response.status_code if response is not None else None
+            transient = (
+                isinstance(exc, (requests.Timeout, requests.ConnectionError))
+                and not isinstance(exc, requests.exceptions.SSLError)
+            ) or (status in (500, 502, 503, 504) and "Retry-After" not in response.headers)
+            retry = transient and attempt == 0
+            if logger:
+                # A URL e a mensagem de exceção podem conter o endereço completo.
+                if retry:
+                    logger.warning("Nova tentativa de busca no ViaCEP. %s, HTTP %s.", type(exc).__name__, status)
+                else:
+                    logger.error("Falha na busca por endereço no ViaCEP. %s, HTTP %s.", type(exc).__name__, status)
+            if not retry:
+                raise CepLookupError("Falha ao consultar o serviço de CEP pelo endereço.") from exc
+
+
 def lookup_cep_by_address(*, logradouro: str, bairro: str, cidade: str, uf: str, logger=None):
-    uf_value = (uf or "").strip().upper()
-    cidade_value = (cidade or "").strip()
-    logradouro_value = (logradouro or "").strip()
-    bairro_value = (bairro or "").strip()
+    path = "/".join(quote(value, safe="") for value in (uf.strip().upper(), cidade.strip(), logradouro.strip()))
+    data = _address_matches(f"https://viacep.com.br/ws/{path}/json/", logger)
+    if not data:
+        raise CepNotFoundError("CEP não encontrado para o endereço informado.")
 
-    try:
-        data = _request_json(
-            "https://viacep.com.br/ws/"
-            f"{quote(uf_value)}/{quote(cidade_value)}/{quote(logradouro_value)}/json/"
-        )
-
-        if not isinstance(data, list) or not data:
-            raise CepNotFoundError("CEP nao encontrado para o endereco informado.")
-
-        candidatos = data
-        bairro_normalizado = _normalize_text(bairro_value)
-        if bairro_normalizado:
-            candidatos_bairro = [
-                item for item in data
-                if _normalize_text(item.get("bairro", "")) == bairro_normalizado
-            ]
-            if candidatos_bairro:
-                candidatos = candidatos_bairro
-
-        escolhido = candidatos[0]
-        return {
-            "cep": escolhido.get("cep", ""),
-            "logradouro": escolhido.get("logradouro", ""),
-            "complemento": escolhido.get("complemento", ""),
-            "bairro": escolhido.get("bairro", ""),
-            "cidade": escolhido.get("localidade", ""),
-            "uf": escolhido.get("uf", ""),
-            "matches": len(candidatos),
-        }
-    except CepNotFoundError:
-        raise
-    except Exception as exc:
-        if logger:
-            logger.exception("Falha ViaCEP busca por endereco: %s", exc)
-        raise CepLookupError("Falha ao consultar o servico de CEP pelo endereco.") from exc
+    bairro_normalizado = _normalize_text(bairro)
+    candidatos = [
+        item for item in data
+        if _normalize_text(item.get("bairro", "")) == bairro_normalizado
+    ] or data
+    escolhido = candidatos[0]
+    return {
+        "cep": escolhido["cep"],
+        "logradouro": escolhido.get("logradouro", ""),
+        "complemento": escolhido.get("complemento", ""),
+        "bairro": escolhido.get("bairro", ""),
+        "cidade": escolhido.get("localidade", ""),
+        "uf": escolhido.get("uf", ""),
+        "matches": len(candidatos),
+    }
 
 
 def _lookup_cep_correios(cep_digits: str, logger=None):

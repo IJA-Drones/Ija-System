@@ -53,6 +53,13 @@
     {% endif %}
   </header>
   {{ ui.erro(erro) }}
+  {% if tarefa and azul_help_url %}
+  <form id="azul-tarefa-form" class="form-no-loading" method="post"
+        action="{{ url_for('suporte_interno.analise_azul_tarefa', tarefa_id=tarefa.id, _anchor='azul-tarefa') }}">
+    {{ ui.csrf(suporte_csrf) }}
+    <input type="hidden" name="versao" value="{{ tarefa.versao }}">
+  </form>
+  {% endif %}
   {% if editavel %}
   <form id="tarefa-form" method="post" class="sup-tarefa-layout form-no-loading">
     {{ ui.csrf(suporte_csrf) }}
@@ -70,6 +77,11 @@
       <section class="sup-panel sup-pad sup-stack">
         <h2 class="sup-section-title">{{ ui.icon('card-text') }} Detalhes da tarefa</h2>
         {% if not tarefa %}
+        {% if rascunho %}
+        <input type="hidden" name="rascunho" value="{{ rascunho.id }}">
+        <p class="sup-hint">{{ ui.icon('stars') }} Rascunho da Azul. Revise o texto e a organização antes de confirmar.</p>
+        {% for aviso in rascunho.avisos %}{{ ui.erro(aviso) }}{% endfor %}
+        {% endif %}
         {{ campos_tarefa() }}
         {% else %}
         {% if gerencia_quadro %}
@@ -82,6 +94,20 @@
           <div><h3>O que fazer</h3><p class="sup-prose">{{ tarefa.descricao }}</p></div>
           {% if tarefa.criterios %}
           <div><h3>Como conferir a entrega</h3><p class="sup-prose">{{ tarefa.criterios }}</p></div>
+          {% endif %}
+          {% if azul_help_url %}
+          <div id="azul-tarefa" data-sup-azul>
+            <div class="sup-azul-form">
+              <button type="submit" form="azul-tarefa-form" class="sup-button sup-button-quiet">
+                {{ ui.icon('stars') }} Analisar com a Azul
+              </button>
+              <span class="sup-hint">Usa a versão salva do card.</span>
+            </div>
+            {% set campos_analise = [('solucao', 'Solução sugerida'), ('etapas', 'Etapas de desenvolvimento'),
+                                     ('impactos', 'Possíveis impactos'), ('testes', 'Como testar')] %}
+            {% set titulo_prompt = 'Prompt para o Codex' %}
+            {% include 'suporte_interno/_resultado_azul.html' %}
+          </div>
           {% endif %}
         </div>
         {% endif %}
@@ -138,12 +164,26 @@
             {% endfor %}
           </select>
         </label>
+        {% if rascunho %}
+        <label class="sup-field" for="tarefa-sprint">Sprint
+          <select id="tarefa-sprint" name="sprint_id">
+            <option value="">Sem sprint</option>
+            {% for sprint in sprints %}
+            <option value="{{ sprint.id }}" {% if dados.get('sprint_id')|string == sprint.id|string %}selected{% endif %}>{{ sprint.nome }} · {{ sprint.inicio.strftime('%d/%m') }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        {% endif %}
         {% else %}
         <div class="sup-tarefa-prioridade">Prioridade <span class="sup-quadro-prioridade" data-priority="{{ prioridade }}">{{ ui.icon('flag-fill') }} {{ PRIORIDADES_QUADRO[prioridade] }}</span></div>
         {% endif %}
         {% if editavel %}
         <div class="sup-tarefa-acoes">
+          {% if rascunho %}
+          <button type="submit" class="sup-button" name="confirmar" value="sim">{{ ui.icon('check2') }} Confirmar e criar tarefa</button>
+          {% else %}
           <button type="submit" class="sup-button {{ 'sup-button-quiet' if transicoes }}">{{ ui.icon('check2' if tarefa else 'plus-lg') }} {{ 'Salvar tarefa' if tarefa else 'Criar tarefa' }}</button>
+          {% endif %}
           {% if not tarefa %}<a class="sup-link" href="{{ voltar }}">Cancelar</a>{% endif %}
           {% if transicoes %}
           {% set acoes = {'a_fazer': 'Voltar para A fazer', 'em_andamento': 'Iniciar tarefa' if tarefa.status == 'a_fazer' else 'Retomar tarefa', 'em_revisao': 'Reabrir para revisão' if tarefa.status == 'concluido' else 'Enviar para revisão', 'concluido': 'Aprovar e concluir'} %}

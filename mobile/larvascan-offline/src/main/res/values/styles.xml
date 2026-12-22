@@ -1,0 +1,17 @@
+<resources>
+    <color name="night">#09111B</color>
+    <color name="accent">#53E6C1</color>
+    <style name="ScanTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/night</item>
+        <item name="android:statusBarColor">@color/night</item>
+        <item name="android:navigationBarColor">@color/night</item>
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:alertDialogTheme">@style/ScanDialog</item>
+    </style>
+    <style name="ScanDialog" parent="android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:colorBackground">#142331</item>
+        <item name="android:textColorPrimary">#F4F8FF</item>
+        <item name="android:textColorSecondary">#C5D3DF</item>
+    </style>
+</resources>

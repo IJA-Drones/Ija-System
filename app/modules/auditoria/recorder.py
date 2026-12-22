@@ -32,6 +32,7 @@ VISIBLE_FIELDS = {
 }
 LOGIN_ENDPOINTS = {'auth.login', 'auth.login_piloto_agro', 'auth.login_uvis_operacional'}
 QUIET_ENDPOINTS = {
+    'main.agro_ia_ao_vivo', 'main.mobile_agro_ao_vivo',
     'static', 'healthz', 'healthz_full', 'main.site_icon',
     'main.larvascan_asset', 'main.larvascan_status', 'main.sidebar_preferences',
     'suporte_interno.atualizacoes_quadro', 'suporte_interno.avisos_quadro',

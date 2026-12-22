@@ -19,6 +19,16 @@ from app.shared.access import (
 
 EQUIPE_OCEANO_USER_TYPE = "equipe_oceano"
 RETURN_CYCLE_MAX_NODES = 80
+UVIS_MEDIA_VIEW_TYPES = {"uvis", "equipe_uvis"}
+STATUS_OS_APROVADAS_COM_ACENTO = [
+    "APROVADO",
+    "APROVADO COM RECOMENDACOES",
+    "APROVADA",
+    "APROVADA COM RECOMENDACOES",
+    "APROVADO COM RECOMENDA\u00c7\u00d5ES",
+    "APROVADA COM RECOMENDA\u00c7\u00d5ES",
+]
+STATUS_OS_CONCLUIDAS = ["CONCLUIDO", "CONCLU\u00cdDO"]
 
 
 def _parse_json_list(value):
@@ -45,6 +55,13 @@ def _fmt_datetime(value):
 
 def _status_upper(value):
     return (value or "").strip().upper()
+
+
+def uvis_os_media_released(solicitacao):
+    """Use the same status rules for UVIS forms, cycle thumbnails and file routes."""
+    status = _status_upper(solicitacao.status)
+    em_andamento = status in STATUS_OS_APROVADAS_COM_ACENTO and solicitacao.equipe_id is not None
+    return status in STATUS_OS_CONCLUIDAS or em_andamento
 
 
 def _uvis_scope_id(user):
@@ -193,15 +210,8 @@ def _node_depth(item_by_id, solicitacao):
 def _detail_url_for(user, solicitacao, os_kind):
     tipo = getattr(user, "tipo_usuario", None)
     status = _status_upper(solicitacao.status)
-    is_concluida = status in {"CONCLUIDO", "CONCLU\u00cdDO"}
-    is_aprovada = status in {
-        "APROVADO",
-        "APROVADA",
-        "APROVADO COM RECOMENDACOES",
-        "APROVADA COM RECOMENDACOES",
-        "APROVADO COM RECOMENDA\u00c7\u00d5ES",
-        "APROVADA COM RECOMENDA\u00c7\u00d5ES",
-    }
+    is_concluida = status in STATUS_OS_CONCLUIDAS
+    is_aprovada = status in STATUS_OS_APROVADAS_COM_ACENTO
 
     if os_kind == "equipe_uvis":
         if tipo in ADMIN_PANEL_VIEW_TYPES:
@@ -250,6 +260,11 @@ def _serialize_media(solicitacao, ordem):
 
 def _serialize_node(user, solicitacao, item_by_id, current_os_id, index):
     ordem = solicitacao.ordem_servico or solicitacao.ordem_servico_equipe_uvis
+    media_order = solicitacao.ordem_servico
+    if getattr(user, "tipo_usuario", None) in UVIS_MEDIA_VIEW_TYPES:
+        owner_id = _uvis_scope_id(user)
+        if not owner_id or owner_id != solicitacao.usuario_id or not uvis_os_media_released(solicitacao):
+            media_order = None
     os_kind = "equipe_uvis" if solicitacao.ordem_servico_equipe_uvis and not solicitacao.ordem_servico else "piloto"
     status = _status_upper(solicitacao.status)
     larva = _status_upper(getattr(ordem, "larva_visualizada", None) if ordem else None)
@@ -323,7 +338,7 @@ def _serialize_node(user, solicitacao, item_by_id, current_os_id, index):
         "identificador_os": getattr(ordem, "identificador_os", None) if ordem else "",
         "respondido_por": getattr(ordem, "respondido_por", None) if ordem else "",
         "detail_url": _detail_url_for(user, solicitacao, os_kind),
-        "media": _serialize_media(solicitacao, solicitacao.ordem_servico),
+        "media": _serialize_media(solicitacao, media_order),
     }
 
 

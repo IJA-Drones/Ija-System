@@ -360,15 +360,10 @@ def anexo(anexo_id):
 
 
 def _tarefas_visiveis():
-    if not service.is_dev(current_user):
+    try:
+        return service.visible_team_tasks(current_user)
+    except PermissionError:
         abort(403)
-    query = TarefaEquipe.query
-    if not service.can_manage_team_board(current_user):
-        query = query.filter(or_(
-            TarefaEquipe.responsavel_id == current_user.id,
-            TarefaEquipe.responsavel_id.is_(None) & (TarefaEquipe.status != 'concluido'),
-        ))
-    return query
 
 
 def _filtro_sprint():
@@ -734,25 +729,46 @@ def planejar_tarefa(tarefa_id):
 def nova_tarefa():
     if not service.is_dev(current_user):
         abort(403)
-    form = {"prioridade": "medium"}
+    rascunho = None
+    token = request.args.get("rascunho", request.form.get("rascunho"))
+    if token is not None:
+        from . import rascunho_azul
+        rascunho = rascunho_azul.obter(token, current_user)
+        if not rascunho:
+            return _render_error(409, "Rascunho indisponível", "Peça um novo rascunho à Azul no seu chat.")
+    form = rascunho["form"] if rascunho else {"prioridade": "medium"}
     erro = None
     codigo = 200
     if request.method == "POST":
         form = request.form
         try:
-            criada = service.create_team_task(current_user, form)
+            if rascunho and (form.get("rascunho") != token or form.get("confirmar") != "sim"):
+                raise ValueError("Revise o rascunho e confirme a criação da tarefa.")
+            criada = service.create_team_task(current_user, form, sprint_id=form.get("sprint_id") if rascunho else None)
         except ValueError as exc:
             erro = str(exc)
             codigo = 409 if isinstance(exc, service.ConflictError) else 422
         else:
+            if rascunho:
+                session.pop(rascunho_azul.CHAVE, None)
             if not service.can_manage_team_board(current_user) and criada.responsavel_id != current_user.id:
                 return _confirmar_atribuicao(criada)
             flash("Tarefa criada no quadro.", "success")
             return redirect(url_for(".tarefa", tarefa_id=criada.id), code=303)
+    equipe = service.eligible_devs()
+    sprints = []
+    if rascunho:
+        gestor = service.can_manage_team_board(current_user)
+        if gestor:
+            sprints = service.sprints_planejaveis(current_brazil_date()).all()
+        if form.get("responsavel_id") and not any(str(m.id) == str(form["responsavel_id"]) for m in equipe):
+            form = dict(form, responsavel_id="" if gestor else current_user.id)
+            erro = erro or "O responsável perdeu acesso ao quadro. Confira a nova seleção."
+        if form.get("sprint_id") and not any(str(s.id) == str(form["sprint_id"]) for s in sprints):
+            erro = erro or "A sprint não está mais disponível. Confira a nova seleção."
     return render_template(
-        "suporte_interno/tarefa.html", form=form, erro=erro,
-        equipe=service.eligible_devs(),
-        editavel=True, editar_canal=True, transicoes=(),
+        "suporte_interno/tarefa.html", form=form, erro=erro, rascunho=rascunho,
+        sprints=sprints, equipe=equipe, editavel=True, editar_canal=True, transicoes=(),
     ), codigo
 
 
@@ -786,14 +802,40 @@ def tarefa(tarefa_id):
             flash("Tarefa atualizada.", "success")
             return redirect(url_for(".tarefa", tarefa_id=item.id), code=303)
         item = _tarefas_visiveis().filter_by(id=tarefa_id).first_or_404()
+    return _detalhe_tarefa(item, form=form, erro=erro), codigo
+
+
+def _detalhe_tarefa(item, *, form=None, erro=None, analise=None):
+    gerencia = service.can_manage_team_board(current_user)
     atribuivel = gerencia or item.status != "concluido"
     editavel = gerencia or (atribuivel and item.responsavel_id == current_user.id)
     return render_template(
-        "suporte_interno/tarefa.html", tarefa=item, form=form, erro=erro, editavel=editavel,
+        "suporte_interno/tarefa.html", tarefa=item, form=form, erro=erro, editavel=editavel, analise=analise,
         editar_canal=editavel and service.can_edit_task_channel(item, current_user),
         equipe=service.eligible_devs() if atribuivel else [],
         transicoes=service.team_task_transitions(item, current_user),
-    ), codigo
+    )
+
+
+@bp.post("/quadro/tarefas/<int:tarefa_id>/analise-azul")
+def analise_azul_tarefa(tarefa_id):
+    from .azul import analyze_task
+
+    item = _tarefas_visiveis().filter_by(id=tarefa_id).first_or_404()
+    versao = item.versao
+    if request.form.get("versao", str(versao)) != str(versao):
+        abort(409)
+    try:
+        resultado = analyze_task(item, current_user)
+    except PermissionError:
+        abort(403)
+    # A tarefa pode ter sido editada ou transferida enquanto a Azul respondia.
+    item = _tarefas_visiveis().filter_by(id=tarefa_id).first_or_404()
+    if item.versao != versao:
+        abort(409)
+    if request.accept_mimetypes.best == "application/json":
+        return jsonify(resultado)
+    return _detalhe_tarefa(item, analise=resultado)
 
 
 def _acao_cartao(tarefa_id, acao):

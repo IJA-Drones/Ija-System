@@ -7,6 +7,7 @@ from werkzeug.exceptions import MethodNotAllowed, NotFound
 from werkzeug.routing import RequestRedirect
 
 from app.modules.chatbot import dev_audit, dev_code
+from app.modules.dev_dashboard.service import MOBILE_SESSION_ENDPOINTS, photo_storage_timeout
 from app.modules.gestao_ti.permissions import can_access_endpoint
 
 CHECK_ACTIONS = {
@@ -82,6 +83,9 @@ def investigation(item, user):
     elif status >= 500:
         action = 'Correlacione a exceção capturada com o handler e suas dependências; reproduza a mesma operação antes de alterar o código.'
         validation = 'Teste a operação com sucesso e com falha da dependência; acompanhe este mesmo grupo nas 24h seguintes.'
+    elif status == 401 and route['endpoint'] in MOBILE_SESSION_ENDPOINTS:
+        action = 'Confira a origem e o horário das chamadas. Verifique se o aplicativo deixou de usar a sessão recusada.'
+        validation = 'Teste com uma sessão válida e outra expirada. Após 401, confirme que o aplicativo pede nova autenticação sem repetir a chamada.'
     elif status == 403:
         action = 'Compare o guard da rota e a permissão efetiva do perfil afetado na Central de TI. Confirme se o bloqueio foi correto antes de mudar a regra.'
         validation = 'Teste um perfil autorizado e outro sem permissão, preservando o bloqueio esperado.'
@@ -107,6 +111,13 @@ def investigation(item, user):
     result['excecao'] = diagnostic.get('excecao')
     result['logs'] = diagnostic.get('logs', [])[:3]
     result['cobertura'] = audit['cobertura']
+    if photo_storage_timeout(selected.get('endpoint'), status, diagnostic):
+        result['acao'] = 'O registro indica tempo esgotado ao buscar a foto. Confira a conexão com o armazenamento antes de tratar o arquivo como ausente.'
+        result['validacao'] = 'Teste uma foto existente, uma ausente e uma falha temporária de conexão. Confira se a nova tentativa recupera a foto.'
+    elif (selected.get('endpoint') == 'main.atualizar' and status == 500
+          and (result['excecao'] or {}).get('tipo') == 'DataError'):
+        result['acao'] = 'Confira os limites dos campos e a versão da migração de justificativas na data da ocorrência.'
+        result['validacao'] = 'Salve uma justificativa com mais de 255 caracteres e confira se o texto foi preservado ao reabrir a solicitação.'
     if status >= 500 and not result['excecao'] and not result['logs']:
         result['acao'] = 'Este registro não capturou a exceção. Reproduza a operação e colete os logs do servidor no horário e na função indicados; identifique a dependência ou condição que falhou antes de alterar o código.'
     code = dev_code.context(current_app.view_functions.get(route['endpoint']), audit)

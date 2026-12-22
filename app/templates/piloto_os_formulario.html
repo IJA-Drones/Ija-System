@@ -818,6 +818,9 @@
           </div>
         </div>
         <div class="tab-pane fade {% if current_os_tab == 'imagens' %}show active{% endif %} os-tab-pane" id="os-imagens-pane" data-ti-independent="{{ 'true' if can_manage_media else 'false' }}" role="tabpanel" aria-labelledby="os-imagens-tab">
+          {% if os_media_restricted|default(false) %}
+          <div class="alert alert-info mb-0">As mídias ficam disponíveis quando a OS está aprovada e tem equipe atribuída ou após a conclusão.</div>
+          {% else %}
           <div class="os-media-shell">
             <div class="os-media-hero">
               <div class="d-flex flex-wrap justify-content-between align-items-start gap-3">
@@ -882,7 +885,7 @@
                   <div class="os-media-preview-frame mb-3">
                     {% set imagem_principal_url = url_for('main.os_imagem_principal', os_id=solicitacao.id) %}
                     <div id="imagem-principal-salva" class="{% if not imagem_principal_path %}d-none{% endif %}">
-                      <img src="{{ imagem_principal_url if imagem_principal_path else '' }}" alt="Foto principal da OS" class="os-image-preview" id="imagem-principal-salva-img">
+                      <img {% if imagem_principal_path %}src="{{ imagem_principal_url }}"{% endif %} loading="lazy" decoding="async" alt="Foto principal da OS" class="os-image-preview" id="imagem-principal-salva-img">
                     </div>
                     <div class="os-media-actions mt-3 {% if not imagem_principal_path %}d-none{% endif %}" id="imagem-principal-salva-acoes">
                       <a href="{{ imagem_principal_url if imagem_principal_path else '#' }}" target="_blank" class="btn btn-sm btn-outline-primary" id="imagem-principal-salva-link" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(imagem_principal_url if imagem_principal_path else '#') if central_ti_url_allowed is defined else true) else 'false' }}">
@@ -967,7 +970,7 @@
                         {% for imagem_path in outras_imagens_paths %}
                         {% set imagem_url = url_for('main.os_imagem_complementar', os_id=solicitacao.id, image_index=loop.index) %}
                         <div class="os-image-thumb-card" data-complementary-card data-image-index="{{ loop.index }}">
-                          <img src="{{ imagem_url }}" alt="Imagem complementar {{ loop.index }}" class="os-image-thumb mb-2">
+                          <img src="{{ imagem_url }}" loading="lazy" decoding="async" alt="Imagem complementar {{ loop.index }}" class="os-image-thumb mb-2">
                           <a href="{{ imagem_url }}" target="_blank" class="os-media-thumb-link" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(imagem_url) if central_ti_url_allowed is defined else true) else 'false' }}">
                             Abrir imagem {{ loop.index }}
                           </a>
@@ -1082,6 +1085,7 @@
               </div>
             </div>
           </div>
+          {% endif %}
         </div>
         </div>
 

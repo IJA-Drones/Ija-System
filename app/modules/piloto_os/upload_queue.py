@@ -14,6 +14,8 @@ import time
 
 LIMIT = 4
 LEASE_SECONDS = 120
+STOP_STATES = {'cancelling', 'cancelled'}
+STOP_MESSAGE = 'Envio interrompido pelo painel Dev. O vídeo não será reenviado automaticamente.'
 QUEUE_MESSAGE = (
     'Seu vídeo está na posição {position} da fila. O envio começará automaticamente '
     'quando houver uma vaga. Você pode continuar usando o Sistema. Mantenha o Sistema aberto.'
@@ -38,10 +40,10 @@ class UploadQueue:
         conn.row_factory = sqlite3.Row
         try:
             rows = conn.execute("""SELECT sequence, id, user_id, os_id, state, seen, job_id
-                FROM tickets WHERE state IN ('waiting', 'active', 'processing')
+                FROM tickets WHERE state IN ('waiting', 'active', 'processing', 'cancelling')
                 OR sequence IN (SELECT sequence FROM tickets
-                    WHERE state NOT IN ('waiting', 'active', 'processing')
-                    ORDER BY sequence DESC LIMIT ?)
+                    WHERE state NOT IN ('waiting', 'active', 'processing', 'cancelling')
+                    ORDER BY seen DESC, sequence DESC LIMIT ?)
                 ORDER BY sequence""", (history_limit,)).fetchall()
             return [dict(row) for row in rows]
         except sqlite3.OperationalError as exc:
@@ -87,7 +89,7 @@ class UploadQueue:
     def register(self, sid, user_id, os_id, client_id):
         with self.connection() as conn:
             # One pending file per OS. A retry must use the original local item.
-            duplicate = conn.execute("""SELECT id FROM tickets WHERE os_id=? AND (state='processing'
+            duplicate = conn.execute("""SELECT id FROM tickets WHERE os_id=? AND (state IN ('processing','cancelling')
                 OR (state IN ('waiting','active') AND seen>?))""",
                                      (os_id, time.time() - LEASE_SECONDS)).fetchone()
             if duplicate:
@@ -101,11 +103,38 @@ class UploadQueue:
 
     def finish(self, sid, state='success'):
         with self.connection() as conn:
-            conn.execute('UPDATE tickets SET state=?,seen=? WHERE id=?', (state, time.time(), sid))
+            # A late response from a worker must never undo an accepted stop.
+            conn.execute("""UPDATE tickets SET state=?,seen=? WHERE id=?
+                AND state IN ('waiting','active','processing')""", (state, time.time(), sid))
+
+    def request_stop(self, sid):
+        """Persist the signal across workers/restarts even while a transfer owns the session lock."""
+        with self.connection() as conn:
+            conn.execute("""UPDATE tickets SET state='cancelling',seen=? WHERE id=?
+                AND state IN ('waiting','active','processing')""", (time.time(), sid))
+            return conn.execute('SELECT state FROM tickets WHERE id=?', (sid,)).fetchone()['state']
+
+    def finish_stop(self, sid):
+        with self.connection() as conn:
+            conn.execute("UPDATE tickets SET state='cancelled',seen=? WHERE id=? AND state='cancelling'",
+                         (time.time(), sid))
+
+    def stop_requested(self, sid):
+        # A read-only checkpoint between chunks. Do not poll, renew or compete
+        # for the SQLite write lock on every megabyte of a long transfer.
+        conn = sqlite3.connect(Path(self.path).resolve().as_uri() + '?mode=ro', uri=True)
+        try:
+            row = conn.execute('SELECT state FROM tickets WHERE id=?', (sid,)).fetchone()
+            return bool(row and row[0] in STOP_STATES)
+        finally:
+            conn.close()
 
     def processing(self, sid, job_id):
         with self.connection() as conn:
-            conn.execute("UPDATE tickets SET state='processing',job_id=?,seen=? WHERE id=?", (job_id, time.time(), sid))
+            # If stop raced with assembly, remember the job for cleanup only.
+            conn.execute("""UPDATE tickets SET
+                state=CASE WHEN state='cancelling' THEN state ELSE 'processing' END, job_id=?,seen=?
+                WHERE id=? AND state IN ('waiting','active','cancelling')""", (job_id, time.time(), sid))
 
     def take_over(self, sid, user_id, client_id):
         with self.connection() as conn:
@@ -119,7 +148,7 @@ class UploadQueue:
                 return False
             concurrent = conn.execute("""SELECT 1 FROM tickets WHERE id<>? AND (
                 (user_id=? AND client_id=?) OR
-                (os_id=? AND (state='processing' OR (state IN ('active','waiting') AND seen>=?)))
+                (os_id=? AND (state IN ('processing','cancelling') OR (state IN ('active','waiting') AND seen>=?)))
                 ) LIMIT 1""", (sid, user_id, client_id, ticket['os_id'], recent)).fetchone()
             if concurrent:
                 return False
@@ -140,7 +169,7 @@ class UploadQueue:
             # records an outcome. Its heartbeat is for visibility only.
             conn.execute("UPDATE tickets SET state='waiting' WHERE state='active' AND seen<?", (now - LEASE_SECONDS,))
             conn.execute("UPDATE tickets SET seen=? WHERE id=? AND state IN ('waiting','active')", (now, sid))
-            active = conn.execute("SELECT COUNT(*) FROM tickets WHERE state IN ('active','processing')").fetchone()[0]
+            active = conn.execute("SELECT COUNT(*) FROM tickets WHERE state IN ('active','processing','cancelling')").fetchone()[0]
             free = max(0, LIMIT - active)
             # One receiving video per account. Skybox processing can overlap
             # with the next receipt, within the global limit.
@@ -164,6 +193,17 @@ class UploadQueue:
                     "SELECT 1 FROM tickets WHERE user_id=? AND state='active' LIMIT 1", (row['user_id'],),
                 ).fetchone() is not None
             return result
+
+    def operation_in_progress(self, sid):
+        """Check whether another request is still writing this session."""
+        try:
+            with open(os.path.join(self.root, 'video_operations', sid + '.lock'), 'rb') as handle:
+                fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                return False
+        except FileNotFoundError:
+            return False
+        except BlockingIOError:
+            return True
 
     @contextmanager
     def operation(self, sid, blocking=False, *, renew=True):

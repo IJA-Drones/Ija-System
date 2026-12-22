@@ -4,6 +4,7 @@ import json
 import re
 import sqlite3
 import time
+from contextlib import closing
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -36,6 +37,7 @@ MAX_HISTORY_CHARS = 18000
 MAX_HISTORY_MESSAGE_CHARS = 3000
 # Also accommodates JSON-escaped Unicode within the bounded text budget.
 MAX_REQUEST_BYTES = 128000
+QUOTA_FILE = 'azul_help_quota.sqlite'
 
 
 def general_faq(message):
@@ -278,21 +280,52 @@ def relevant_links(message, authorized_links):
     return authorized_links[:6] if general_request else []
 
 
+def _voice_limits(user_id, now):
+    return [(f'voice:user:{user_id}:{now // 60}', settings.get('voice_per_minute')),
+            (f'voice:user-day:{user_id}:{now // 86400}', settings.get('user_audio_per_day')),
+            (f'voice:day:{now // 86400}', settings.get('internal_daily_voice'))]
+
+
+def voice_quota_remaining(user_id):
+    """Read-only estimate for splitting narration. Each generation still checks quota atomically."""
+    now = int(time.time())
+    path = Path(current_app.instance_path) / QUOTA_FILE
+    try:
+        limits = dict(_voice_limits(user_id, now))
+        initial = min(limits.values())
+        if initial <= 0:
+            return 0
+        try:
+            path.stat()
+        except FileNotFoundError:
+            return initial
+        with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=0.1)) as conn:
+            if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='quota'").fetchone():
+                return initial
+            keys = ','.join('?' for _ in limits)
+            rows = conn.execute(f'SELECT key, count FROM quota WHERE key IN ({keys}) AND expires >= ?', (*limits, now))
+            for key, count in rows:
+                if not isinstance(count, int) or count < 0:
+                    return 0
+                limits[key] -= count
+    except (OSError, sqlite3.Error, control_store.StoreError):
+        return 0
+    return max(0, min(limits.values()))
+
+
 def consume_help_quota(user_id, *, export=False, voice=False, transcribe=False):
     """Per-account minute limit and shared daily budget, without message storage."""
     now = int(time.time())
     limits = ([(f'transcribe:user:{user_id}:{now // 60}', 6),
                (f'transcribe:user-day:{user_id}:{now // 86400}', settings.get('user_audio_per_day')),
                (f'transcribe:day:{now // 86400}', settings.get('internal_daily_transcribe'))] if transcribe else
-              [(f'voice:user:{user_id}:{now // 60}', settings.get('voice_per_minute')),
-               (f'voice:user-day:{user_id}:{now // 86400}', settings.get('user_audio_per_day')),
-               (f'voice:day:{now // 86400}', settings.get('internal_daily_voice'))] if voice else
+              _voice_limits(user_id, now) if voice else
               [(f'export:user:{user_id}:{now // 60}', 3),
                (f'export:day:{user_id}:{now // 86400}', 50)] if export else
               [(f'user:{user_id}:{now // 60}', 8),
                (f'day:{now // 86400}', settings.get('internal_daily_text'))])
     Path(current_app.instance_path).mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(str(Path(current_app.instance_path) / 'azul_help_quota.sqlite'), timeout=2) as conn:
+    with sqlite3.connect(str(Path(current_app.instance_path) / QUOTA_FILE), timeout=2) as conn:
         conn.execute('CREATE TABLE IF NOT EXISTS quota (key TEXT PRIMARY KEY, count INTEGER, expires INTEGER)')
         conn.execute('BEGIN IMMEDIATE')
         conn.execute('DELETE FROM quota WHERE expires < ?', (now,))
@@ -374,6 +407,30 @@ def reply(channel):
                          profile=profile_code(current_user), export_preview=None, chat_key=current_key)
         result.headers['Cache-Control'] = 'private, no-store'
         return result, status
+    if (channel == 'sistema' and not fly and decision.kind in ('allowed', 'clarify')
+            and payload.get('intent') in (None, 'kanban')):
+        from app.modules.suporte_interno import quadro_azul
+        contexto = payload.get('kanban_context') if supplied_key else None
+        if quadro_azul.solicitada(message, page, payload.get('intent'), contexto,
+                                   usuario=current_user, assunto=decision.subject):
+            try:
+                if not quadro_azul.permitido(current_user):
+                    return jsonify(answer='Seu perfil não tem acesso ao Kanban.', mode='guided', links=[]), 200
+                if not consume_help_quota(current_user.id):
+                    return jsonify(answer='Limite de consultas atingido. Tente mais tarde.'), 429
+                resposta = quadro_azul.responder(message, current_user, contexto)
+                # Uma análise externa pode levar alguns segundos. Revalide o perfil antes de exibir.
+                if current_key != chat_key(current_user) or not quadro_azul.permitido(current_user):
+                    result = jsonify(answer='Seu acesso mudou. Recarregue a página.', code='access_changed')
+                    result.headers['Cache-Control'] = 'private, no-store'
+                    return result, 409
+            except (SQLAlchemyError, sqlite3.Error):
+                db.session.rollback()
+                return jsonify(answer='Não consegui abrir o Kanban agora. Tente novamente.'), 503
+            result = jsonify(**resposta, mode='kanban', chat_key=current_key,
+                             profile=profile_code(current_user), export_preview=None)
+            result.headers['Cache-Control'] = 'private, no-store'
+            return result
     if decision.kind != 'allowed':
         result = jsonify(answer=persona.decision_answer(decision, fly), mode=decision.kind, links=[],
                          profile=profile_code(current_user), export_preview=None, chat_key=current_key)
@@ -402,14 +459,14 @@ def reply(channel):
                          export_preview=None, chat_key=current_key)
         result.headers['Cache-Control'] = 'private, no-store'
         return result, status
+    voice_mode = payload.get('voice') is True and settings.audio_flags()['conversation_enabled']
     if decision.subject == 'health':
         from app.modules.portal_cidadao.chatbot import answer as public_answer
-        from app.modules.chatbot.voice import DIALOGUE_STYLE
         try:
             if not settings.get('enabled') or not current_app.config.get('OPENAI_API_KEY') or not consume_help_quota(current_user.id):
                 return jsonify(answer='A consulta de saúde está indisponível. Tente mais tarde.'), 503
             text, parts = public_answer(topics.health_history(history) + [{'role':'user','content':message}],
-                                        extra_instructions=DIALOGUE_STYLE if payload.get('voice') is True else '',
+                                        extra_instructions=voice.DIALOGUE_STYLE if voice_mode else '',
                                         **({'agent_identity': 'ija-fly'} if fly else {}))
         except control_store.BudgetExceeded:
             raise
@@ -569,7 +626,7 @@ def reply(channel):
                     instructions=(persona.IDENTITY_RULE + SHARED_INSTRUCTIONS if fly else INSTRUCTIONS) + export_instructions
                     + ('\n' + finance_help.STYLE if finance_help.available(context) else '')
                     + settings.context()
-                    + ('\n' + voice.DIALOGUE_STYLE if payload.get('voice') is True else '')
+                    + ('\n' + voice.DIALOGUE_STYLE if voice_mode else '')
                     + '\nCONTEXTO DO SERVIDOR:\n' + json.dumps(context, ensure_ascii=False)
                     + ('\nGUIA DA TELA ATUAL:\n' + json.dumps(agro_help.current_topic(context, page) or finance_help.current_topic(context, page), ensure_ascii=False) if (agro_help.current_topic(context, page) or finance_help.current_topic(context, page)) else '')
                     + '\nMANUAL GERAL (não concede permissões):\n' + json.dumps(faq, ensure_ascii=False),

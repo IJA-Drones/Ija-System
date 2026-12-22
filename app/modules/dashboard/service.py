@@ -1,13 +1,13 @@
 from app.shared.access import apply_solicitacao_prefeitura_scope, apply_prefeitura_scope
-import json
-import os
 from datetime import datetime
 
 from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import joinedload
 
 from app.models import Drones, Equipe, OrdemServico, OrdemServicoEquipeUvis, Solicitacao
-from app.modules.piloto_os.service import build_os_media_context, build_os_execution_context, build_os_criadouro_context
+from app.modules.piloto_os.service import (
+    build_uvis_form_media_context, build_os_execution_context, build_os_criadouro_context,
+)
 from app.shared.os_history_filters import (
     apply_os_history_filters,
     apply_retorno_automatico_filter,
@@ -30,20 +30,6 @@ STATUS_OS_ANDAMENTO = [
     "APROVADO COM RECOMENDA\u00c7\u00d5ES",
     "APROVADA COM RECOMENDA\u00c7\u00d5ES",
 ]
-
-
-def _parse_media_list(value):
-    if not value:
-        return []
-    if isinstance(value, list):
-        return [str(item).replace("\\", "/") for item in value if item]
-    try:
-        parsed = json.loads(value)
-    except Exception:
-        return []
-    if not isinstance(parsed, list):
-        return []
-    return [str(item).replace("\\", "/") for item in parsed if item]
 
 
 def _has_equipe_uvis_os():
@@ -283,9 +269,6 @@ def build_uvis_os_form_context(user, os_id):
         .order_by(Solicitacao.id.desc())
         .first()
     )
-    imagem_principal_path = getattr(ordem, "imagem_principal", None) if ordem else None
-    outras_imagens_paths = _parse_media_list(getattr(ordem, "outras_imagens", None) if ordem else None)
-    video_path = getattr(ordem, "video", None) if ordem else None
     drones_equipe = []
     if solicitacao.equipe_id:
         drones_equipe = (
@@ -335,18 +318,9 @@ def build_uvis_os_form_context(user, os_id):
             )
         ),
         "retorno_ciclo": build_retorno_ciclo_context(user, os_id),
-        "imagem_principal_path": imagem_principal_path,
-        "outras_imagens_paths": outras_imagens_paths,
-        "video_path": video_path,
-        "video_filename": os.path.basename(str(video_path or "").replace("\\", "/")) if video_path else "",
-        "total_midias_formulario": (
-            (1 if imagem_principal_path else 0)
-            + len(outras_imagens_paths)
-            + (1 if video_path else 0)
-        ),
         **build_os_execution_context(ordem),
         **build_os_criadouro_context(solicitacao, ordem),
-        **build_os_media_context(ordem),
+        **build_uvis_form_media_context(solicitacao),
     }
 
 

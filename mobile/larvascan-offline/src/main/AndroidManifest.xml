@@ -1,0 +1,39 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="br.com.ijadrones.larvascan" android:versionCode="46" android:versionName="0.9.35">
+    <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="34" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <queries>
+        <package android:name="com.dji.industry.pilot" />
+        <package android:name="dji.go.v4" />
+    </queries>
+    <application android:allowBackup="false" android:label="IJA Drones" android:icon="@drawable/ic_launcher"
+        android:theme="@style/ScanTheme" android:usesCleartextTraffic="false"
+        android:hardwareAccelerated="true" android:extractNativeLibs="true">
+        <activity android:name=".MainActivity" android:screenOrientation="sensorLandscape"
+            android:exported="true" android:launchMode="singleTop" android:resizeableActivity="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:mimeType="video/*" />
+            </intent-filter>
+        </activity>
+        <service android:name=".ReportSyncJob" android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+        <service android:name=".AnalysisService" android:exported="false"
+            android:process=":ia" android:stopWithTask="true" />
+        <service android:name=".BackupService" android:exported="false"
+            android:process=":reserva" android:stopWithTask="true" />
+        <service android:name=".VehicleService" android:process=":veiculos"
+            android:exported="false" android:stopWithTask="true" />
+        <service android:name=".LiveService" android:exported="false"
+            android:foregroundServiceType="mediaProjection" android:stopWithTask="true" />
+    </application>
+</manifest>

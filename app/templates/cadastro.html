@@ -227,6 +227,7 @@
                 type="text"
                 id="cep"
                 name="cep"
+                aria-describedby="cep-endereco-status"
                 maxlength="9"
                 class="form-control"
                 placeholder="00000-000"
@@ -245,6 +246,7 @@
             <small class="text-muted d-block mt-1">
               Você pode informar o CEP ou descobrir o CEP a partir do endereço.
             </small>
+            <small id="cep-endereco-status" class="d-block" role="status"></small>
           </div>
         </div>
 
@@ -465,6 +467,7 @@
   </div>
 </div>
 {% endblock %} {% block scripts %}
+<script src="{{ url_for('static', filename='js/cep-endereco.js', v='20261222-1') }}" defer></script>
 <script src="{{ url_for('static', filename='js/solicitacao-focos.js', v='20261123-quadra-radio') }}"></script>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.draw/1.0.4/leaflet.draw.js"></script>
@@ -592,7 +595,6 @@
     });
 
     const cepInput = document.getElementById("cep");
-    const btnBuscarCepEndereco = document.getElementById("btnBuscarCepEndereco");
     const enderecoInput = document.getElementById("endereco");
     const bairroInput = document.getElementById("bairro");
     const cidadeInput = document.getElementById("cidade");
@@ -612,12 +614,6 @@
       if (latInput && !coordenadaFixa) latInput.value = "";
       if (lngInput && !coordenadaFixa) lngInput.value = "";
       if (placeIdInput) placeIdInput.value = "";
-    }
-
-    function formatarCep(value) {
-      const digits = (value || "").replace(/\D/g, "").slice(0, 8);
-      if (digits.length <= 5) return digits;
-      return `${digits.slice(0, 5)}-${digits.slice(5)}`;
     }
 
     function normalizarNumeroEndereco() {
@@ -758,128 +754,38 @@
       geocodeTimer = setTimeout(chamarGeocode, ms);
     }
 
-    async function buscarCepPorEndereco() {
-      const payload = {
-        logradouro: (enderecoInput?.value || "").trim(),
-        bairro: (bairroInput?.value || "").trim(),
-        cidade: (cidadeInput?.value || "").trim(),
-        uf: (ufInput?.value || "").trim(),
-      };
-
-      if (!payload.logradouro || !payload.bairro || !payload.cidade || !payload.uf) {
-        if (typeof Swal !== "undefined") {
-          Swal.fire({
-            toast: true,
-            position: "top-end",
-            icon: "warning",
-            title: "Preencha logradouro, bairro, cidade e UF para descobrir o CEP.",
-            showConfirmButton: false,
-            timer: 3200,
-            customClass: {
-              popup: document.body.classList.contains("dark-mode")
-                ? "swal2-dark-mode"
-                : "",
-            },
-          });
-        }
-        return;
-      }
-
-      if (btnBuscarCepEndereco) {
-        btnBuscarCepEndereco.disabled = true;
-        btnBuscarCepEndereco.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Buscando';
-      }
-
-      try {
-        const res = await fetch("{{ url_for('main.api_cep_by_address') }}", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Accept: "application/json",
-          },
-          body: JSON.stringify(payload),
-        });
-
-        const data = await res.json();
-        if (!res.ok || !data.ok) {
-          throw new Error(data.error || "Não foi possível descobrir o CEP.");
-        }
-
-        if (cepInput) cepInput.value = formatarCep(data.cep || "");
-
-        if (typeof Swal !== "undefined") {
-          const titulo =
-            (data.matches || 1) > 1
-              ? `CEP encontrado. Foram localizados ${data.matches} resultados e usamos o mais compatível com o bairro informado.`
-              : "CEP encontrado pelo endereço.";
-          Swal.fire({
-            toast: true,
-            position: "top-end",
-            icon: "success",
-            title: titulo,
-            showConfirmButton: false,
-            timer: 3500,
-            customClass: {
-              popup: document.body.classList.contains("dark-mode")
-                ? "swal2-dark-mode"
-                : "",
-            },
-          });
-        }
-      } catch (err) {
-        if (typeof Swal !== "undefined") {
-          Swal.fire({
-            toast: true,
-            position: "top-end",
-            icon: "error",
-            title: err.message || "Erro ao buscar CEP pelo endereço.",
-            showConfirmButton: false,
-            timer: 3500,
-            customClass: {
-              popup: document.body.classList.contains("dark-mode")
-                ? "swal2-dark-mode"
-                : "",
-            },
-          });
-        }
-      } finally {
-        if (btnBuscarCepEndereco) {
-          btnBuscarCepEndereco.disabled = false;
-          btnBuscarCepEndereco.innerHTML = '<i class="bi bi-arrow-left-right me-1"></i> Descobrir CEP';
-        }
-      }
-    }
-
     // -----------------------------
     // VIA CEP (quando digita CEP)
     // -----------------------------
     if (cepInput) {
-      cepInput.addEventListener("keyup", function () {
-        let val = this.value.replace(/\D/g, "");
+      cepInput.addEventListener("input", function () {
+        const val = this.value.replace(/\D/g, "");
 
         if (val.length === 8) {
+          const fields = [enderecoInput, bairroInput, cidadeInput, ufInput];
+          const before = fields.map(field => field.value);
           this.classList.add("loading-spinner");
           this.disabled = true;
-
-          // Limpa campos
-          enderecoInput.value = "";
-          bairroInput.value = "";
-          cidadeInput.value = "";
-          ufInput.value = "";
           limparLatLng();
 
-          fetch(`https://viacep.com.br/ws/${val}/json/`)
-            .then((response) => response.json())
+          fetch(`https://viacep.com.br/ws/${val}/json/`, {
+            signal: window.AbortSignal?.timeout?.(6000),
+          })
+            .then((response) => {
+              if (!response.ok) throw new Error();
+              return response.json();
+            })
             .then((data) => {
               this.classList.remove("loading-spinner");
               this.disabled = false;
-              this.focus();
+              if (this.value.replace(/\D/g, "") !== val ||
+                  fields.some((field, i) => field.value !== before[i])) return;
 
-              if (!data.erro) {
-                enderecoInput.value = data.logradouro || "";
-                bairroInput.value = data.bairro || "";
-                cidadeInput.value = data.localidade || "";
-                ufInput.value = data.uf || "";
+              if (!data.erro && data.cep) {
+                enderecoInput.value = data.logradouro || enderecoInput.value;
+                bairroInput.value = data.bairro || bairroInput.value;
+                cidadeInput.value = data.localidade || cidadeInput.value;
+                ufInput.value = data.uf || ufInput.value;
 
                 // Foca no número
                 if (numeroInput) numeroInput.focus();
@@ -929,9 +835,10 @@
       });
     }
 
-    if (btnBuscarCepEndereco) {
-      btnBuscarCepEndereco.addEventListener("click", buscarCepPorEndereco);
-    }
+    window.initCepPorEndereco?.({
+      url: "{{ url_for('main.api_cep_by_address') }}",
+      logradouro: enderecoInput,
+    });
 
     // -----------------------------
     // GEOCODE (quando digita número)

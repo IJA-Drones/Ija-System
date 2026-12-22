@@ -155,11 +155,13 @@ def current_rules(profile_code):
         if can_access_agro_panel(user):
             for module in ("clientes", "comercial", "mapeamentos", "os", "equipes", "equipamentos", "checklists"):
                 allow(f"agro.{module}", "consultar")
+            allow("agro.relatos_ia", "consultar")
             allow("agro.comercial", "exportar")
             allow("agro.contratos", "consultar exportar midias")
             if can_edit_agro_panel(user):
                 for module in ("clientes", "comercial", "equipes", "equipamentos"):
                     allow(f"agro.{module}", "criar editar excluir")
+                allow("agro.relatos_ia", "editar excluir")
                 allow("agro.mapeamentos", "editar concluir")
                 allow("agro.contratos", "editar")
                 allow("agro.os", "editar exportar")

@@ -1,6 +1,9 @@
 """Autenticação, isolamento e distribuição dos materiais em SQLite descartável."""
 
+import json
+
 import pytest
+import tinyhtml5
 
 from app.extensions import db
 from app.models import Usuario, Prefeitura, CentralTiPerfilConfiguracao, CentralTiSelecao
@@ -78,16 +81,23 @@ def test_agent_does_not_receive_coordination_and_import_guides(training):
 
 def test_resources_are_fixed_private_and_correctly_served(training):
     training.login()
+    legacy_guide = "guia-reporte-acompanhamento-bugs"
+    assert legacy_guide in MATERIALS
     for material_id, (relative, mimetype) in MATERIALS.items():
-        response = training.client.get(f"/treinamentos/arquivos/{material_id}")
-        assert response.status_code == 200, material_id
-        assert response.mimetype == mimetype
-        assert response.data == (RESOURCE_DIR / relative).read_bytes()
-        assert response.headers["Cache-Control"] == "private, no-store"
-        assert response.headers["X-Content-Type-Options"] == "nosniff"
-        expected = "inline" if mimetype in {"application/pdf", "video/mp4"} else "attachment"
-        assert response.headers["Content-Disposition"].startswith(expected)
-        response.close()
+        with training.client.get(f"/treinamentos/arquivos/{material_id}") as response:
+            assert response.headers["Cache-Control"] == "private, no-store"
+            assert response.headers["X-Content-Type-Options"] == "nosniff"
+            if material_id == legacy_guide:
+                # O módulo antigo de bugs está desativado inclusive para dev.
+                assert response.status_code == 403
+                assert "Content-Disposition" not in response.headers
+                assert response.mimetype != mimetype
+            else:
+                assert response.status_code == 200, material_id
+                assert response.mimetype == mimetype
+                assert response.data == (RESOURCE_DIR / relative).read_bytes()
+                expected = "inline" if mimetype in {"application/pdf", "video/mp4"} else "attachment"
+                assert response.headers["Content-Disposition"].startswith(expected)
     response = training.client.get("/treinamentos/arquivos/guia-protecao-login?baixar=1")
     assert response.headers["Content-Disposition"].startswith("attachment")
     for path in ("inexistente", "kit-testes", "kit-testes-sp", "..%2F..%2F.env", "guia-geral/../../.env"):
@@ -280,6 +290,20 @@ def test_video_library_plays_each_registered_drive_file_and_filters_direct_links
     for role in ('piloto','financeiro','agent'):
         training.login(role)
         assert training.client.get('/treinamentos/videos').status_code==403
+
+
+def test_finance_pdfs_and_azul_tutorials_keep_separate_catalogs(training):
+    training.login("dev")
+    page = training.client.get("/financeiro/treinamentos")
+    assert page.status_code == 200
+    document = tinyhtml5.parse(page.text, namespace_html_elements=False)
+    library = document.find('.//section[@class="training-library"]')
+    links = {link.get("href") for link in library.findall(".//a")}
+    assert "/treinamentos/arquivos/guia-central-financeiro" in links
+    assert "/treinamentos/arquivos/guia-azul-agro" not in links
+    config = json.loads(document.find(".//script[@data-screen-guide-config]").text)
+    assert any(group["id"] == "financeiro.contas" and group["functions"] for group in config["groups"])
+    assert all(group["area"] == "financeiro" for group in config["groups"])
 
 
 def test_finance_and_agro_are_separate_tabs_and_contexts(training):

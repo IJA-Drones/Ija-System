@@ -21,6 +21,5 @@ def register_routes(bp):
         payload, status_code = build_cep_by_address_response(
             request.get_json(silent=True) or {},
             logger=current_app.logger,
-            debug=current_app.debug,
         )
         return jsonify(payload), status_code

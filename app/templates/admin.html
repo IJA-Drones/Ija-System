@@ -456,12 +456,12 @@
 {% if edit_fields is defined %}{{ edit_fields(p, 'main.atualizar') }}{% endif %}
                                 <input type="hidden" name="next" value="{{ admin_return_url }}">
                                 <div class="row g-1 mb-2 {% if quadra_admin %}quadra-readonly-fields{% endif %}">
-                                    <div class="col-6"><input name="latitude" class="form-control form-control-sm" value="{{ p.latitude or '' }}" placeholder="Lat"></div>
-                                    <div class="col-6"><input name="longitude" class="form-control form-control-sm" value="{{ p.longitude or '' }}" placeholder="Long"></div>
+                                    <div class="col-6"><input name="latitude" maxlength="50" class="form-control form-control-sm" value="{{ p.latitude or '' }}" placeholder="Lat"></div>
+                                    <div class="col-6"><input name="longitude" maxlength="50" class="form-control form-control-sm" value="{{ p.longitude or '' }}" placeholder="Long"></div>
                                 </div>
 
                                 {# O protocolo pode ser informado antes da confirmação da quadra. #}
-                                <input name="protocolo" class="form-control form-control-sm mb-2" placeholder="Protocolo" value="{{ p.protocolo or '' }}">
+                                <input name="protocolo" maxlength="50" class="form-control form-control-sm mb-2" placeholder="Protocolo" value="{{ p.protocolo or '' }}">
 
                                 <div class="p-2 border rounded gap-1 d-flex flex-column">
                                     <div class="{% if quadra_admin and not p.quadra_visualizada_admin %}quadra-readonly-fields{% endif %}">
@@ -511,7 +511,7 @@
 
                                     <div id="boxJustificativa{{ p.id }}" style="display: none;">
                                         <label class="form-label mt-2">Justificativa</label>
-                                        <input name="justificativa" id="inputJustificativa{{ p.id }}" class="form-control form-control-sm" value="{{ p.justificativa or '' }}">
+                                        <textarea name="justificativa" id="inputJustificativa{{ p.id }}" class="form-control form-control-sm" rows="3">{{ p.justificativa or '' }}</textarea>
                                     </div>
 
                                     <div class="d-flex gap-1 mt-2">
@@ -536,7 +536,7 @@
                                         </button>
                                       {% endif %}
                                     </div>
-                                    <input type="file" name="anexo" id="inputPdf{{ p.id }}" class="d-none" onchange="processarArquivo(this, '{{ p.id }}')">
+                                    <input type="file" name="anexo" accept=".pdf,.png,.jpg,.jpeg,.jfif,.doc,.docx,.xls,.xlsx" id="inputPdf{{ p.id }}" class="d-none" onchange="processarArquivo(this, '{{ p.id }}')">
                                     <button type="submit" class="btn btn-primary btn-sm w-100 mt-2">Salvar</button>
                                 </div>
                             </form>
@@ -669,13 +669,13 @@
 {% if edit_fields is defined %}{{ edit_fields(p, 'main.atualizar') }}{% endif %}
                                         <input type="hidden" name="next" value="{{ admin_return_url }}">
                                         <div class="d-none">
-                                            <input name="latitude" value="{{ p.latitude }}">
-                                            <input name="longitude" value="{{ p.longitude }}">
+                                            <input name="latitude" maxlength="50" value="{{ p.latitude or '' }}">
+                                            <input name="longitude" maxlength="50" value="{{ p.longitude or '' }}">
                                         </div>
 
-                                        <input name="protocolo" class="form-control mb-3" placeholder="Protocolo DECEA" value="{{ p.protocolo or '' }}">
+                                        <input name="protocolo" maxlength="50" class="form-control mb-3" placeholder="Protocolo DECEA" value="{{ p.protocolo or '' }}">
 
-                                        <label class="form-label mt-2">Equipe responsáveis</label>
+                                        <label class="form-label mt-2">Equipe responsável</label>
                                         <select class="form-select form-select-sm" name="equipe_id">
                                             <option value="" {% if not p.equipe_id %}selected{% endif %}>- Sem equipe (remover atribuição) —</option>
                                             <option value="" disabled>────────────────</option>
@@ -704,7 +704,7 @@
                                         </select>
 
                                         <div id="boxJustificativa{{ p.id }}_mob" style="display: none;" class="mb-3">
-                                            <textarea name="justificativa" id="inputJustificativa{{ p.id }}_mob" class="form-control" rows="2" placeholder="Motivo...">{{ p.justificativa }}</textarea>
+                                            <textarea name="justificativa" id="inputJustificativa{{ p.id }}_mob" class="form-control" rows="2" placeholder="Motivo...">{{ p.justificativa or '' }}</textarea>
                                         </div>
 
                                         <div class="anexo-actions mb-3">
@@ -733,7 +733,7 @@
                                             {% endif %}
                                         </div>
 
-                                        <input type="file" name="anexo" id="inputPdf{{ p.id }}_mob" class="d-none" onchange="processarArquivo(this, '{{ p.id }}_mob')">
+                                        <input type="file" name="anexo" accept=".pdf,.png,.jpg,.jpeg,.jfif,.doc,.docx,.xls,.xlsx" id="inputPdf{{ p.id }}_mob" class="d-none" onchange="processarArquivo(this, '{{ p.id }}_mob')">
 
                                         <button type="submit" class="btn btn-primary w-100 fw-bold py-2">Salvar Decisão</button>
                                     </form>
@@ -1012,7 +1012,9 @@ document.addEventListener("DOMContentLoaded", () => {
     const url = URL.createObjectURL(file);
 
     if (texto) {
-      texto.innerHTML = `<i class="bi bi-paperclip me-1"></i> ${file.name}`;
+      const icon = document.createElement("i");
+      icon.className = "bi bi-paperclip me-1";
+      texto.replaceChildren(icon, file.name);
     }
 
     if (btnVisualizar) {
@@ -1040,8 +1042,12 @@ document.addEventListener("DOMContentLoaded", () => {
     return base.slice(0, keepStart) + "..." + base.slice(-keepEnd) + ext;
   }
 
-  // --- TOGGLE JUSTIFICATIVA (só aparece em NEGADO) ---
+  // As duas versões do formulário aplicam as mesmas condições do servidor.
   function toggleJustificativa(select, id) {
+    const equipe = select.form?.elements.namedItem("equipe_id");
+    if (equipe) {
+      equipe.required = ["APROVADO", "APROVADO COM RECOMENDAÇÕES"].includes(select.value);
+    }
     const box = document.getElementById("boxJustificativa" + id);
     const input = document.getElementById("inputJustificativa" + id);
     if (!box || !input) return;

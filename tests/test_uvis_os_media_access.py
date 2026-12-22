@@ -11,6 +11,7 @@ from werkzeug.datastructures import MultiDict
 from app.extensions import db
 from app.models import Equipe, EquipePiloto, OrdemServico, Pilotos, Prefeitura, Solicitacao, Usuario
 from app.modules.dashboard.service import build_uvis_os_form_context
+from app.modules.equipe_uvis_dashboard.service import build_equipe_uvis_os_unificado_context
 from app.modules.piloto_os import routes as media_routes
 from app.modules.piloto_os.service import (
     STATUS_OS_APROVADAS_COM_ACENTO,
@@ -23,6 +24,7 @@ from app.modules.relatorios.service import (
     build_relatorio_coleta_imagens_export_data,
     registrar_visualizacao_coleta_imagens,
 )
+from app.shared.retorno_ciclo import build_retorno_ciclo_context
 
 
 class UvisOsMediaAccessTests(unittest.TestCase):
@@ -34,6 +36,12 @@ class UvisOsMediaAccessTests(unittest.TestCase):
             SQLALCHEMY_TRACK_MODIFICATIONS=False,
             SERVER_NAME="localhost",
             SECRET_KEY="isolated-uvis-media-tests",
+            WEBDAV_URL="https://storage.invalid",
+            WEBDAV_USER="test",
+            WEBDAV_PASS="test",
+            WEBDAV_CONNECT_TIMEOUT_SECONDS=15,
+            WEBDAV_TRANSFER_TIMEOUT_SECONDS=3600,
+            SKYBOX_BASE_DIR="photos",
         )
         self.app.add_url_rule(
             "/uvis/os/<int:os_id>",
@@ -169,6 +177,77 @@ class UvisOsMediaAccessTests(unittest.TestCase):
                 else:
                     storage.assert_not_called()
 
+    @staticmethod
+    def upstream(status):
+        response = media_routes.requests.Response()
+        response.status_code = status
+        response._content = b"photo"
+        response._content_consumed = True
+        response.headers["ETag"] = '"photo"'
+        return response
+
+    def test_webdav_retries_each_image_once_with_same_request_and_bounded_timeouts(self):
+        client = self.media_client(self.uvis)
+        for suffix in ("imagem-principal", "imagem-complementar/1"):
+            for failure in (media_routes.requests.ConnectTimeout(), self.upstream(503)):
+                with self.subTest(suffix=suffix, failure=failure), patch.object(
+                    media_routes.requests, "get", side_effect=[failure, self.upstream(200)]
+                ) as get:
+                    response = client.get(f"/os/{self.solicitacao.id}/{suffix}", headers={"If-None-Match": '"old"'})
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(response.data, b"photo")
+                    self.assertEqual(response.headers["ETag"], '"photo"')
+                    self.assertEqual(get.call_count, 2)
+                    self.assertEqual(get.call_args_list[0], get.call_args_list[1])
+                    self.assertEqual(get.call_args.kwargs["headers"]["If-None-Match"], '"old"')
+                    self.assertEqual(get.call_args.kwargs["timeout"], (8, 30))
+
+    def test_storage_timeouts_and_outages_do_not_masquerade_as_missing_photos(self):
+        client = self.media_client(self.uvis)
+        for failure, expected, attempts in (
+            (media_routes.requests.ConnectTimeout(), 504, 2),
+            (media_routes.requests.ConnectionError(), 503, 2),
+            (media_routes.requests.exceptions.SSLError(), 503, 1),
+            (self.upstream(504), 504, 2),
+            (self.upstream(503), 503, 2),
+            (self.upstream(403), 503, 1),
+            (self.upstream(410), 404, 1),
+            (self.upstream(404), 404, 1),
+        ):
+            with self.subTest(failure=failure), patch.object(
+                media_routes.requests, "get", side_effect=[failure] * attempts
+            ) as get:
+                response = client.get(f"/os/{self.solicitacao.id}/imagem-complementar/1")
+                self.assertEqual(response.status_code, expected)
+                self.assertEqual(get.call_count, attempts)
+
+    def test_video_keeps_its_transfer_timeout_without_repeating_request(self):
+        with patch.object(media_routes.requests, "get", side_effect=media_routes.requests.ReadTimeout()) as get:
+            response = self.media_client(self.uvis).get(f"/os/{self.solicitacao.id}/video")
+            self.assertEqual(response.status_code, 504)
+            self.assertEqual(get.call_count, 1)
+            self.assertEqual(get.call_args.kwargs["timeout"], (15, 3600))
+
+    def test_missing_local_image_can_only_use_the_exact_mirror_for_the_authorized_os(self):
+        oid = self.solicitacao.id
+        self.ordem.imagem_principal = f"uploads/os/{oid}/primary.jpg"
+        db.session.commit()
+        with patch.object(media_routes, "skybox_enabled", return_value=True), patch.object(
+            media_routes, "stream_skybox_file", return_value="mirror"
+        ) as stream:
+            url = f"/os/{oid}/imagem-principal"
+            self.assertEqual(self.media_client(self.outra_uvis).get(url).status_code, 404)
+            stream.assert_not_called()
+            client = self.media_client(self.uvis)
+            self.assertEqual(client.get(url).data, b"mirror")
+            self.assertEqual(stream.call_args.args[0], f"skybox://photos/{oid}/primary.jpg")
+            stream.side_effect = media_routes.SkyboxFileNotFoundError()
+            self.assertEqual(client.get(url).status_code, 404)
+            self.ordem.imagem_principal = f"uploads/os/{oid + 1}/primary.jpg"
+            db.session.commit()
+            self.assertEqual(client.get(url).status_code, 404)
+            self.assertEqual(stream.call_count, 2)
+
     def test_owner_and_linked_team_can_read_media_while_approved_or_completed(self):
         for status in (*STATUS_OS_APROVADAS_COM_ACENTO, "CONCLUIDO", "CONCLUÍDO"):
             self.solicitacao.status = status
@@ -186,6 +265,38 @@ class UvisOsMediaAccessTests(unittest.TestCase):
             with self.subTest(status=status):
                 self.assert_media_responses(self.uvis, 403)
                 self.assert_media_responses(self.equipe_uvis, 403)
+                context = build_uvis_os_form_context(self.uvis, self.solicitacao.id)
+                self.assertTrue(context["os_media_restricted"])
+                self.assertIsNone(context["imagem_principal_path"])
+                self.assertEqual(context["outras_imagens_paths"], [])
+                self.assertIsNone(context["video_path"])
+                self.assertEqual(context["total_midias_formulario"], 0)
+                if status == "APROVADO":
+                    team_context = build_equipe_uvis_os_unificado_context(self.equipe_uvis, self.solicitacao.id)
+                    self.assertTrue(team_context["os_media_restricted"])
+                    self.assertEqual(team_context["total_midias_formulario"], 0)
+
+    def test_cycle_checks_uvis_media_access_for_each_related_os_without_affecting_admin(self):
+        child = Solicitacao(
+            data_agendamento=date(2026, 7, 8), hora_agendamento=time(9),
+            foco="Terreno", cep="05335120", logradouro="Rua Teste", bairro="Jaguare",
+            cidade="Sao Paulo", uf="SP", status="PENDENTE",
+            usuario_id=self.uvis.id, prefeitura_id=1, origem_retorno_id=self.solicitacao.id,
+        )
+        admin = Usuario(nome_uvis="Admin", login="admin", tipo_usuario="admin", senha_hash="hash", prefeitura_id=1)
+        db.session.add_all([child, admin])
+        db.session.flush()
+        db.session.add(OrdemServico(solicitacao_id=child.id, equipe_id=self.equipe.id,
+                                    imagem_principal="webdav://os/2/child.jpg"))
+        db.session.commit()
+        for user in (self.uvis, self.equipe_uvis, admin):
+            with self.subTest(role=user.tipo_usuario):
+                cycle = build_retorno_ciclo_context(user, self.solicitacao.id)
+                self.assertTrue(cycle["has_cycle"])
+                parent_media, child_media = [node["media"] for node in cycle["nodes"]]
+                self.assertEqual(parent_media["total"], 3)
+                self.assertEqual(bool(child_media["principal_url"]), user == admin)
+                self.assertEqual(cycle["total_midias"], 4 if user == admin else 3)
 
     def test_approved_media_stays_private_to_owner_and_municipality(self):
         self.solicitacao.status = "APROVADO"
@@ -229,6 +340,7 @@ class UvisOsMediaAccessTests(unittest.TestCase):
     def test_uvis_visual_form_context_includes_saved_media(self):
         context = build_uvis_os_form_context(self.uvis, self.solicitacao.id)
 
+        self.assertFalse(context["os_media_restricted"])
         self.assertEqual(context["imagem_principal_path"], "webdav://os/1/principal.jpg")
         self.assertEqual(context["outras_imagens_paths"], ["webdav://os/1/extra-1.jpg"])
         self.assertEqual(context["video_path"], "webdav://os/1/video.mp4")

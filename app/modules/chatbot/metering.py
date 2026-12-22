@@ -33,6 +33,12 @@ def number(value):
     return int(value) if type(value) in (int,float) and 0 <= value <= 10**12 else 0
 
 
+def ensure_session():
+    if not session.get('azul_meter_session'):
+        session['azul_meter_session'] = uuid4().hex
+    return session['azul_meter_session']
+
+
 def identity():
     endpoint = request.endpoint or ''
     public = (endpoint == 'auth.login_azul_reply'
@@ -40,11 +46,10 @@ def identity():
               or (endpoint=='main.azul_audio_event' and bool(request.headers.get('X-Portal-Chat-Token')))
               or not hasattr(current_app,'login_manager') or not current_user.is_authenticated)
     actor = 'public' if public else 'user:'+str(current_user.get_id())
-    if not session.get('azul_meter_session'):
-        session['azul_meter_session'] = uuid4().hex
+    default_label = ensure_session()
     label = request.headers.get('X-Azul-Conversation','')
     if not re.fullmatch(r'[a-f0-9]{32}',label):
-        label = session['azul_meter_session']
+        label = default_label
     binding = session.get('portal_chat_token','') if public else session.get('azul_chat_id','')
     secret = current_app.secret_key
     if not isinstance(secret,bytes):

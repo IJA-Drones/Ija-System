@@ -46,9 +46,13 @@ from app.shared.os_history_filters import (
 )
 from app.shared.place_id import resolve_google_place_id_for_address
 from app.shared.retorno_ciclo import (
+    STATUS_OS_APROVADAS_COM_ACENTO,
+    STATUS_OS_CONCLUIDAS,
+    UVIS_MEDIA_VIEW_TYPES,
     build_retorno_ciclo_context,
     build_retorno_ciclo_summaries,
     get_accessible_solicitacao_for_retorno_ciclo,
+    uvis_os_media_released,
 )
 from app.shared.skybox import (
     SkyboxError,
@@ -69,19 +73,9 @@ STATUS_OS_APROVADAS = [
     "APROVADA",
     "APROVADA COM RECOMENDACOES",
 ]
-STATUS_OS_APROVADAS_COM_ACENTO = [
-    "APROVADO",
-    "APROVADO COM RECOMENDACOES",
-    "APROVADA",
-    "APROVADA COM RECOMENDACOES",
-    "APROVADO COM RECOMENDA\u00c7\u00d5ES",
-    "APROVADA COM RECOMENDA\u00c7\u00d5ES",
-]
-STATUS_OS_CONCLUIDAS = ["CONCLUIDO", "CONCLU\u00cdDO"]
 OS_IMAGE_EXTENSIONS = {"jpg", "jpeg", "png"}
 OS_VIDEO_EXTENSIONS = {"mp4", "mov", "webm", "m4v", "lrf"}
 EQUIPE_OCEANO_USER_TYPE = "equipe_oceano"
-UVIS_MEDIA_VIEW_TYPES = {"uvis", "equipe_uvis"}
 DRONE_CATEGORY_PULVERIZACAO = "pulverizacao"
 DRONE_CATEGORY_MONITORAMENTO = "monitoramento"
 WEBDAV_MARKER_PREFIX = "webdav://"
@@ -1363,6 +1357,14 @@ def _uvis_owner_id_for_media(user):
     return None
 
 
+def build_uvis_form_media_context(solicitacao):
+    released = uvis_os_media_released(solicitacao)
+    return {
+        "os_media_restricted": not released,
+        **_build_os_media_context(solicitacao.ordem_servico if released else None),
+    }
+
+
 def build_uvis_os_media_context(user, os_id):
     owner_id = _uvis_owner_id_for_media(user)
     if not owner_id:
@@ -1381,11 +1383,7 @@ def build_uvis_os_media_context(user, os_id):
     if solicitacao.usuario_id != owner_id:
         raise PilotoOsError("Voce nao tem permissao para acessar esta OS.", "danger", redirect_endpoint="main.dashboard")
 
-    # O histórico da UVIS também exibe OS aprovadas com equipe atribuída.
-    # Suas mídias já salvas devem acompanhar essa consulta durante a execução.
-    status = (solicitacao.status or "").strip().upper()
-    em_andamento = status in STATUS_OS_APROVADAS_COM_ACENTO and solicitacao.equipe_id is not None
-    if status not in STATUS_OS_CONCLUIDAS and not em_andamento:
+    if not uvis_os_media_released(solicitacao):
         raise PilotoOsError(
             "Esta OS ainda nao esta liberada para consulta de midias.",
             "warning",

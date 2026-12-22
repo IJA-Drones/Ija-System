@@ -6,6 +6,7 @@
     const handle = root.querySelector('[data-toggle]') || root.querySelector('.portal-chat-toggle');
     const panel = root.querySelector('.azul-panel') || root.querySelector('.portal-chat-panel');
     if (!handle || !panel || root.dataset.dragReady) continue;
+    if (root.dataset.dock && document.querySelector('.sup-quadro-cabecalho')) continue;
     root.dataset.dragReady = '1';
     handle.classList.add('azul-drag-handle');
     handle.setAttribute('aria-description', 'Arraste para mover. Com o botão em foco, use Shift e as setas para reposicionar.');
@@ -17,7 +18,7 @@
         maxY: Math.max(8, window.innerHeight - rect.height - 8)};
     }
     function placePanel() {
-      if (panel.hidden) return;
+      if (panel.hidden || root.dataset.dock) return;
       if (window.innerWidth <= 600) {
         for (const name of ['left', 'right', 'top', 'bottom', 'position']) panel.style.removeProperty(name);
         return;

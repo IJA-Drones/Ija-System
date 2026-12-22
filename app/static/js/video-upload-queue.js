@@ -4,10 +4,20 @@
   const CHUNK_BYTES = 16 * 1024 * 1024;
   const CHUNK_IDLE_MS = 60000;
   const missingSessionCode = 'video_upload_session_missing';
+  const cancelledCode = 'video_upload_cancelled';
   const queueMessage = position => `Seu vídeo está na posição ${position} da fila. O envio começará automaticamente quando houver uma vaga. Você pode continuar usando o Sistema. Mantenha o Sistema aberto.`;
   const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
 
-  function sendChunk({item, index, blob, progress, requests, csrfToken}) {
+  function checkCancellation(payload) {
+    // Status can report an interruption in a successful response, whereas
+    // an interrupted write returns the same code with HTTP 409.
+    if (payload?.code === cancelledCode) {
+      throw Object.assign(new Error(payload.error || 'Envio interrompido. O vídeo foi mantido neste aparelho.'), {code:cancelledCode});
+    }
+    return payload;
+  }
+
+  function sendChunk({item, index, blob, progress, requests, csrfToken, signal}) {
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       xhr.open('PUT', `/api/video-upload-sessions/${item.sessionId}/chunks/${index}`);
@@ -21,8 +31,10 @@
         clearTimeout(idleTimer);
         idleTimer = setTimeout(() => xhr.abort(), CHUNK_IDLE_MS);
       };
+      const abort = () => xhr.abort();
       const cleanup = () => {
         clearTimeout(idleTimer);
+        signal?.removeEventListener('abort', abort);
         requests.delete(xhr);
       };
       xhr.upload.onprogress = event => {
@@ -44,6 +56,7 @@
         else reject(Object.assign(new Error(payload.error || payload.message || 'Não foi possível enviar esta parte do vídeo.'), {status: xhr.status, code: payload.code}));
       };
 
+      signal?.addEventListener('abort', abort);
       requests.add(xhr);
       watchProgress();
       try { xhr.send(blob); }
@@ -52,20 +65,20 @@
   }
 
   async function retryUpload(item, api) {
-    if (item.sessionId) {
+    if (item.cancelled && item.resumed) throw new Error(item.message);
+    if (item.sessionId && !item.cancelled) {
       try {
-        const state = await api.status(item.sessionId);
+        const state = checkCancellation(await api.status(item.sessionId));
         if (state.status !== 'error') {
           return {state:'paused', nextAt:0, message:'Consultando as partes já recebidas para retomar o envio.'};
         }
         if (item.resumed) throw new Error(state.error || 'Este envio foi encerrado no servidor.');
         await api.cancel(item.sessionId);
       } catch (error) {
-        if (error.code !== missingSessionCode) throw error;
-        if (item.resumed) throw error;
+        if (item.resumed || ![missingSessionCode, cancelledCode].includes(error.code)) throw error;
       }
     }
-    return {sessionId:null, clientId:newId(), state:'waiting', completionRequested:false,
+    return {sessionId:null, clientId:newId(), state:'waiting', completionRequested:false, cancelled:false,
       restarts:0, progress:0, nextAt:0, message:'Preparando nova tentativa com o vídeo salvo neste aparelho.'};
   }
 
@@ -79,21 +92,38 @@
       changed();
     };
     async function step(item) {
-      let heartbeat, continueNow = false;
+      let heartbeat, interruption, continueNow = false;
+      function watchTransfer(sending) {
+        const controller = new AbortController();
+        heartbeat = setInterval(async () => {
+          store.renew(item.id, owner).catch(() => {});
+          if (sending) activity();
+          try {
+            checkCancellation(await api.status(item.sessionId));
+          } catch (error) {
+            // An unavailable heartbeat is not grounds to abort a working upload.
+            if (error.code === cancelledCode) {
+              interruption = error;
+              controller.abort();
+            }
+          }
+        }, 20000);
+        return controller;
+      }
       try {
         if (!item.sessionId) {
           // Preserve selection order on this control even when several videos
           // are added together. Only admission is serialized, not file transfer.
           const initialize = initChain.then(async () => {
             if (stopped) throw new Error('Navigation');
-            const created = await api.init(item);
+            const created = checkCancellation(await api.init(item));
             item = {...item, sessionId: created.session_id};
             await report(item.id, {sessionId: item.sessionId});
           });
           initChain = initialize.catch(() => {});
           await initialize;
         }
-        const state = await api.status(item.sessionId);
+        const state = checkCancellation(await api.status(item.sessionId));
         if (state.status === 'success') {
           if (!state.job_id || !state.media_url || Number(state.os_id) !== Number(item.osId)) {
             throw Object.assign(new Error('Não foi possível confirmar o vínculo do vídeo com esta OS. O arquivo foi mantido neste aparelho.'), {fatal:true});
@@ -118,6 +148,11 @@
           activity();
           return;
         }
+        if (state.operation_in_progress) {
+          await report(item.id, {state: item.completionRequested ? 'processing' : 'sending',
+            message: state.message || 'Aguardando a confirmação da parte enviada.', nextAt: Date.now() + 3000});
+          return;
+        }
         const received = new Set(state.received_chunks || []);
         const parts = Math.ceil(item.size / CHUNK_BYTES);
         let index = 0;
@@ -128,32 +163,32 @@
           const blob = await store.file(item.id);
           if (!blob) throw Object.assign(new Error('O arquivo salvo neste aparelho não foi encontrado. Selecione o vídeo novamente.'), {fatal: true});
           await report(item.id, {state: 'sending', message: 'Enviando vídeo. Você pode continuar usando o Sistema. Mantenha o Sistema aberto.'});
-          heartbeat = setInterval(() => {
-            store.renew(item.id, owner).catch(() => {});
-            api.status(item.sessionId).catch(() => {});
-            activity();
-          }, 20000);
           const start = index * CHUNK_BYTES;
-          await api.chunk(item, index, blob.slice(start, Math.min(item.size, start + CHUNK_BYTES)), loaded => {
+          const response = await api.chunk(item, index, blob.slice(start, Math.min(item.size, start + CHUNK_BYTES)), loaded => {
             const progress = Math.min(79, Math.round((start + loaded) / item.size * 80));
             changed({id: item.id, progress});
             activity();
-          });
+          }, watchTransfer(true));
+          checkCancellation(response);
           await report(item.id, {state: 'sending', progress: Math.min(80, Math.round(Math.min(item.size, start + CHUNK_BYTES) / item.size * 80)), nextAt: 0});
           continueNow = true;
         } else {
           item = {...item, completionRequested:true};
           await report(item.id, {state: 'processing', completionRequested:true, progress: 80, message: 'Vídeo recebido. Preparando envio ao Skybox.'});
-          heartbeat = setInterval(() => { store.renew(item.id, owner).catch(() => {}); api.status(item.sessionId).catch(() => {}); }, 20000);
-          await api.complete(item);
+          checkCancellation(await api.complete(item, watchTransfer(false)));
         }
       } catch (error) {
         if (stopped) return;
-        if (error.code === missingSessionCode && !item.resumed && !item.completionRequested && (item.restarts || 0) < 2) {
+        if (interruption || error.code === cancelledCode) {
+          await report(item.id, {state:'error', cancelled:true, message:(interruption || error).message});
+        } else if (error.code === missingSessionCode && !item.resumed && !item.completionRequested && (item.restarts || 0) < 2) {
           // A missing temporary session cannot be resumed. Keep the source and
           // explicitly restart only this known-lost session with a fresh ID.
           await report(item.id, {sessionId: null, clientId: newId(), restarts:(item.restarts || 0) + 1, state: 'waiting', progress: 0,
             message: 'O servidor interrompeu o envio. Reiniciando com o vídeo salvo neste aparelho.', nextAt: Date.now() + 3000});
+        } else if (error.code === 'video_upload_processing') {
+          // A different page already submitted this session. Await that exact job.
+          await report(item.id, {state: 'processing', completionRequested: true, message: error.message, nextAt: Date.now() + 3000});
         } else if (['video_upload_busy', 'video_upload_queued'].includes(error.code)) {
           await report(item.id, {state: error.code === 'video_upload_busy' ? 'sending' : 'waiting', message: error.message, nextAt: Date.now() + 3000});
         } else if (error.fatal || [400, 401, 403, 404, 409, 413, 415, 422].includes(error.status)) {
@@ -237,6 +272,8 @@
     list: () => transaction(['items'], 'readonly', (tx, done) => { tx.objectStore('items').getAll().onsuccess = e => done(e.target.result); }),
     file: id => transaction(['files'], 'readonly', (tx, done) => { tx.objectStore('files').get(id).onsuccess = e => done(e.target.result); }),
     claim: (id, who, tab) => mutate(id, (item, table, done) => {
+      // Another tab may have recorded the interruption since list() returned.
+      if (item.cancelled) return done(false);
       if (!item.owner || item.owner === who || item.tabId === tab || item.leaseUntil < Date.now()) {
         Object.assign(item, {owner: who, tabId: tab, leaseUntil: Date.now() + 60000}); table.put(item); done(true);
       } else done(false);
@@ -252,8 +289,8 @@
       };
     }),
   };
-  async function json(url, options = {}) {
-    const controller = new AbortController(); requests.add(controller);
+  async function json(url, options = {}, controller = new AbortController()) {
+    requests.add(controller);
     const longPost = options.method === 'POST' && /\/(complete|retomar)$/.test(url);
     const timer = setTimeout(() => controller.abort(), longPost ? 180000 : 30000);
     try {
@@ -268,9 +305,9 @@
     init: item => json(`/api/os/${item.osId}/upload-video-background/init`, {method: 'POST', headers: {'Content-Type': 'application/json', ...item.editHeaders}, body: JSON.stringify({file_name: item.name, content_type: item.type,
       total_bytes: item.size, total_chunks: Math.ceil(item.size / CHUNK_BYTES), client_upload_id: item.clientId})}),
     status: sid => json(`/api/video-upload-sessions/${sid}/status`),
-    complete: item => json(`/api/video-upload-sessions/${item.sessionId}/complete`, {method: 'POST', headers: item.editHeaders}),
+    complete: (item, controller) => json(`/api/video-upload-sessions/${item.sessionId}/complete`, {method: 'POST', headers: item.editHeaders}, controller),
     cancel: sid => json(`/api/video-upload-sessions/${sid}/cancel`, {method:'POST'}),
-    chunk: (item, index, blob, progress) => sendChunk({item, index, blob, progress, requests, csrfToken:csrf()}),
+    chunk: (item, index, blob, progress, controller) => sendChunk({item, index, blob, progress, requests, csrfToken:csrf(), signal:controller.signal}),
   };
   const node = (tag, cls, text) => { const el = document.createElement(tag); el.className = cls; if (text) el.textContent = text; return el; };
   async function render(live) {
@@ -291,7 +328,11 @@
       items.forEach(item => {
         const card = node('div', 'video-queue-item');
         const heading = node('div', 'd-flex justify-content-between gap-2');
-        heading.append(node('strong', 'small', `OS ${item.osId}`), node('span', 'small', ({waiting:'Na fila', sending:'Enviando', processing:'Processando', paused:'Aguardando conexão', error:'Precisa de atenção', success:'Concluído'})[item.state] || 'Preparando'));
+        const label = item.cancelled ? 'Interrompido' : ({
+          waiting:'Na fila', sending:'Enviando', processing:'Processando', paused:'Aguardando conexão',
+          error:'Precisa de atenção', success:'Concluído',
+        })[item.state] || 'Preparando';
+        heading.append(node('strong', 'small', `OS ${item.osId}`), node('span', 'small', label));
         const file = node('div', 'small text-break', item.name);
         const message = node('div', 'global-video-upload-message', item.message);
         message.setAttribute('role', 'status');
@@ -302,7 +343,7 @@
         bar.setAttribute('aria-valuemin','0'); bar.setAttribute('aria-valuemax','100'); bar.setAttribute('aria-valuenow',String(item.progress || 0));
         progress.append(bar); card.append(heading, file, message, progress);
         if (item.state === 'error') {
-          const retry = node('button', 'btn btn-sm btn-primary mt-2', 'Tentar novamente'); retry.type = 'button';
+          const retry = node('button', 'btn btn-sm btn-primary mt-2', item.cancelled ? 'Enviar novamente' : 'Tentar novamente'); retry.type = 'button';
           retry.onclick = async () => {
             retry.disabled = true;
             try {
@@ -313,14 +354,23 @@
               render(); runner.tick();
             } catch (error) { message.textContent = error.message; retry.disabled = false; }
           };
-          card.append(retry);
+          if (!(item.cancelled && item.resumed)) card.append(retry);
           const discard = node('button', 'btn btn-sm btn-outline-secondary mt-2 ms-2', 'Remover da fila'); discard.type = 'button';
           discard.onclick = async () => {
             if (!window.confirm('Remover este envio da fila? A cópia temporária será descartada. Mantenha o arquivo original para enviar novamente.')) return;
             discard.disabled = true;
             try {
-              if (item.sessionId) await api.cancel(item.sessionId);
-              await transaction(['items','files'], 'readwrite', tx => { tx.objectStore('items').delete(item.id); tx.objectStore('files').delete(item.id); });
+              if (item.sessionId && !item.cancelled) await api.cancel(item.sessionId);
+              await transaction(['items','files'], 'readwrite', tx => {
+                const table = tx.objectStore('items');
+                table.get(item.id).onsuccess = e => {
+                  // An explicit retry in another tab reuses this file under a new client ID.
+                  const saved = e.target.result;
+                  if (saved?.state !== 'error' || saved.clientId !== item.clientId) return;
+                  table.delete(item.id);
+                  tx.objectStore('files').delete(item.id);
+                };
+              });
               render();
             } catch (error) { message.textContent = error.message; discard.disabled = false; }
           };

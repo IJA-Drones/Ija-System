@@ -1380,6 +1380,27 @@
   "main.agro_os_listar": {
     "GET": "agro.os.consultar"
   },
+  "main.agro_relatos_ia": {
+    "GET": "agro.relatos_ia.consultar"
+  },
+  "main.agro_ia_ao_vivo": {
+    "GET": "agro.relatos_ia.consultar"
+  },
+  "main.agro_ia_imagem": {
+    "GET": "agro.relatos_ia.consultar"
+  },
+  "main.agro_ia_controle": {
+    "POST": "agro.relatos_ia.editar"
+  },
+  "main.agro_ia_revogar": {
+    "POST": "agro.relatos_ia.editar"
+  },
+  "main.agro_ia_revisar": {
+    "POST": "agro.relatos_ia.editar"
+  },
+  "main.agro_ia_apagar": {
+    "POST": "agro.relatos_ia.excluir"
+  },
   "main.agro_logs_voo": {
     "GET": "agro.voos.consultar"
   },

@@ -1,0 +1,36 @@
+Modelo de pessoas e veículos NanoDet-Plus-m-1.5x 416. Fonte OpenCV Zoo.
+https://github.com/opencv/opencv_zoo/tree/main/models/object_detection_nanodet
+Arquivo object_detection_nanodet_2022nov.onnx, com ajuste local na classe pessoa em 0.9.4. Licença Apache 2.0 incluída em nanodet-LICENSE.txt.
+
+Veículos no modo aéreo · Mayaku Nano Street, copyright 2026 the mayaku authors.
+https://huggingface.co/enazif/mayaku-n-det-street/tree/98b3641999644e038ab75c5192f46391d1527652
+Pesos mayaku-n-det-street.pth convertidos para ONNX FP32, entrada 800 × 480, por mayaku 3.1.1.
+Usamos as classes de automóvel e caminhão, com pós-processamento local adaptado para o controle.
+Apache 2.0, texto integral em nanodet-LICENSE.txt e atribuições em mayaku-NOTICE.txt.
+
+Modelo de rostos YuNet. Fonte OpenCV Zoo.
+https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet
+Arquivo face_detection_yunet_2023mar.onnx, sem alterações de pesos. Licença MIT incluída em yunet-LICENSE.txt.
+
+Modelo de verificação facial SFace (MobileFaceNet). Fonte OpenCV Zoo.
+https://github.com/opencv/opencv_zoo/tree/088c3571ec70df15100a5e4c26894d95951e92e9/models/face_recognition_sface
+Contribuição de Yaoyao Zhong e conversão para ONNX por Chengrui Wang.
+Arquivo face_recognition_sface_2021dec_int8.onnx, sem alterações de pesos. Licença Apache 2.0 incluída em opencv-LICENSE.txt.
+
+OpenCV 4.10.0 para Android. Apache 2.0 em opencv-LICENSE.txt.
+https://github.com/opencv/opencv
+QuickJS Java 0.9.2. Copyright 2021 Square, Inc., Apache 2.0 em opencv-LICENSE.txt.
+https://github.com/cashapp/quickjs-java
+QuickJS. Licença MIT em quickjs-LICENSE.txt.
+https://bellard.org/quickjs/
+
+ZEDEDA ResNet50 Cars, Apache 2.0 (texto em nanodet-LICENSE.txt).
+https://huggingface.co/zededa/resnet50-cars
+Adaptação local para CPU em uint8 e saída adicional para comparar a aparência do veículo.
+Os 196 rótulos seguem as pastas em https://huggingface.co/datasets/zededa/stanford-cars
+
+Open Image Models, detector de placas YOLOv9-T 256.
+https://github.com/ankandrew/open-image-models
+Licença do projeto em open-image-models.txt.
+Fast Plate OCR, CCT XS global v1, MIT em fast-plate-ocr.txt.
+https://github.com/ankandrew/fast-plate-ocr

@@ -30,6 +30,7 @@ app = create_app()
 if __name__ == "__main__":
     from app.modules.piloto_checklists.lembretes import agendar_lembretes_checklist
     from app.modules.piloto_os.routes import schedule_video_upload_recovery
+    from app.modules.agro.relatos_ia import schedule_report_cleanup
 
     if os.getenv("IJA_CREATE_ALL") == "1":
         with app.app_context():
@@ -40,4 +41,5 @@ if __name__ == "__main__":
     if not use_reloader or os.environ.get("WERKZEUG_RUN_MAIN") == "true":
         agendar_lembretes_checklist(app)
         schedule_video_upload_recovery(app)
+        schedule_report_cleanup(app)
     app.run(host="0.0.0.0", port=5002, debug=debug, use_reloader=use_reloader)

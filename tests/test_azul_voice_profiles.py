@@ -68,10 +68,9 @@ def test_profile_changes_invalidate_memory_audio_and_never_use_the_legacy_record
 
 
 def test_policy_exposes_selected_opening_clips(env):
-    app,_,_=env
+    app,client,_=env
     app.config['AZUL_VOICE_PROFILE']='jett'
-    with app.test_request_context():
-        policy=settings.policy()
+    policy=client.get('/api/azul/politica').get_json()
     assert policy['voice_profile']=='jett'
     assert recordings.text_key(voice_profiles.WELCOME,'jett') in policy['call_welcome']
     assert recordings.text_key(voice_profiles.SCOPE,'jett') in policy['call_scope']

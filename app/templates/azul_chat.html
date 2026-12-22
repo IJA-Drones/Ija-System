@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from '_azul_drone.html' import drone with context %}
+{% set azul_microphone = azul_transcribe_url|default('') and azul_audio_policy.microphone_enabled %}
 {% block title %}{{ azul_agent_name|default('Azul') }} · Conversa | Oceano Azul{% endblock %}
 {% block extra_styles %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/components/azul-help.css', v='20261124-rich-text') }}">
@@ -8,6 +9,8 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/azul_chat.css', v='20261110-2') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/components/azul-composer.css', v='20261119-fly1') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/components/azul-voice-call.css', v='20261110-3') }}">
+{% set dock = not azul_is_agro|default(false) %}
+{% if dock %}<link rel="stylesheet" href="{{ url_for('static', filename='css/components/azul-dock.css', v='20261222-kanban') }}">{% endif %}
 {% endblock %}
 {% block content %}
 <div class="azul-help azul-workspace" data-azul-help data-voice-profile="{{ azul_voice_profile|default('original') }}" data-call-welcome="{{ azul_call_welcome|default('') }}" data-call-scope="{{ azul_call_scope|default('') }}" data-agent-id="{{ azul_agent_id|default('azul') }}" data-agent-name="{{ azul_agent_name|default('Azul') }}" data-agent-welcome="{{ azul_agent_welcome|default('') }}" data-view="page" data-conversation="0"
@@ -19,12 +22,22 @@
   <section class="azul-panel" aria-label="Conversa com {{ azul_agent_name|default('Azul') }}">
     <header class="azul-page-header">
       <div class="azul-page-brand">{{ drone() }}<div><h1>{{ azul_agent_name|default('Azul') }} <span>IA</span></h1><p>{{ 'Sua conexão com a operação Agro' if azul_is_agro|default(false) else 'Sua conexão com o Oceano Azul' }}</p></div></div>
-      <div class="azul-page-actions">{% if azul_settings_url|default(none) %}<a class="azul-new-chat" href="{{ azul_settings_url }}"><i class="bi bi-gear" aria-hidden="true"></i> Configurações</a>{% endif %}<button type="button" class="azul-new-chat" data-guide-open><i class="bi bi-book" aria-hidden="true"></i> Guia prático</button><button type="button" class="azul-new-chat" data-clear title="Limpar a conversa atual e começar outra"><i class="bi bi-plus-lg" aria-hidden="true"></i> Nova conversa</button></div>
+      <div class="azul-page-actions">{% if azul_settings_url|default(none) %}<a class="azul-new-chat" href="{{ azul_settings_url }}"><i class="bi bi-gear" aria-hidden="true"></i> Configurações</a>{% endif %}<button type="button" class="azul-new-chat" data-guide-open><i class="bi bi-book" aria-hidden="true"></i> Guia prático</button>
+        {% if not azul_is_agro|default(false) %}
+        <details class="azul-more">
+          <summary class="azul-new-chat" title="Histórico de conversas" aria-label="Histórico de conversas"><i class="bi bi-clock-history" aria-hidden="true"></i></summary>
+          <div class="azul-menu">
+            <div data-threads></div>
+            <button type="button" data-clear><i class="bi bi-trash3" aria-hidden="true"></i>Limpar histórico desta aba</button>
+          </div>
+        </details>
+        {% endif %}
+        <button type="button" class="azul-new-chat" {{ 'data-clear' if azul_is_agro|default(false) else 'data-new' }} title="Iniciar uma nova conversa"><i class="bi bi-plus-lg" aria-hidden="true"></i> Nova conversa</button></div>
     </header>
     <div class="azul-page-body">
       <div class="azul-conversation">
         {% include '_azul_guide.html' %}
-        {% include '_azul_voice_call.html' %}
+        {% if azul_microphone %}{% include '_azul_voice_call.html' %}{% endif %}
         <div class="azul-empty" data-empty>
           {{ drone('azul-drone-large') }}
           <span class="azul-eyebrow">{{ azul_agent_title|default('Inteligência do sistema')|upper }}</span>
@@ -43,6 +56,10 @@
         {% with composer_id='azulPageInput', composer_status='As respostas respeitam as permissões do seu perfil.' %}{% include '_azul_composer.html' %}{% endwith %}
       </div>
       <details class="azul-tools" aria-label="Recursos de {{ azul_agent_name|default('Azul') }}"><summary>Perguntas e atalhos</summary><div class="azul-tools-body">
+        {% if azul_can_kanban|default(false) %}
+        <span class="azul-eyebrow">KANBAN</span>
+        {% include '_azul_kanban.html' %}
+        {% endif %}
         <span class="azul-eyebrow">NO SEU DIA A DIA</span>
         <h2>Como posso ajudar</h2>
         <p>Escolha um ponto de partida ou escreva sua pergunta.</p>
@@ -77,10 +94,11 @@
 {% endblock %}
 {% block scripts %}
 {{ super() }}
-<script src="{{ url_for('static', filename='js/azul-runtime.js', v='20261124-bossa-v1') }}" defer></script>
-<script src="{{ url_for('static', filename='js/azul-companion.js', v='20261124-bossa-v1') }}" defer></script>
-<script src="{{ url_for('static', filename='js/azul-voice-chat.js', v='20261124-bossa-v1') }}" defer></script>
+<script src="{{ url_for('static', filename='js/azul-runtime.js', v='20261222-voice') }}" defer></script>
+<script src="{{ url_for('static', filename='js/azul-companion.js', v='20261222-segments') }}" defer></script>
+{% if azul_microphone %}<script src="{{ url_for('static', filename='js/azul-voice-chat.js', v='20261222-voice') }}" defer></script>{% endif %}
 <script src="{{ url_for('static', filename='js/azul-tutorial-launcher.js', v='20261119-fly1') }}" defer></script>
-<script src="{{ url_for('static', filename='js/azul-help.js', v='20261124-rich-text') }}" defer></script>
+{% if not azul_is_agro|default(false) %}<script src="{{ url_for('static', filename='js/azul-dock.js', v='20261222-kanban') }}" defer></script>{% endif %}
+<script src="{{ url_for('static', filename='js/azul-help.js', v='20261222-kanban') }}" defer></script>
 <script src="{{ url_for('static', filename='js/azul-composer.js', v='20261119-fly1') }}" defer></script>
 {% endblock %}

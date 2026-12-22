@@ -15,6 +15,8 @@ As alterações são versionadas. Salvar uma tela desatualizada retorna conflito
 
 ## Som global
 
+Somente **dev** e **estagiário dev** com sessão iniciada e acesso à Azul podem ouvir gravações e narrações, ditar mensagens e conversar por voz, inclusive no Portal do Cidadão. Os controles e as cotas de áudio não liberam outros perfis. O chat por texto continua disponível conforme as permissões de cada canal.
+
 Desativar **Som do chatbot** bloqueia novas ofertas e pedidos de narração e desliga a saída de áudio da interface, incluindo gravações e guias. Chats abertos atualizam a política a cada dez segundos e também antes de iniciar ou reproduzir uma fala. A ligação ativa é interrompida; o ditado pode continuar disponível, conforme sua configuração própria. Áudio já baixado não pode ser removido de um dispositivo, mas a interface atualizada interrompe sua reprodução.
 
 Os limites de tempo/falas chegam ao navegador pela política e também são validados nas etapas aplicáveis do servidor. As chaves `AZUL_VOICE_ENABLED=0` e `AZUL_CONVERSATION_ENABLED=0` do ambiente continuam como desligamentos de emergência, mesmo que o painel esteja habilitado.
@@ -57,11 +59,11 @@ separadas da narração. As vozes anteriores permanecem como opções explícita
 painel; não são usadas como fallback quando a JET falha. JET (`jet`) é um perfil
 separado da antiga Jett V2 (`jett`), que usa outra voz-base.
 
-O fluxo é híbrido: falas genéricas revisadas ficam no catálogo público por perfil;
-respostas variáveis usam geração sob demanda e cache temporário vinculado ao
+O catálogo protegido reúne as falas genéricas revisadas de cada perfil de voz.
+Respostas variáveis usam geração sob demanda e cache temporário vinculado ao
 acesso/sessão. As aberturas e o convite do DEV também usam a JET. Mudanças de
 perfil/estilo invalidam o reaproveitamento da voz anterior. Respostas privadas não
-são adicionadas à biblioteca pública. Falhas de geração mantêm a resposta em texto.
+são adicionadas à biblioteca. Falhas de geração mantêm a resposta em texto.
 
 `live_voice.py` envia somente o texto aprovado, sem histórico, ferramentas ou
 backend de raciocínio. O servidor retém o áudio até conferir a transcrição e o
@@ -69,6 +71,21 @@ encerramento da sessão. Palavras e números alterados são rejeitados. A duraç
 da conexão é limitada entre 45 e 170 segundos conforme o texto, além dos limites
 de memória, concorrência e consumo. Uma resposta longa pode levar mais tempo
 na primeira geração; o cache evita repetir esse trabalho dentro do mesmo escopo.
+
+Para o resumo diário e as respostas longas do Kanban, os perfis JET e Bossa
+podem iniciar a leitura por trechos. Ao escolher ouvir, o navegador solicita
+até dois trechos em paralelo e toca as frases na ordem original. Cada trecho
+tem assinatura, verificação de acesso, conferência da transcrição e medição
+próprias. O áudio pode fazer uma pausa se o próximo trecho ainda estiver em
+preparação. Interromper a reprodução cancela as requisições do navegador.
+Chamadas já iniciadas no provedor podem gerar cobrança.
+
+Uma leitura longa pode consumir até três gerações de voz. O sistema consulta
+o saldo das cotas antes de dividir o texto e confere o limite novamente
+ao gerar cada parte. Se houver saldo para uma única geração, o servidor
+oferece o texto integral. Ouvir um trecho já em cache na mesma sessão e com
+o mesmo perfil de voz dispensa outra geração. Apenas ler o resumo não inicia
+a narração.
 
 A tarifa inicial é **US$ 0,05 por minuto ativo**, revisada em 24/11/2026 na
 [documentação do modelo](https://developers.openai.com/api/docs/models/gpt-live-1.1).

@@ -17,9 +17,8 @@ from flask import current_app, jsonify, request, send_file, url_for
 from flask_login import current_user
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 
-from app.modules.chatbot.scope import chat_key
+from app.modules.chatbot.scope import can_use_voice, chat_key
 from app.modules.chatbot import audio_cache, recordings, settings, metering, control_store, voice_profiles
-from app.modules.gestao_ti.permissions import can_access_endpoint
 
 MAX_TEXT = 3000
 MAX_BODY = 24000
@@ -32,22 +31,53 @@ DIALOGUE_STYLE = ('CONVERSA POR VOZ: responda em português brasileiro, com até
                   'Mantenha a identidade definida pelo sistema. Não amplie o escopo nem confirme ações que não realizou.')
 
 
-def available():
-    return bool(current_app.config.get('AZUL_VOICE_ENABLED', True)
-                and settings.get('sound_enabled')
-                and current_app.config.get('OPENAI_API_KEY'))
+def available(user=None, *, public=False):
+    return settings.audio_flags(user, public=public)['sound_enabled']
 
 
 def serializer():
     return URLSafeTimedSerializer(current_app.secret_key, salt='azul-narration-v1')
 
 
-def offer(text, user):
-    if not available() or not isinstance(text, str) or not 0 < len(text) <= MAX_TEXT:
+def _narration_parts(text, user):
+    """Start with a short complete thought. Two clips can be prepared in parallel."""
+    from app.modules.chatbot.azul import voice_quota_remaining
+
+    if len(text) < 150:
+        return []
+    limit = voice_quota_remaining(user.get_id())
+    if limit < 2:
+        return []
+    boundaries = [m.start() for m in re.finditer(r'(?<=[.!?])\s+(?=\S)', text)
+                  if 36 <= m.start() <= len(text) - 45]
+    if not boundaries:
+        return []
+    # Give the next synthesis roughly the duration of the clip already playing.
+    if limit >= 3 and len(text) >= 300:
+        first = min(boundaries, key=lambda pos: abs(pos - len(text) * .20))
+        later = [pos for pos in boundaries if pos >= first + 50]
+        if later and first <= len(text) * .35:
+            second = min(later, key=lambda pos: abs(pos - len(text) * .55))
+            return [text[:first], text[first:second].strip(), text[second:].strip()]
+    first = min(boundaries, key=lambda pos: abs(pos - len(text) * .38))
+    return [text[:first], text[first:].strip()]
+
+
+def offer(text, user, *, progressive=False):
+    if not available(user) or not isinstance(text, str) or not 0 < len(text) <= MAX_TEXT:
         return None
-    return recordings.decorate({'url': url_for('main.azul_voice'),
-            'token': serializer().dumps({'user': str(user.get_id()),
-                                         'chat': chat_key(user), 'text': text})}, text)
+    signer = serializer()
+    scope = {'user': str(user.get_id()), 'chat': chat_key(user)}
+    result = recordings.decorate({'url': url_for('main.azul_voice'),
+                                  'token': signer.dumps({**scope, 'text': text})}, text)
+    # Keep the original token for existing clients and never split reviewed recordings.
+    if progressive and 'clip' not in result and result['profile'] in ('jet', 'bossa'):
+        parts = _narration_parts(text, user)
+        if parts:
+            # Parallel audio requests should not race to create different session cookies.
+            metering.ensure_session()
+            result['parts'] = [signer.dumps({**scope, 'text': part}) for part in parts]
+    return result
 
 
 def normalized(text):
@@ -173,14 +203,14 @@ def deliver(text, scope, consume_quota):
         if cached:
             metering.free('voice','cache')
             return audio_response(io.BytesIO(cached), 'memory')
-        try:
-            if not consume_quota():
-                return jsonify(error='Limite de áudios atingido. Tente mais tarde.'), 429
-        except sqlite3.Error:
-            return jsonify(error='Não foi possível liberar o áudio agora. Tente novamente.'), 503
         if not VOICE_SLOTS.acquire(blocking=False):
-            return jsonify(error='A voz está ocupada agora. Tente novamente em instantes.'), 503
+            return jsonify(error='A voz está ocupada agora. Tente novamente em instantes.', code='voice_busy'), 503
         try:
+            try:
+                if not consume_quota():
+                    return jsonify(error='Limite de áudios atingido. Tente mais tarde.'), 429
+            except sqlite3.Error:
+                return jsonify(error='Não foi possível liberar o áudio agora. Tente novamente.'), 503
             audio = synthesize(text)
             cache.put(key, audio.getvalue())
         except control_store.BudgetExceeded:
@@ -196,8 +226,8 @@ def deliver(text, scope, consume_quota):
 
 
 def reply():
-    if not can_access_endpoint(current_user, 'main.azul_help', 'POST', legacy=True):
-        return jsonify(error='Seu acesso não permite usar a voz da Azul.'), 403
+    if not can_use_voice():
+        return jsonify(error='Seu acesso não permite usar a voz da Azul.', code='audio_forbidden'), 403
     if not request.is_json:
         return jsonify(error='Envie a solicitação em JSON.'), 415
     raw = request.stream.read(MAX_BODY + 1)

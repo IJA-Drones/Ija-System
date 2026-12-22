@@ -22,8 +22,14 @@ def test_real_factory_starts_with_enforced_policy_for_video_queue():
         assert POLICY['main.video_upload_session_status'] == {'GET': 'prefeitura.os.consultar'}
         assert 'main.dev_video_uploads' in EXCLUSIONS
         assert 'main.dev_video_uploads_data' in EXCLUSIONS
-        assert app.url_map.bind('').match('/dev/envios-videos')[0] == 'main.dev_video_uploads'
-        assert app.url_map.bind('').match('/dev/envios-videos/data')[0] == 'main.dev_video_uploads_data'
+        assert 'main.dev_video_upload_stop' in EXCLUSIONS
+        routes = app.url_map.bind('')
+        assert routes.match('/dev/envios-videos')[0] == 'main.dev_video_uploads'
+        assert routes.match('/dev/envios-videos/data')[0] == 'main.dev_video_uploads_data'
+        sid = 'a' * 32
+        stop = f'/dev/envios-videos/{sid}/interromper'
+        assert routes.match(stop, method='POST') == ('main.dev_video_upload_stop', {'session_id': sid})
+        assert set(routes.allowed_methods(stop)) - {'OPTIONS'} == {'POST'}
         assert app.test_client().get('/healthz').status_code == 200
     finally:
         with app.app_context():

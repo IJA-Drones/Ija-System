@@ -233,6 +233,13 @@
           "consultar importar editar exportar"
         ],
         [
+          "relatos_ia",
+          "Relatos da IA",
+          "Recebimento e revisão de possíveis correspondências dos controles vinculados à própria conta.",
+          "bi-inbox",
+          "consultar editar excluir"
+        ],
+        [
           "talentos",
           "Banco de talentos",
           "Currículos e análise de candidatos.",

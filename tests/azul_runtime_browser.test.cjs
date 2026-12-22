@@ -23,3 +23,34 @@ test('a voice change stops the old call, releases old audio and applies the Boss
  await root.azulAudioPolicy.refresh();
  assert.equal(cleared,1);assert.equal(stopped,1);
 });
+
+test('public audio revocation clears playback and microphone even with a late positive policy response',async()=>{
+ const initial={sound_enabled:true,microphone_enabled:true,conversation_enabled:true,call_welcome:'welcome.wav'};
+ const controls={hidden:true},input={value:'Rascunho'},events=[];
+ let release,cleared=0,stopped=0;
+ const root={dataset:{voiceMode:'conversation'},hasAttribute:()=>true,addEventListener(){},
+  dispatchEvent:event=>events.push(event.type),
+  querySelector:key=>({'[data-audio-policy]':{textContent:JSON.stringify(initial)},
+    '[data-voice-controls]':controls,'[data-compose-input]':input}[key]),
+  azulCompanion:{clearAudio(){cleared++;}},azulVoice:{stop(){stopped++;}}};
+ vm.runInNewContext(source,{
+  document:{querySelectorAll:()=>[root]},window:{addEventListener(){}},
+  sessionStorage:{getItem:()=>null,setItem(){}},crypto:{randomUUID:()=> 'a'.repeat(32)},
+  AbortController,setTimeout,clearTimeout,setInterval:()=>1,clearInterval(){},
+  CustomEvent:class{constructor(type){this.type=type;}},
+  fetch:url=>{
+    assert.equal(url,'/api/azul/politica?audience=public');
+    return new Promise(resolve=>{release=()=>resolve({ok:true,json:async()=>initial});});
+  }
+ });
+ assert.equal(controls.hidden,false);
+ const pending=root.azulAudioPolicy.check('sound');
+ root.azulAudioPolicy.revoke();
+ release();
+ assert.equal(await pending,false);
+ assert.equal(stopped,1);assert.equal(cleared,1);
+ assert.equal(root.dataset.soundEnabled,'0');assert.equal(root.dataset.conversationEnabled,'0');
+ assert.equal(root.dataset.callWelcome,'');
+ assert.equal(controls.hidden,true);assert.equal(input.value,'Rascunho');
+ assert.deepEqual(events,['azul:sound-changed']);
+});

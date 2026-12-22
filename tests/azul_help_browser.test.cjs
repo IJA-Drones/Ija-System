@@ -425,3 +425,24 @@ test('formatted answers survive navigation while user Markdown remains literal',
   assert.ok(descendants(content).some(n=>n.tagName==='OL'));
   assert.ok(!renderedText(content).includes('##'));
 });
+
+test('board follow-ups only forward the filters, not private messages, draft links or titles',async()=>{
+  const storage=memoryStorage();
+  const response={mode:'kanban',answer:'Resumo reservado',kanban:{titulo:'Sprint privada'},
+    kanban_context:{periodo:'atual',minhas:'1'},links:[{label:'Revisar',url:'/suporte-interno/quadro/nova?rascunho=secret'}]};
+  const env=setup(async()=>({ok:true,json:async()=>response}),storage,'dev:1');
+  env.chip.dataset.question='Tarefas de uma pessoa';
+  await env.chip.events.click();await settle();
+  assert.ok(!storage.getItem('azul-chat:dev:1').includes('rascunho=secret'));
+  const same=setup(async()=>({ok:true,json:async()=>({mode:'local',answer:'Oi!'})}),storage,'dev:1');
+  await same.chip.events.click();await settle();
+  const payload=JSON.parse(same.requests[0].body);
+  assert.deepEqual(payload.kanban_context,response.kanban_context);
+  assert.deepEqual(payload.history,[]);
+  assert.ok(!same.requests[0].body.includes('reservado'));
+  await same.chip.events.click();await settle();
+  assert.equal(JSON.parse(same.requests[1].body).kanban_context,undefined);
+  const other=setup(async()=>({ok:true,json:async()=>({answer:'Oi!'})}),storage,'comum:2');
+  assert.equal(storage.getItem('azul-chat:dev:1'),null);
+  assert.ok(!JSON.stringify(other.parts['[data-messages]']).includes('privada'));
+});

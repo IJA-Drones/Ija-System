@@ -1,4 +1,4 @@
-"""Only reviewed, generic product phrases can become public voice recordings."""
+"""Only reviewed, generic product phrases can become Azul voice recordings."""
 import hashlib
 import json
 from pathlib import Path

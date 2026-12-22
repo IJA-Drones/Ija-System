@@ -42,6 +42,9 @@ AGRO_FINANCE_EDIT_TYPES = {
     FINANCEIRO_ADMIN_USER_TYPE,
     FINANCEIRO_USER_TYPE,
 }
+AGRO_CORPORATE_USER_TYPES = AGRO_FINANCE_VIEW_TYPES | {
+    "piloto_agro", "operario", "operador", "visualizador", "visualizar",
+}
 FINANCEIRO_PANEL_VIEW_TYPES = AGRO_FINANCE_VIEW_TYPES | {DEV_USER_TYPE}
 
 
@@ -322,8 +325,7 @@ def apply_prefeitura_scope(query, user, column):
         # a tenant must not silently inherit access to every municipality.
         model = getattr(column, "class_", None)
         if model is not None and "Agro" in model.__name__ and not is_covisa_user(user):
-            corporate_roles = AGRO_FINANCE_VIEW_TYPES | {"piloto_agro", "operario", "operador", "visualizador", "visualizar"}
-            if role in corporate_roles:
+            if role in AGRO_CORPORATE_USER_TYPES:
                 return query
         return query.filter(false())
 

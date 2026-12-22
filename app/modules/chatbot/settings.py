@@ -11,6 +11,7 @@ import sqlalchemy as sa
 from flask import current_app, g, has_request_context
 
 from app.modules.chatbot import control_store
+from app.modules.chatbot.scope import can_use_voice
 
 TEXT_MODELS = ('gpt-6-luna', 'gpt-6.1-terra', 'gpt-6.1-sol')
 VOICE_MODELS = ('gpt-realtime-2.1-mini', 'gpt-realtime-2.1')
@@ -55,6 +56,7 @@ def defaults():
         web_search_enabled=bool(cfg.get('PORTAL_CHATBOT_WEB_SEARCH_ENABLED',True)),
         internal_context='', public_context='',
         prospecting_model='gpt-6.1-sol', prospecting_search_model='gpt-6.1-terra', max_output_prospecting=6000,
+        kanban_model='gpt-6.1-sol',
         internal_model=cfg.get('OPENAI_CHAT_MODEL') or 'gpt-6-luna',
         public_model=cfg.get('OPENAI_CHAT_MODEL') or 'gpt-6-luna',
         voice_model=cfg.get('AZUL_VOICE_MODEL','gpt-realtime-2.1-mini'),
@@ -93,20 +95,27 @@ def get(name):
     return current()[name]
 
 
+def audio_flags(user=None, *, public=False):
+    cfg = current()
+    env = current_app.config
+    allowed = (bool(env.get('OPENAI_API_KEY')) and can_use_voice(user)
+               and (not public or env.get('PORTAL_AZUL_VOICE_ENABLED', True)))
+    sound = allowed and cfg['sound_enabled'] and env.get('AZUL_VOICE_ENABLED', True)
+    microphone = allowed and cfg['enabled'] and cfg['microphone_enabled'] and env.get('AZUL_CONVERSATION_ENABLED', True)
+    return dict(sound_enabled=bool(sound), microphone_enabled=bool(microphone),
+                conversation_enabled=bool(sound and microphone and cfg['conversation_enabled']))
+
+
 def policy(public=False):
     cfg = current()
-    # Environment switches remain an emergency kill switch.
-    has_key = bool(current_app.config.get('OPENAI_API_KEY'))
-    sound = cfg['sound_enabled'] and current_app.config.get('AZUL_VOICE_ENABLED',True) and has_key
-    if public:
-        sound = sound and current_app.config.get('PORTAL_AZUL_VOICE_ENABLED',True)
-    microphone = cfg['microphone_enabled'] and current_app.config.get('AZUL_CONVERSATION_ENABLED',True) and has_key and cfg['enabled']
+    flags = audio_flags(public=public)
     from app.modules.chatbot import recordings, voice_profiles
-    welcome = recordings.find(voice_profiles.WELCOME)
-    scope = recordings.find(voice_profiles.SCOPE)
+    # Startup checks inspect the recording library without a browser session.
+    clips = flags['sound_enabled'] or not has_request_context()
+    welcome = recordings.find(voice_profiles.WELCOME) if clips else None
+    scope = recordings.find(voice_profiles.SCOPE) if clips else None
     return dict(voice_engine='server', voice_profile=cfg['voice_profile'], voice_style=voice_profiles.spec()['style'], call_welcome=welcome[1] if welcome else '', call_scope=scope[1] if scope else '',
-                revision=cfg['revision'], sound_enabled=bool(sound), microphone_enabled=bool(microphone),
-                conversation_enabled=bool(sound and microphone and cfg['conversation_enabled']),
+                revision=cfg['revision'], **flags,
                 session_minutes=cfg['session_minutes'], session_turns=cfg['session_turns'],
                 speech_seconds=cfg['speech_seconds'], silence_seconds=cfg['silence_seconds'],
                 max_message_chars=cfg['max_message_chars'])
@@ -156,8 +165,8 @@ def validate(payload):
             if value not in VOICE_PROFILES:
                 raise ValidationError('Escolha Reyna, Jett ou Original para a voz.')
             result[key] = value
-        elif key in ('internal_model','public_model','prospecting_model','prospecting_search_model','voice_model','transcribe_model','voice_name'):
-            choices = TEXT_MODELS if key.endswith('_model') and key.startswith(('internal','public','prospecting')) else (
+        elif key in ('kanban_model','internal_model','public_model','prospecting_model','prospecting_search_model','voice_model','transcribe_model','voice_name'):
+            choices = TEXT_MODELS if key.endswith('_model') and key.startswith(('internal','public','prospecting','kanban')) else (
                 VOICE_MODELS if key=='voice_model' else TRANSCRIBE_MODELS if key=='transcribe_model' else VOICES)
             if value not in choices:
                 raise ValidationError('Escolha um modelo/voz compatível para '+key+'.')

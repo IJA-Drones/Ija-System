@@ -1081,35 +1081,37 @@ def build_admin_historico_os_individual_pdf_zip(
 
 
 def apply_admin_update_fields(pedido, form, *, user=None):
-    if active_configuration(user) is not None:
+    configured = active_configuration(user) is not None
+    if configured:
         new_status = (form.get("status") or "").strip().upper()
         old_status = (pedido.status or "").strip().upper()
         if new_status and new_status != old_status:
             require_permission(user, "prefeitura.solicitacoes.cancelar" if new_status == "CANCELADO" else "prefeitura.solicitacoes.aprovar")
         if "equipe_id" in form and str(form.get("equipe_id") or "") != str(pedido.equipe_id or ""):
             require_permission(user, "prefeitura.equipes.atribuir")
-    pedido.protocolo = form.get("protocolo")
-    if "status" in form or active_configuration(user) is None:
-        pedido.status = form.get("status")
-    pedido.justificativa = form.get("justificativa")
-    pedido.latitude = form.get("latitude")
-    pedido.longitude = form.get("longitude")
-    if is_solicitacao_quadra(pedido):
-        quadra_decisao = form.get("quadra_confirmada_admin")
-        if quadra_decisao in {"0", "1"}:
-            pedido.quadra_confirmada_admin = quadra_decisao == "1"
-            pedido.quadra_visualizada_admin = True
-            pedido.quadra_visualizada_admin_em = datetime.now()
+    # Valide antes de alterar o objeto. A consulta de equipe executa autoflush.
+    for field, label in (("protocolo", "Protocolo"), ("status", "Status"),
+                         ("latitude", "Latitude"), ("longitude", "Longitude"),
+                         ("justificativa", "Justificativa")):
+        value = form.get(field) or ""
+        limit = Solicitacao.__table__.c[field].type.length
+        if "\x00" in value:
+            raise ValueError(f"{label} contém um caractere inválido.")
+        if limit and len(value) > limit:
+            raise ValueError(f"{label} deve ter no máximo {limit} caracteres.")
 
-    equipe_id = form.get("equipe_id", pedido.equipe_id) if active_configuration(user) is not None else form.get("equipe_id")
+    status = form.get("status", pedido.status) if configured else form.get("status")
+    equipe_id = form.get("equipe_id", pedido.equipe_id) if configured else form.get("equipe_id")
     if equipe_id in (None, "", "null", "undefined"):
-        pedido.equipe_id = None
+        equipe_id_int = None
         equipe_nome = None
     else:
         try:
             equipe_id_int = int(equipe_id)
         except (TypeError, ValueError) as exc:
             raise ValueError("Equipe invalida.") from exc
+        if not 1 <= equipe_id_int <= 2147483647:
+            raise ValueError("Equipe inválida.")
 
         if user is not None and not can_access_prefeitura(user, pedido.prefeitura_id):
             raise ValueError("Você não pode atribuir equipes a esta prefeitura.")
@@ -1121,11 +1123,23 @@ def apply_admin_update_fields(pedido, form, *, user=None):
         if not equipe:
             raise ValueError("A equipe selecionada não está autorizada a atender a prefeitura desta solicitação.")
 
-        pedido.equipe_id = equipe_id_int
         equipe_nome = equipe.nome_equipe
 
-    if pedido.status in APPROVAL_STATUSES and not pedido.equipe_id:
+    if status in APPROVAL_STATUSES and not equipe_id_int:
         raise ValueError("Para aprovar, selecione uma equipe responsavel.")
+
+    pedido.protocolo = form.get("protocolo")
+    pedido.status = status
+    pedido.justificativa = form.get("justificativa")
+    pedido.latitude = form.get("latitude")
+    pedido.longitude = form.get("longitude")
+    pedido.equipe_id = equipe_id_int
+    if is_solicitacao_quadra(pedido):
+        quadra_decisao = form.get("quadra_confirmada_admin")
+        if quadra_decisao in {"0", "1"}:
+            pedido.quadra_confirmada_admin = quadra_decisao == "1"
+            pedido.quadra_visualizada_admin = True
+            pedido.quadra_visualizada_admin_em = datetime.now()
 
     return equipe_nome
 
@@ -1138,6 +1152,10 @@ def save_admin_attachment(pedido, uploaded_file):
         raise ValueError("Formato de arquivo nao permitido.")
 
     original_filename = secure_filename(uploaded_file.filename)
+    if not allowed_file(original_filename):
+        raise ValueError("Informe um nome de arquivo válido antes da extensão.")
+    if len(original_filename) > Solicitacao.anexo_nome.type.length:
+        raise ValueError("O nome do anexo deve ter no máximo 255 caracteres.")
     ext = original_filename.rsplit(".", 1)[1].lower()
     unique_name = f"sol_{pedido.id}_{uuid.uuid4().hex}.{ext}"
     upload_folder = get_upload_folder()

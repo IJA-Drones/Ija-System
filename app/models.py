@@ -789,7 +789,7 @@ class Solicitacao(db.Model):
 
     # Controle Admin
     protocolo = db.Column(db.String(50), index=True)
-    justificativa = db.Column(db.String(255))
+    justificativa = db.Column(db.Text)
     equipe_uvis_nome = db.Column(db.String(100), index=True)
     quadra_confirmada_admin = db.Column(db.Boolean, default=False, nullable=False, index=True)
     quadra_visualizada_admin = db.Column(db.Boolean, default=False, nullable=False, index=True)
@@ -3814,6 +3814,38 @@ class DjiFlightKmlRoute(db.Model):
     @property
     def has_points(self):
         return bool(self.point_count)
+
+
+class AgroControleIA(db.Model):
+    __tablename__ = "agro_controles_ia"
+
+    id = db.Column(db.String(36), primary_key=True)
+    usuario_id = db.Column(db.Integer, db.ForeignKey("usuarios.id", ondelete="CASCADE"), nullable=False, index=True)
+    nome = db.Column(db.String(50), nullable=False)
+    codigo_hash = db.Column(db.String(64), unique=True)
+    codigo_expira_em = db.Column(db.DateTime)
+    token_hash = db.Column(db.String(64), unique=True)
+    vinculado_em = db.Column(db.DateTime)
+    revogado_em = db.Column(db.DateTime)
+
+
+class AgroRelatoIA(db.Model):
+    __tablename__ = "agro_relatos_ia"
+    __table_args__ = (
+        db.Index("ix_agro_relatos_ia_controle_data", "controle_id", "capturado_em"),
+    )
+
+    id = db.Column(db.String(36), primary_key=True)
+    controle_id = db.Column(db.String(36), db.ForeignKey("agro_controles_ia.id", ondelete="CASCADE"), nullable=False)
+    tipo = db.Column(db.String(8), nullable=False)
+    origem = db.Column(db.String(8), nullable=False)
+    capturado_em = db.Column(db.DateTime, nullable=False, index=True)
+    recebido_em = db.Column(db.DateTime, nullable=False)
+    revisado_em = db.Column(db.DateTime)
+    apagado_em = db.Column(db.DateTime)
+    placa = db.Column(db.String(7))
+    imagem = db.deferred(db.Column(db.LargeBinary))
+    conteudo_hash = db.Column(db.String(64), nullable=False)
 
 
 # -------------------------------------------------------------
