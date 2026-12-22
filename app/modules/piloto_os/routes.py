@@ -1,4 +1,5 @@
 from app.shared.edit_control import EditConflict
+from app.modules.auditoria.diagnostics import record_exception
 from sqlalchemy.orm.exc import StaleDataError
 from app.modules.gestao_ti.permissions import route_access
 from app.modules.gestao_ti.permissions import active_configuration, can_manage_os_media
@@ -39,6 +40,7 @@ from app.modules.piloto_checklists.lembretes import lembrete_pendente_na_home
 from app.modules.piloto_os.dosagem import build_piloto_dosagem_context, salvar_piloto_dosagem_planejada
 from app.modules.piloto_os.exporters import build_admin_os_excel_v2_export, build_admin_os_pdf_v2_export
 from app.modules.piloto_os.service import (
+    OS_IMAGE_EXTENSIONS,
     PilotoOsError,
     build_admin_os_form_context,
     build_piloto_os_form_context,
@@ -56,9 +58,12 @@ from app.modules.piloto_os.service import (
 from app.shared.access import ADMIN_PANEL_VIEW_TYPES, VEICULOS_SUPERVISOR_USER_TYPES, can_access_regiao, is_dev_user, normalize_role
 from app.shared.skybox import (
     SkyboxError,
+    SkyboxFileNotFoundError,
+    build_os_media_remote_path,
     build_os_video_remote_path,
     build_skybox_marker,
     is_skybox_path,
+    skybox_enabled,
     stream_skybox_file,
 )
 
@@ -137,12 +142,25 @@ def _query_args_without_page():
     return args
 
 
-def _send_local_os_media(media_path, *, as_attachment=False):
-    static_root = os.path.abspath(os.path.join(current_app.root_path, "static"))
-    abs_path = os.path.abspath(os.path.join(static_root, str(media_path or "").replace("/", os.sep)))
+def _send_local_os_media(media_path, *, as_attachment=False, image_os_id=None):
+    static_root = os.path.realpath(os.path.join(current_app.root_path, "static"))
+    relative = str(media_path or "").replace("\\", "/")
+    abs_path = os.path.realpath(os.path.join(static_root, relative))
     if os.path.commonpath([static_root, abs_path]) != static_root:
         abort(404)
     if not os.path.isfile(abs_path):
+        # Older forms kept the local path after mirroring the same image to Skybox.
+        # A replacement instance can lose its local disk but retain that exact copy.
+        name = os.path.basename(relative)
+        if (
+            image_os_id is not None
+            and relative == f"uploads/os/{image_os_id}/{name}"
+            and secure_filename(name) == name
+            and Path(name).suffix.lower()[1:] in OS_IMAGE_EXTENSIONS
+            and skybox_enabled()
+        ):
+            marker = build_skybox_marker(build_os_media_remote_path(image_os_id, name))
+            return _send_os_media(marker, as_attachment=as_attachment)
         abort(404)
 
     response = send_file(
@@ -157,13 +175,23 @@ def _send_local_os_media(media_path, *, as_attachment=False):
     return response
 
 
-def _send_os_media(media_path, *, as_attachment=False):
+def _send_os_media(media_path, *, as_attachment=False, image_os_id=None):
     if _is_webdav_path(media_path):
         try:
-            return _stream_webdav_file(media_path, request.headers.get("Range"), as_attachment=as_attachment)
-        except requests.RequestException:
-            current_app.logger.exception("Erro ao servir midia da OS pelo WebDAV.")
-            abort(404)
+            return _stream_webdav_file(
+                media_path, request.headers.get("Range"), as_attachment=as_attachment, image=image_os_id is not None
+            )
+        except requests.Timeout as exc:
+            record_exception(exc)
+            current_app.logger.warning("Tempo esgotado ao ler mídia da OS pelo WebDAV (%s).", type(exc).__name__)
+            abort(504)
+        except (requests.RequestException, RuntimeError) as exc:
+            record_exception(exc)
+            current_app.logger.error(
+                "Armazenamento WebDAV da OS indisponível (%s, HTTP %s).",
+                type(exc).__name__, getattr(getattr(exc, "response", None), "status_code", "-"),
+            )
+            abort(503)
 
     if is_skybox_path(media_path):
         try:
@@ -173,11 +201,18 @@ def _send_os_media(media_path, *, as_attachment=False):
                 as_attachment=as_attachment,
                 conditional_headers=request.headers,
             )
-        except SkyboxError:
-            current_app.logger.exception("Erro ao servir midia da OS pelo Skybox.")
+        except SkyboxFileNotFoundError:
             abort(404)
+        except requests.Timeout as exc:
+            record_exception(exc)
+            current_app.logger.warning("Tempo esgotado ao ler mídia da OS pelo Skybox.")
+            abort(504)
+        except (SkyboxError, requests.RequestException) as exc:
+            record_exception(exc)
+            current_app.logger.warning("Armazenamento Skybox da OS indisponível (%s).", type(exc).__name__)
+            abort(503)
 
-    return _send_local_os_media(media_path, as_attachment=as_attachment)
+    return _send_local_os_media(media_path, as_attachment=as_attachment, image_os_id=image_os_id)
 
 
 def _setting(*names):
@@ -307,7 +342,29 @@ def _content_disposition(remote_path, *, as_attachment=False):
     return f'{disposition}; filename="{os.path.basename(remote_path)}"'
 
 
-def _stream_webdav_file(value, range_header=None, *, as_attachment=False):
+def _open_webdav_file(remote_path, auth, headers, *, image):
+    url = _webdav_url_for_remote_path(remote_path)
+    timeout = _webdav_timeout()
+    if image:
+        # Only retry the idempotent GET before any bytes reach the browser.
+        # The video transfer timeout can be an hour, far too long for a thumbnail.
+        connect, read = timeout
+        timeout = min(connect, 8), min(read or 30, 30)
+        try:
+            response = requests.get(url, auth=auth, headers=headers, stream=True, timeout=timeout)
+        except requests.exceptions.SSLError:
+            raise
+        except (requests.ConnectionError, requests.Timeout):
+            pass
+        else:
+            if response.status_code not in (408, 502, 503, 504) or response.headers.get('Retry-After'):
+                return response
+            response.close()
+        current_app.logger.info("Repetindo leitura de imagem da OS após falha transitória no WebDAV.")
+    return requests.get(url, auth=auth, headers=headers, stream=True, timeout=timeout)
+
+
+def _stream_webdav_file(value, range_header=None, *, as_attachment=False, image=False):
     _base_url, auth = _webdav_config()
     headers = {}
     if range_header:
@@ -317,14 +374,8 @@ def _stream_webdav_file(value, range_header=None, *, as_attachment=False):
             headers[header] = request.headers[header]
 
     remote_path = _webdav_remote_path_from_marker(value)
-    upstream = requests.get(
-        _webdav_url_for_remote_path(remote_path),
-        auth=auth,
-        headers=headers,
-        stream=True,
-        timeout=_webdav_timeout(),
-    )
-    if upstream.status_code == 404:
+    upstream = _open_webdav_file(remote_path, auth, headers, image=image)
+    if upstream.status_code in (404, 410):
         upstream.close()
         abort(404)
     if upstream.status_code == 304:
@@ -337,7 +388,9 @@ def _stream_webdav_file(value, range_header=None, *, as_attachment=False):
     if upstream.status_code not in (200, 206):
         status_code = upstream.status_code
         upstream.close()
-        raise requests.RequestException(f"Falha ao baixar arquivo do WebDAV ({status_code}).")
+        if status_code in (408, 504):
+            raise requests.Timeout(f"Tempo esgotado no WebDAV ({status_code}).")
+        raise requests.RequestException(f"Falha ao baixar arquivo do WebDAV ({status_code}).", response=upstream)
 
     if range_header and upstream.status_code == 200:
         ranged_response = _build_webdav_range_response_from_full_upstream(
@@ -691,17 +744,14 @@ def _queue_response(ticket):
 def _queued_video_operation(fn):
     @wraps(fn)
     def guarded(session_id, **kwargs):
-        session = _get_video_upload_session(session_id)
         queue = _upload_queue()
         ticket = queue.get(session_id) if os.path.isfile(queue.path) else None
-        if ticket and ticket['user_id'] != current_user.id:
-            abort(403)
-        if ticket and ticket['state'] in STOP_STATES:
-            return _video_stopped_response()
-        if not session:
-            if ticket and ticket.get('job_id') and fn.__name__ == 'video_upload_session_complete':
-                return jsonify(success=True, job_id=ticket['job_id'], os_id=ticket['os_id']), 202
+        if not ticket or not re.fullmatch(r'[0-9a-f]{32}', session_id):
             return _missing_video_upload_session(session_id)
+        if ticket['user_id'] != current_user.id:
+            abort(403)
+        if ticket['state'] in STOP_STATES:
+            return _video_stopped_response()
         try:
             with queue.operation(session_id):
                 ticket = _poll_owned_video_upload(queue, session_id)
@@ -713,6 +763,8 @@ def _queued_video_operation(fn):
                     return jsonify(**_queue_response(ticket), code='video_upload_queued'), 409
                 if ticket['state'] == 'error':
                     return jsonify(success=False, code='video_upload_failed', error='O processamento foi interrompido. O vídeo foi mantido neste aparelho. Tente novamente.'), 409
+                # Check the job before reading temporary parts. A late PUT
+                # after assembly must not trigger a second upload.
                 if ticket.get('job_id'):
                     if fn.__name__ == 'video_upload_session_complete':
                         return jsonify(success=True, job_id=ticket['job_id'], os_id=ticket['os_id']), 202
@@ -1926,7 +1978,7 @@ def register_routes(bp):
         except PilotoOsError as exc:
             abort(404 if "foto" in str(exc).lower() or "imagem" in str(exc).lower() else 403)
 
-        return _send_os_media(image_path)
+        return _send_os_media(image_path, image_os_id=os_id)
 
     @bp.route("/os/<int:os_id>/imagem-complementar/<int:image_index>", methods=["GET"], endpoint="os_imagem_complementar")
     @login_required
@@ -1936,7 +1988,7 @@ def register_routes(bp):
         except PilotoOsError as exc:
             abort(404 if "imagem" in str(exc).lower() else 403)
 
-        return _send_os_media(image_path)
+        return _send_os_media(image_path, image_os_id=os_id)
 
     @bp.route("/piloto/api/drone/<int:drone_id>", methods=["GET"], endpoint="piloto_api_drone")
     @login_required
@@ -2246,15 +2298,23 @@ def register_routes(bp):
             return _missing_video_upload_session(session_id)
         if ticket['user_id'] != current_user.id:
             abort(403)
+        # Read the ticket again after the manifest: a worker may already
+        # have removed the parts and published a job in the meantime.
+        session = _get_video_upload_session(session_id)
         ticket = _poll_owned_video_upload(queue, session_id)
+        if not ticket:
+            return _missing_video_upload_session(session_id)
         result = _queue_response(ticket)
         if ticket['state'] in STOP_STATES:
             return jsonify(result), 200, {'Cache-Control': 'no-store'}
-        session = _get_video_upload_session(session_id)
+        if ticket['state'] == 'active' and queue.operation_in_progress(session_id):
+            # A second page may have resumed before the previous request finished.
+            # Wait for the writer to publish a consistent received_chunks manifest.
+            result.update(operation_in_progress=True, message='Aguardando a confirmação da parte enviada.')
         if session:
             result['received_chunks'] = session.get('received_chunks', [])
             result['uploaded_bytes'] = session.get('uploaded_bytes', 0)
-        elif not ticket.get('job_id'):
+        elif not ticket.get('job_id') and not result.get('operation_in_progress'):
             queue.finish(session_id, 'error')
             return _missing_video_upload_session(session_id)
         if ticket.get('job_id'):
@@ -2277,6 +2337,9 @@ def register_routes(bp):
     def video_upload_session_chunk(session_id, chunk_index):
         session = _get_video_upload_session(session_id)
         if not session:
+            # The owner was checked under the operation lock. Release this
+            # ticket so a confirmed restart is not rejected as a duplicate.
+            _upload_queue().finish(session_id, 'error')
             return _missing_video_upload_session(session_id)
 
         total_chunks = int(session.get("total_chunks") or 0)
@@ -2314,6 +2377,7 @@ def register_routes(bp):
                 status="receiving",
             )
             if not updated_session:
+                _upload_queue().finish(session_id, 'error')
                 return _missing_video_upload_session(session_id)
             progress = 0
             if updated_session and int(updated_session.get("total_bytes") or 0) > 0:
@@ -2341,6 +2405,7 @@ def register_routes(bp):
     def video_upload_session_complete(session_id):
         session = _get_video_upload_session(session_id)
         if not session:
+            _upload_queue().finish(session_id, 'error')
             return _missing_video_upload_session(session_id)
 
         try:

@@ -148,6 +148,11 @@
           activity();
           return;
         }
+        if (state.operation_in_progress) {
+          await report(item.id, {state: item.completionRequested ? 'processing' : 'sending',
+            message: state.message || 'Aguardando a confirmação da parte enviada.', nextAt: Date.now() + 3000});
+          return;
+        }
         const received = new Set(state.received_chunks || []);
         const parts = Math.ceil(item.size / CHUNK_BYTES);
         let index = 0;
@@ -181,6 +186,9 @@
           // explicitly restart only this known-lost session with a fresh ID.
           await report(item.id, {sessionId: null, clientId: newId(), restarts:(item.restarts || 0) + 1, state: 'waiting', progress: 0,
             message: 'O servidor interrompeu o envio. Reiniciando com o vídeo salvo neste aparelho.', nextAt: Date.now() + 3000});
+        } else if (error.code === 'video_upload_processing') {
+          // A different page already submitted this session. Await that exact job.
+          await report(item.id, {state: 'processing', completionRequested: true, message: error.message, nextAt: Date.now() + 3000});
         } else if (['video_upload_busy', 'video_upload_queued'].includes(error.code)) {
           await report(item.id, {state: error.code === 'video_upload_busy' ? 'sending' : 'waiting', message: error.message, nextAt: Date.now() + 3000});
         } else if (error.fatal || [400, 401, 403, 404, 409, 413, 415, 422].includes(error.status)) {

@@ -89,13 +89,13 @@
             <div class="return-cycle-media-grid">
               {% if node.media.principal_url %}
                 <a href="{{ node.media.principal_url }}" target="_blank" class="return-cycle-media" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(node.media.principal_url) if central_ti_url_allowed is defined else true) else 'false' }}">
-                  <img src="{{ node.media.principal_url }}" alt="Foto principal da OS {{ node.id }}">
+                  <img src="{{ node.media.principal_url }}" loading="lazy" decoding="async" alt="Foto principal da OS {{ node.id }}">
                   <span>Foto principal</span>
                 </a>
               {% endif %}
               {% for imagem in node.media.complementares %}
                 <a href="{{ imagem.url }}" target="_blank" class="return-cycle-media" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(imagem.url) if central_ti_url_allowed is defined else true) else 'false' }}">
-                  <img src="{{ imagem.url }}" alt="{{ imagem.label }} da OS {{ node.id }}">
+                  <img src="{{ imagem.url }}" loading="lazy" decoding="async" alt="{{ imagem.label }} da OS {{ node.id }}">
                   <span>{{ imagem.label }}</span>
                 </a>
               {% endfor %}

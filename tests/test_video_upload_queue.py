@@ -151,6 +151,61 @@ def test_navigation_recovers_parts_and_complete_retry_does_not_create_second_job
     assert other_page.get(f'/api/video-upload-sessions/{sid}/status').json['status'] == 'error'
 
 
+def test_navigation_waits_for_an_inflight_part_before_sending_next(queued_app):
+    c = client(queued_app)
+    sid = init(c, 1).json['session_id']
+    queue = UploadQueue(queued_app.instance_path)
+    base = f'/api/video-upload-sessions/{sid}'
+    assert c.put(base + '/chunks/0', data=b'abc').status_code == 200
+    with queue.operation(sid):
+        status = c.get(base + '/status')
+        assert status.json['operation_in_progress'] is True
+        assert status.json['received_chunks'] == [0]
+        assert c.put(base + '/chunks/1', data=b'def').json['code'] == 'video_upload_busy'
+        assert client(queued_app, 2).get(base + '/status').status_code == 403
+    assert not c.get(base + '/status').json.get('operation_in_progress')
+    assert c.put(base + '/chunks/1', data=b'def').status_code == 200
+
+
+def test_status_checks_for_a_ticket_lost_while_loading_the_manifest(queued_app, monkeypatch):
+    c = client(queued_app)
+    sid = init(c, 1).json['session_id']
+    monkeypatch.setattr(UploadQueue, 'poll', lambda *args, **kwargs: None)
+    response = c.get(f'/api/video-upload-sessions/{sid}/status')
+    assert response.status_code == 404 and response.json['code'] == 'video_upload_session_missing'
+
+
+def test_missing_session_on_chunk_releases_ticket_for_a_confirmed_restart(queued_app):
+    c = client(queued_app)
+    sid = init(c, 1).json['session_id']
+    queue = UploadQueue(queued_app.instance_path)
+    with queued_app.app_context():
+        routes._delete_video_upload_session(sid)
+    url = f'/api/video-upload-sessions/{sid}/chunks/0'
+    assert client(queued_app, 2).put(url, data=b'abc').status_code == 403
+    assert queue.get(sid)['state'] == 'active'
+    response = c.put(url, data=b'abc')
+    assert response.status_code == 404 and response.json['code'] == 'video_upload_session_missing'
+    assert queue.get(sid)['state'] == 'error'
+    assert init(c, 1, 'b' * 32).status_code == 201
+
+
+def test_late_chunk_after_assembly_reuses_the_job_without_restarting(queued_app):
+    c = client(queued_app)
+    sid = init(c, 1).json['session_id']
+    queue = UploadQueue(queued_app.instance_path)
+    queue.processing(sid, 'a' * 32)
+    with queued_app.app_context():
+        routes._delete_video_upload_session(sid)
+    base = f'/api/video-upload-sessions/{sid}'
+    assert client(queued_app, 2).put(base + '/chunks/0', data=b'abc').status_code == 403
+    late = c.put(base + '/chunks/0', data=b'abc')
+    assert late.status_code == 409 and late.json['code'] == 'video_upload_processing'
+    again = c.post(base + '/complete')
+    assert again.status_code == 202 and again.json['job_id'] == 'a' * 32
+    assert queue.get(sid)['state'] == 'processing'
+
+
 def test_wrong_assembled_size_is_not_submitted(queued_app, monkeypatch):
     c = client(queued_app); sid = init(c, 1).json['session_id']
     c.put(f'/api/video-upload-sessions/{sid}/chunks/0', data=b'ab')

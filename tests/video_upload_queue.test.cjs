@@ -70,6 +70,41 @@ test('navigation resumes confirmed chunks and keeps the file until exact remote 
   f.setState('success');await step(next);assert.equal(f.files.has('local'),false);assert.equal(f.completed[0].os_id,12);
 });
 
+test('navigation waits for the previous writer before selecting a part', async () => {
+  const f = fixture(), runner = f.runner(), status = f.api.status;
+  f.api.status = async () => ({status:'active', operation_in_progress:true, received_chunks:[]});
+  await step(runner);
+  assert.deepEqual(f.calls, []);
+  assert(f.files.has('local'));
+  f.received.add(0);
+  f.api.status = status;
+  f.items.get('local').nextAt = 0;
+  await step(runner);
+  assert.equal(f.initCount, 1);
+  assert.deepEqual(f.calls, [1]);
+});
+
+test('a late PUT for a processing session polls that exact job without restarting', async () => {
+  const f = fixture(), runner = f.runner();
+  f.api.chunk = async () => {
+    throw Object.assign(new Error('Em processamento'), {status:409, code:'video_upload_processing'});
+  };
+  await step(runner);
+  const item = f.items.get('local');
+  assert.equal(item.state, 'processing');
+  assert(item.completionRequested);
+  assert(f.files.has('local'));
+  f.api.status = async sid => {
+    assert.equal(sid, 'session');
+    return {status:'success', job_id:'job', os_id:12, media_url:'/video'};
+  };
+  item.nextAt = 0;
+  await step(runner);
+  assert.equal(f.initCount, 1);
+  assert.equal(f.completed.length, 1);
+  assert.equal(f.files.has('local'), false);
+});
+
 test('a stalled request resumes from the parts confirmed by the server without new admission', async () => {
   const f = fixture(), transport = chunkTransport(), runner = f.runner();
   const send = f.api.chunk;

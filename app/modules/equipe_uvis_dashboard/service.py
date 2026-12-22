@@ -15,7 +15,7 @@ from app.shared.place_id import resolve_google_place_id_for_address
 from app.shared.query_filters import id_search_clause
 from app.shared.retorno_ciclo import build_retorno_ciclo_context, build_retorno_ciclo_summaries
 from app.shared.timezone import datetime_local_input_value, now_brazil_naive
-from app.modules.piloto_os.service import build_os_media_context, build_os_criadouro_context, build_os_execution_context
+from app.modules.piloto_os.service import build_uvis_form_media_context, build_os_criadouro_context, build_os_execution_context
 
 
 class EquipeUvisDashboardError(Exception):
@@ -460,7 +460,7 @@ def build_equipe_uvis_os_unificado_context(user, os_id):
         "dji_kml_routes": [],
         "selected_dji_route": getattr(ordem, "dji_kml_route", None) if ordem else None,
         "retorno_ciclo": build_retorno_ciclo_context(user, os_id),
-        **build_os_media_context(ordem),
+        **build_uvis_form_media_context(solicitacao),
     }
 
 

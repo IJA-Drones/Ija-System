@@ -194,6 +194,17 @@ class UploadQueue:
                 ).fetchone() is not None
             return result
 
+    def operation_in_progress(self, sid):
+        """Check whether another request is still writing this session."""
+        try:
+            with open(os.path.join(self.root, 'video_operations', sid + '.lock'), 'rb') as handle:
+                fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                return False
+        except FileNotFoundError:
+            return False
+        except BlockingIOError:
+            return True
+
     @contextmanager
     def operation(self, sid, blocking=False, *, renew=True):
         """Serialize a session's chunks/finalization across processes and tabs."""
