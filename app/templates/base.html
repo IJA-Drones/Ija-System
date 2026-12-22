@@ -107,9 +107,12 @@
     <script src="{{ url_for('static', filename='js/permission-controls.js', v='20261009a') }}" defer></script>
     {% endif %}
     {% if current_user.is_authenticated %}
-    {% set guide_groups = azul_practical_catalog|default([]) %}
-    {% if is_financeiro_context %}{% set guide_groups = guide_groups|selectattr('area', 'equalto', 'financeiro')|list %}{% endif %}
-    <script type="application/json" data-screen-guide-config>{{ {'groups': guide_groups, 'url': azul_help_url|default(none), 'chat_key': azul_chat_key|default('')}|tojson }}</script>
+    {% with azul_groups = azul_practical_catalog|default([]) %}
+      {% if is_financeiro_context %}
+        {% set azul_groups = azul_groups|selectattr('area', 'equalto', 'financeiro')|list %}
+      {% endif %}
+      <script type="application/json" data-screen-guide-config>{{ {'groups': azul_groups, 'url': azul_help_url|default(none), 'chat_key': azul_chat_key|default('')}|tojson }}</script>
+    {% endwith %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/components/screen-guide.css', v='20261119-ia-modulos-2') }}">
     <script src="{{ url_for('static', filename='js/screen-guide.js', v='20261119-ia-modulos-2') }}" defer></script>
     {% endif %}
