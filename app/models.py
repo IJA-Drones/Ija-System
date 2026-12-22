@@ -2598,11 +2598,24 @@ class ChecklistSemanalAgro(db.Model):
     nome_responsavel = db.Column(db.String(150), nullable=False)
     assinatura_piloto = db.Column(db.Text, nullable=False)
     respostas = db.Column(db.JSON, nullable=False)
+    imagens = db.relationship(
+        "ChecklistSemanalAgroImagem", order_by="ChecklistSemanalAgroImagem.id",
+        cascade="all, delete-orphan", passive_deletes=True,
+    )
 
     __table_args__ = (
         db.UniqueConstraint("piloto_agro_id", "equipe_agro_id", "semana_inicio", "equipamento_agro_id",
                             name="uq_checklists_semanais_agro_registro"),
     )
+
+
+class ChecklistSemanalAgroImagem(db.Model):
+    __tablename__ = "checklists_semanais_agro_imagens"
+
+    id = db.Column(db.Integer, primary_key=True)
+    checklist_id = db.Column(db.Integer, db.ForeignKey("checklists_semanais_agro.id", ondelete="CASCADE"),
+                             nullable=False, index=True)
+    arquivo_path = db.Column(db.String(255), nullable=False, unique=True)
 
 
 # -------------------------------------------------------------

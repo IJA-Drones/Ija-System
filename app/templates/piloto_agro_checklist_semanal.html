@@ -30,7 +30,7 @@
   {% if not options.veiculo and not options.drone %}
     <p class="alert alert-info">Nenhum veículo ou drone ativo está disponível para sua equipe Agro. Confira os vínculos no cadastro de Equipamentos Agro.</p>
   {% else %}
-    <form method="post" id="agro-weekly-checklist" data-can-save="{{ 'true' if can_save else 'false' }}" data-ti-allowed="{{ 'true' if can_save else 'false' }}">
+    <form method="post" enctype="multipart/form-data" id="agro-weekly-checklist" data-can-save="{{ 'true' if can_save else 'false' }}" data-ti-allowed="{{ 'true' if can_save else 'false' }}">
       {% if csrf_token is defined %}<input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">{% endif %}
       {% if not can_save %}<p class="alert alert-info">Seu perfil tem acesso de consulta ao checklist.</p>{% endif %}
 
@@ -102,6 +102,36 @@
                 <label class="topic-divider" for="observacoes_equipamento">Observações do equipamento</label>
                 <textarea class="form-control" id="observacoes_equipamento" name="observacoes_equipamento" maxlength="{{ max_observation }}" rows="3"></textarea>
               {% endif %}
+
+              <div data-checklist-images>
+                <h4 class="topic-divider"><i class="bi bi-images" aria-hidden="true"></i>Fotos do {{ 'veículo' if kind == 'veiculo' else 'drone' }}</h4>
+                {% if can_save %}
+                  <div class="d-flex align-items-center flex-wrap gap-2">
+                    <input type="file" class="btn-check" id="imagens_{{ kind }}" name="imagens_{{ kind }}"
+                           multiple accept="image/jpeg,image/png,image/webp" data-max-images="{{ max_images }}"
+                           data-max-mb="{{ max_image_mb }}" data-max-mp="{{ max_megapixels }}"
+                           aria-describedby="fotos_ajuda_{{ kind }} fotos_erro_{{ kind }}">
+                    <label for="imagens_{{ kind }}" class="btn btn-sm btn-outline-primary">
+                      <i class="bi bi-camera me-1" aria-hidden="true"></i>Adicionar fotos
+                    </label>
+                    <span class="small text-muted" data-photo-count aria-live="polite"></span>
+                  </div>
+                  <p class="form-text mb-0" id="fotos_ajuda_{{ kind }}">Fotos opcionais em JPG, PNG ou WebP de até {{ max_image_mb }} MB e {{ max_megapixels }} megapixels cada. As alterações só serão aplicadas ao salvar o checklist.</p>
+                  <p class="small text-danger mb-0" role="alert" id="fotos_erro_{{ kind }}"></p>
+                {% endif %}
+                <div class="d-flex flex-wrap gap-2 mt-2" data-gallery></div>
+                <template>
+                  <div class="d-flex flex-column align-items-center gap-1">
+                    <a target="_blank" rel="noopener">
+                      <img width="120" height="90" class="rounded border object-fit-cover">
+                    </a>
+                    {% if can_save %}
+                      <label class="small"><input type="checkbox" class="form-check-input me-1" name="remover_imagens_{{ kind }}">Remover</label>
+                      <button type="button" class="btn btn-sm btn-outline-danger">Descartar</button>
+                    {% endif %}
+                  </div>
+                </template>
+              </div>
             </fieldset>
           {% endif %}
         </section>
@@ -141,6 +171,6 @@
 
 {% block scripts %}
   {% if options.veiculo or options.drone %}
-    <script src="{{ url_for('static', filename='js/agro-piloto-checklist.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='js/agro-piloto-checklist.js', v='20261222-fotos') }}" defer></script>
   {% endif %}
 {% endblock %}

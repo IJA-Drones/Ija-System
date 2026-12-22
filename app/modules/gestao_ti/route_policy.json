@@ -1091,6 +1091,9 @@
   "main.agro_checklist_semanal_detalhe": {
     "GET": "agro.checklists.consultar"
   },
+  "main.agro_checklist_semanal_imagem": {
+    "GET": "agro.checklists.consultar"
+  },
   "main.agro_checklist_semanal_editar": {
     "GET": "agro.checklists.corrigir",
     "POST": "agro.checklists.corrigir"

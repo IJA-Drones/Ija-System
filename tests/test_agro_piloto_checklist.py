@@ -5,7 +5,9 @@ from datetime import datetime, timedelta
 from io import BytesIO
 
 import pytest
+from flask import Response
 from PIL import Image, ImageDraw
+from sqlalchemy.exc import SQLAlchemyError
 
 from app import create_app
 from app.extensions import db
@@ -13,14 +15,18 @@ from app.models import (
     CentralTiPerfilConfiguracao,
     CentralTiSelecao,
     ChecklistSemanalAgro,
+    ChecklistSemanalVeiculo,
     EquipamentoAgro,
+    Equipe,
     EquipeAgro,
     PilotoAgro,
     Prefeitura,
     Usuario,
+    Veiculos,
 )
 from app.modules.agro import checklists
 from app.modules.piloto_checklists.service import CHECKLIST_DRONE_BOOL_FIELDS, CHECKLIST_VEICULO_BOOL_FIELDS
+from app.shared import file_recovery, skybox
 from config import Config
 
 
@@ -188,6 +194,7 @@ def test_configured_profile_can_consult_without_editing(app, form):
     result = client.get(URL)
     assert result.status_code == 200
     assert 'data-can-save="false"' in result.get_data(as_text=True)
+    assert 'name="imagens_veiculo"' not in result.text and 'name="imagens_drone"' not in result.text
     assert client.post(URL, data=form).status_code == 403
 
 
@@ -306,3 +313,188 @@ def test_admin_can_open_archived_mapping_drone_without_an_equipment_link(app, fo
     edit = admin.get(f"/agro/checklists/{record_id}/editar")
     assert edit.status_code == 200
     assert 'name="tanque"' not in edit.get_data(as_text=True)
+
+
+@pytest.fixture
+def skybox_files(app, monkeypatch):
+    app.extensions["file_recovery"] = False
+    files = {}
+
+    def upload(storage, remote_path, **kwargs):
+        marker = skybox.build_skybox_marker(remote_path)
+        files[marker] = storage.stream.read()
+        return marker
+
+    def stream(marker, range_header=None, **kwargs):
+        return Response(files[marker], mimetype="image/jpeg")
+
+    monkeypatch.setattr(skybox, "skybox_enabled", lambda: True)
+    monkeypatch.setattr(skybox, "upload_file_to_skybox", upload)
+    monkeypatch.setattr(skybox, "delete_skybox_file", lambda marker, **kwargs: files.pop(marker, None))
+    monkeypatch.setattr(skybox, "stream_skybox_file", stream)
+    return files
+
+
+def photo(fmt="PNG", width=12):
+    buffer = BytesIO()
+    metadata = Image.Exif()
+    metadata[270] = "Dados privados"
+    Image.new("RGB", (width, 8), "green").save(buffer, format=fmt, exif=metadata)
+    buffer.seek(0)
+    return buffer, "foto." + fmt.lower()
+
+
+def test_photos_by_equipment_survive_resubmission_and_admin_correction(app, form, skybox_files):
+    pilot, admin = logged_client(app), logged_client(app, 2)
+    page = pilot.get(URL).text
+    assert 'enctype="multipart/form-data"' in page
+    assert 'name="imagens_veiculo"' in page and 'name="imagens_drone"' in page
+    result = pilot.post(URL, data={
+        **form, "imagens_veiculo": [photo(), photo("JPEG", 14)], "imagens_drone": photo("WEBP", 16),
+    })
+    assert result.status_code == 303 and len(skybox_files) == 3
+    saved = rendered_data(pilot.get(result.location))["saved"]
+    assert "skybox://" not in json.dumps(saved)
+    with app.app_context():
+        vehicle_id = ChecklistSemanalAgro.query.filter_by(tipo="veiculo").one().id
+        for row in ChecklistSemanalAgro.query.all():
+            images = saved[str(row.equipamento_agro_id)]["images"]
+            assert {image["id"] for image in images} == {image.id for image in row.imagens}
+            assert all(image.arquivo_path in skybox_files for image in row.imagens)
+            assert all(file_recovery._referenced(db.session.connection(), [image.arquivo_path]) for image in row.imagens)
+
+    assert pilot.post(URL, data=form).status_code == 303
+    edit_url = f"/agro/checklists/{vehicle_id}/editar"
+    revision = re.search(r'name="checklist_revision" value="([^"]+)"', admin.get(edit_url).text)[1]
+    result = admin.post(edit_url, data={**form, "checklist_revision": revision, "km_leitura": "5678"})
+    assert result.status_code == 303
+    detail = admin.get(result.location).text
+    assert "skybox://" not in detail
+    updated = rendered_data(pilot.get(URL))["saved"]
+    for equipment_id, expected_widths in (("1", [12, 14]), ("2", [16])):
+        assert updated[equipment_id]["images"] == saved[equipment_id]["images"]
+        widths = []
+        for image in saved[equipment_id]["images"]:
+            url = image["url"]
+            assert url in detail
+            response = pilot.get(url)
+            assert response.status_code == 200 and response.data == admin.get(url).data
+            assert response.cache_control.private and response.cache_control.no_store
+            with Image.open(BytesIO(response.data)) as decoded:
+                assert decoded.format == "JPEG" and not decoded.getexif()
+                widths.append(decoded.width)
+        assert sorted(widths) == expected_widths
+
+
+def test_photos_are_exclusive_to_agro_even_with_matching_municipal_ids(app, form, skybox_files):
+    pilot = logged_client(app)
+    assert pilot.post(URL, data={**form, "drone_id": "", "imagens_veiculo": photo()}).status_code == 303
+    photo_url = rendered_data(pilot.get(URL))["saved"]["1"]["images"][0]["url"]
+    with app.app_context():
+        db.session.add_all([
+            Equipe(id=1, nome_equipe="Equipe municipal", prefeitura_id=1, ativa=True),
+            Usuario(id=4, login="municipal", nome_uvis="Equipe municipal", senha_hash="unused",
+                    tipo_usuario="equipe_oceano", codigo_setor="1", prefeitura_id=1),
+            Veiculos(id=1, tipo_equipamento="veiculos", status="Ativo", modelo="Teste", ano_fabricacao=2024,
+                     renomacao="ABC1D23", placa="ABC1D23", frota="PROPRIA", operacao="PMSP", km_atual=1000,
+                     equipe_id=1, prefeitura_id=1),
+            ChecklistSemanalVeiculo(id=1, equipe_id=1, veiculo_id=1, data_registro=NOW, km_leitura=1000),
+        ])
+        db.session.commit()
+    municipal = logged_client(app, 4)
+    page = municipal.get("/piloto/checklists/semanais")
+    assert page.status_code == 200 and "ABC1D23" in page.text
+    assert "imagens_veiculo" not in page.text and "imagens_drone" not in page.text
+    assert municipal.get(photo_url).status_code == 403
+    detail = logged_client(app, 2).get("/admin/checklists/semanais/equipe/1/2026-11-23")
+    assert detail.status_code == 200 and "ABC1D23" in detail.text
+    assert photo_url not in detail.text and "Fotos da inspeção" not in detail.text
+
+
+def test_photo_access_and_removal_require_the_correct_pilot_and_equipment(app, form, skybox_files, monkeypatch):
+    pilot, other = logged_client(app), logged_client(app, 3)
+    assert pilot.post(URL, data={**form, "imagens_drone": [photo(), photo()]}).status_code == 303
+    images = rendered_data(pilot.get(URL))["saved"]["2"]["images"]
+    url, ids = images[0]["url"], [str(image["id"]) for image in images]
+    with app.app_context():
+        db.session.add(Usuario(id=4, login="externo", nome_uvis="Externo", senha_hash="unused",
+                               tipo_usuario="prefeitura_admin", prefeitura_id=2, trabalha_agro=True))
+        db.session.commit()
+    assert app.test_client().get(url).status_code == 302
+    assert other.get(url).status_code == 404
+    assert logged_client(app, 4).get(url).status_code == 404
+    with monkeypatch.context() as patch:
+        patch.setattr(checklists, "agora_brasilia_naive", lambda: NOW + timedelta(days=7))
+        assert pilot.get(url).status_code == 404
+        assert logged_client(app, 2).get(url).status_code == 200
+    assert other.post(URL, data={**form, "remover_imagens_drone": ids}).status_code == 422
+    assert pilot.post(URL, data={**form, "remover_imagens_veiculo": ids}).status_code == 422
+    assert len(skybox_files) == 2
+    assert pilot.post(URL, data={**form, "remover_imagens_drone": ids}).status_code == 303
+    assert not skybox_files and pilot.get(url).status_code == 404
+    assert rendered_data(pilot.get(URL))["saved"]["2"]["images"] == []
+
+
+def test_invalid_photos_and_missing_equipment_reject_the_whole_submission(app, form, skybox_files):
+    pilot = logged_client(app)
+    oversized = photo()[0].getvalue() + bytes(10 * 1024 * 1024)
+    animated = BytesIO()
+    Image.new("RGB", (8, 8)).save(animated, "PNG", save_all=True, append_images=[Image.new("RGB", (8, 8), "red")])
+    animated.seek(0)
+    too_many_pixels = BytesIO()
+    Image.new("1", (5001, 5000)).save(too_many_pixels, "PNG")
+    too_many_pixels.seek(0)
+    for invalid in (
+        {"imagens_drone": (BytesIO(b"not a photo"), "foto.jpg")},
+        {"imagens_drone": (BytesIO(oversized), "foto.png")},
+        {"imagens_drone": (animated, "foto.png")},
+        {"imagens_drone": (too_many_pixels, "foto.png")},
+        {"imagens_drone": photo(), "drone_id": ""},
+    ):
+        result = pilot.post(URL, data={**form, "imagens_veiculo": photo(), **invalid})
+        assert result.status_code == 422 and not skybox_files
+    with app.app_context():
+        assert ChecklistSemanalAgro.query.count() == 0
+
+
+def test_photo_limit_includes_already_saved_images(app, form, skybox_files):
+    pilot = logged_client(app)
+    assert pilot.post(URL, data={**form, "imagens_drone": [photo() for _ in range(6)]}).status_code == 303
+    assert pilot.post(URL, data={**form, "imagens_drone": photo()}).status_code == 422
+    assert len(skybox_files) == 6
+    first = rendered_data(pilot.get(URL))["saved"]["2"]["images"][0]
+    result = pilot.post(URL, data={**form, "remover_imagens_drone": str(first["id"]), "imagens_drone": photo()})
+    assert result.status_code == 303 and len(skybox_files) == 6
+    assert pilot.get(first["url"]).status_code == 404
+
+
+@pytest.mark.parametrize("failure", ["disabled", "second_upload", "commit"])
+def test_photo_failures_roll_back_both_checklists_and_preserve_previous_files(app, form, skybox_files, monkeypatch, failure):
+    pilot = logged_client(app)
+    assert pilot.post(URL, data={**form, "imagens_drone": photo()}).status_code == 303
+    previous = skybox_files.copy()
+    saved = rendered_data(pilot.get(URL))["saved"]
+    upload = skybox.upload_file_to_skybox
+
+    def fail_second_upload(*args, **kwargs):
+        if len(skybox_files) > len(previous):
+            raise skybox.SkyboxError("Falha no envio")
+        return upload(*args, **kwargs)
+
+    def fail_commit():
+        raise SQLAlchemyError("Falha ao gravar")
+
+    with monkeypatch.context() as patch:
+        if failure == "disabled":
+            patch.setattr(skybox, "skybox_enabled", lambda: False)
+        elif failure == "second_upload":
+            patch.setattr(skybox, "upload_file_to_skybox", fail_second_upload)
+        else:
+            patch.setattr(db.session, "commit", fail_commit)
+        result = pilot.post(URL, data={
+            **form, "km_leitura": "5000", "num_baterias": "7", "imagens_veiculo": photo(), "imagens_drone": photo(),
+            "remover_imagens_drone": str(saved["2"]["images"][0]["id"]),
+        })
+    assert result.status_code == 503
+    assert skybox_files == previous
+    assert rendered_data(pilot.get(URL))["saved"] == saved

@@ -5,15 +5,20 @@ from decimal import Decimal, InvalidOperation
 from io import BytesIO
 from unicodedata import normalize
 
-from flask import abort, flash, redirect, render_template, request, url_for
+from flask import abort, current_app, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 from PIL import Image
+from requests import RequestException
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import selectinload
+from werkzeug.wsgi import get_input_stream
 
 from app.extensions import db
 from app.models import ChecklistSemanalAgro, EquipamentoAgro
 from app.modules.agenda_notificacoes import agora_brasilia_naive
+from app.modules.agro import checklist_images
 from app.modules.agro.routes import _equipamento_agro_pode_ser_drone
 from app.modules.gestao_ti.permissions import can_access_endpoint, route_access
 from app.modules.piloto_checklists.service import (
@@ -23,6 +28,8 @@ from app.modules.piloto_checklists.service import (
     CHECKLIST_VEICULO_TEXT_GROUPS,
 )
 from app.shared.access import get_user_prefeitura_id
+from app.shared.file_recovery import FileRecoveryError
+from app.shared.skybox import SkyboxError
 
 
 ENDPOINT = "main.agro_piloto_checklist_semanal"
@@ -141,7 +148,27 @@ def validate_inspection(kind, form, errors, *, has_tank=False):
     return answers
 
 
+def pilot_context():
+    piloto = current_user.piloto_agro
+    if current_user.tipo_usuario != "piloto_agro" or not piloto or not piloto.ativo or not route_access(current_user, True):
+        abort(403)
+    now = agora_brasilia_naive()
+    week = now.date() - timedelta(days=now.weekday())
+    return piloto, _team_equipment(current_user, piloto.equipe), now, week
+
+
+def pilot_records(piloto, options, week):
+    ids = [int(equipment_id) for choices in options.values() for equipment_id in choices]
+    if not ids:
+        return ChecklistSemanalAgro.query.filter(db.false())
+    return ChecklistSemanalAgro.query.filter_by(
+        piloto_agro_id=piloto.id, equipe_agro_id=piloto.equipe.id, semana_inicio=week,
+        prefeitura_id=piloto.equipe.prefeitura_id,
+    ).filter(ChecklistSemanalAgro.equipamento_agro_id.in_(ids))
+
+
 def _save_records(piloto, equipe, week, now, records, name, signature):
+    changes = checklist_images.prepare_changes(request.files, request.form, {kind for kind, _, _ in records})
     insert = postgresql_insert if db.session.get_bind().dialect.name == "postgresql" else sqlite_insert
     statement = insert(ChecklistSemanalAgro).values([
         {
@@ -152,29 +179,36 @@ def _save_records(piloto, equipe, week, now, records, name, signature):
         }
         for kind, item, answers in records
     ])
-    db.session.execute(statement.on_conflict_do_update(
+    upsert = statement.on_conflict_do_update(
         index_elements=("piloto_agro_id", "equipe_agro_id", "semana_inicio", "equipamento_agro_id"),
+        where=ChecklistSemanalAgro.prefeitura_id.is_not_distinct_from(statement.excluded.prefeitura_id),
         set_={key: statement.excluded[key] for key in (
-            "prefeitura_id", "data_registro", "tipo", "equipamento_identificacao", "equipamento_modelo",
+            "data_registro", "tipo", "equipamento_identificacao", "equipamento_modelo",
             "nome_responsavel", "assinatura_piloto", "respostas",
         )},
-    ))
-    db.session.commit()
+    ).returning(ChecklistSemanalAgro.tipo, ChecklistSemanalAgro.id)
+    checklist_ids = dict(db.session.execute(upsert).all())
+    if len(checklist_ids) != len(records):
+        abort(409, description="O vínculo do equipamento mudou. Atualize o checklist.")
+    checklist_images.commit_with_images(checklist_ids, week, changes)
 
 
 def register_routes(bp):
+    @bp.url_value_preprocessor
+    def limit_agro_checklist_upload(endpoint, values):
+        # Bound both inspections before the global CSRF hook parses the multipart form.
+        if endpoint == ENDPOINT and request.method == "POST":
+            limit = 2 * checklist_images.MAX_IMAGES * checklist_images.MAX_IMAGE_BYTES + 1024 * 1024
+            if request.max_content_length is not None:
+                limit = min(limit, request.max_content_length)
+            request.stream = get_input_stream(request.environ, max_content_length=limit)
+
     @bp.route("/agro/piloto/checklists/semanais", methods=["GET", "POST"])
     @login_required
     def agro_piloto_checklist_semanal():
-        piloto = current_user.piloto_agro
-        if current_user.tipo_usuario != "piloto_agro" or not piloto or not piloto.ativo or not route_access(current_user, True):
-            abort(403)
-
-        equipe = piloto.equipe
-        options = _team_equipment(current_user, equipe)
-        now = agora_brasilia_naive()
-        week = now.date() - timedelta(days=now.weekday())
+        piloto, options, now, week = pilot_context()
         errors = []
+        error_status = 422
         draft = None
         can_save = can_access_endpoint(current_user, ENDPOINT, "POST")
         name = piloto.nome
@@ -211,9 +245,21 @@ def register_routes(bp):
             if not records:
                 errors.append("Selecione pelo menos um veículo ou um drone.")
             if not errors:
-                _save_records(piloto, equipe, week, now, records, name, signature)
-                flash("Checklist semanal salvo com sucesso.", "success")
-                return redirect(url_for(ENDPOINT, **{f"{kind}_id": draft[kind]["id"] for kind in options}), code=303)
+                try:
+                    _save_records(piloto, piloto.equipe, week, now, records, name, signature)
+                except checklist_images.ChecklistImageError as exc:
+                    db.session.rollback()
+                    errors.append(str(exc))
+                except (SkyboxError, RequestException, FileRecoveryError, SQLAlchemyError) as exc:
+                    db.session.rollback()
+                    current_app.logger.warning("Falha ao salvar checklist Agro (%s).", type(exc).__name__)
+                    error_status = 503
+                    errors.append("Não foi possível salvar o checklist. Tente novamente em instantes.")
+                else:
+                    flash("Checklist semanal salvo com sucesso.", "success")
+                    return redirect(url_for(ENDPOINT, **{f"{kind}_id": draft[kind]["id"] for kind in options}), code=303)
+            if any(request.files.values()) or any(form.getlist(f"remover_imagens_{kind}") for kind in options):
+                errors.append("Selecione novamente as imagens que deseja adicionar ou remover.")
 
         selected = {}
         for kind, choices in options.items():
@@ -224,22 +270,19 @@ def register_routes(bp):
                 selected_id = request.args.get(f"{kind}_id", default)
                 selected[kind] = selected_id if selected_id in choices else ""
 
-        saved = {}
-        ids = [int(equipment_id) for choices in options.values() for equipment_id in choices]
-        if ids:
-            saved = {
-                str(row.equipamento_agro_id): {
-                    "fields": row.respostas, "savedAt": row.data_registro.strftime("%d/%m/%Y às %H:%M"),
-                    "responsible": row.nome_responsavel,
-                }
-                for row in ChecklistSemanalAgro.query.filter_by(
-                    piloto_agro_id=piloto.id, equipe_agro_id=equipe.id, semana_inicio=week,
-                ).filter(ChecklistSemanalAgro.equipamento_agro_id.in_(ids))
+        saved = {
+            str(row.equipamento_agro_id): {
+                "fields": row.respostas, "savedAt": row.data_registro.strftime("%d/%m/%Y às %H:%M"),
+                "responsible": row.nome_responsavel, "images": checklist_images.image_links(row),
             }
+            for row in pilot_records(piloto, options, week).options(selectinload(ChecklistSemanalAgro.imagens))
+        }
 
         return render_template(
             "piloto_agro_checklist_semanal.html", options=options, selected=selected, saved=saved, draft=draft,
             groups=GROUPS, titles=GROUP_TITLES, labels=ITEM_LABELS, has_tank=_has_tank,
             errors=errors, can_save=can_save, name=name, signature=signature,
+            max_images=checklist_images.MAX_IMAGES, max_image_mb=checklist_images.MAX_IMAGE_MB,
+            max_megapixels=checklist_images.MAX_MEGAPIXELS,
             week=week, week_end=week + timedelta(days=6), max_observation=MAX_OBSERVACAO,
-        ), 422 if errors else 200
+        ), error_status if errors else 200

@@ -4,12 +4,16 @@ from datetime import date, datetime, time
 
 from flask import abort, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
-from sqlalchemy.orm import defer
+from sqlalchemy.orm import defer, selectinload
 
 from app.extensions import db
-from app.models import ChecklistSemanalAgro, EquipamentoAgro, EquipeAgro, PilotoAgro
+from app.models import ChecklistSemanalAgro, ChecklistSemanalAgroImagem, EquipamentoAgro, EquipeAgro, PilotoAgro
 from app.modules.admin_checklists.service import build_admin_checklists_totals, group_admin_checklists_by_week
-from app.modules.agro.checklists import GROUPS, GROUP_TITLES, ITEM_LABELS, MAX_OBSERVACAO, SIGNATURE_PREFIX, validate_inspection
+from app.modules.agro.checklist_images import image_links, serve_image
+from app.modules.agro.checklists import (
+    GROUPS, GROUP_TITLES, ITEM_LABELS, MAX_OBSERVACAO, SIGNATURE_PREFIX,
+    pilot_context, pilot_records, validate_inspection,
+)
 from app.modules.agro.service import can_access_agro_panel, can_edit_agro_panel
 from app.modules.auditoria.recorder import mark_outcome
 from app.modules.gestao_ti.permissions import can_access_endpoint, route_access
@@ -66,7 +70,7 @@ def _labels(checklist):
     return bool_labels, text_labels
 
 
-def _record(checklist, pilot_name, team_name, serial, *, show_signature=False):
+def _record(checklist, pilot_name, team_name, serial, *, show_details=False):
     answers = checklist.respostas
     bool_labels, text_labels = _labels(checklist)
     items = [{"label": label, "ok": answers.get(field) is True} for field, label in bool_labels]
@@ -96,7 +100,7 @@ def _record(checklist, pilot_name, team_name, serial, *, show_signature=False):
         meta.extend([("Série", serial or "-"), ("Baterias", answers.get("num_baterias", "-")),
                      ("Baterias WB", answers.get("num_baterias_wb", "-"))])
 
-    signature = checklist.assinatura_piloto if show_signature else ""
+    signature = checklist.assinatura_piloto if show_details else ""
     return {
         "id": checklist.id, "tipo": checklist.tipo, "tipo_label": "Veículo" if vehicle else "Drone",
         "data_registro": checklist.data_registro, "semana_inicio": checklist.semana_inicio,
@@ -107,6 +111,7 @@ def _record(checklist, pilot_name, team_name, serial, *, show_signature=False):
         "falhas": failures, "itens_ok": len(items) - failures, "itens_total": len(items),
         "observacoes_total": len(notes), "meta": [{"label": label, "value": value} for label, value in meta],
         "detalhes_itens": items, "observacoes": notes,
+        "imagens": image_links(checklist) if show_details else [],
         "assinatura": signature if signature and signature.startswith(SIGNATURE_PREFIX) else "",
     }
 
@@ -161,7 +166,8 @@ def register_routes(bp):
         else:
             query = query.filter_by(id=anchor.id)
 
-        records = [_record(*row, show_signature=True)
+        query = query.options(selectinload(record.imagens))
+        records = [_record(*row, show_details=True)
                    for row in _with_labels(query).order_by(record.data_registro.desc(), record.id.desc())]
         if not records:
             abort(404)
@@ -172,7 +178,24 @@ def register_routes(bp):
             item["pode_corrigir"] = can_correct
         totals = {"veiculo": len(group["veiculos"]), "drone": len(group["drones"]), "pendencias": group["falhas"],
                   "itens_ok": group["itens_ok"], "itens_total": group["itens_total"]}
-        return render_template("admin_checklist_semanal_detalhe.html", **group, totais=totals, lista_url=url_for(LIST_ENDPOINT))
+        return render_template(
+            "admin_checklist_semanal_detalhe.html", **group, totais=totals,
+            lista_url=url_for(LIST_ENDPOINT), checklist_agro=True,
+        )
+
+    @bp.get("/agro/checklists/semanais/<int:checklist_id>/imagens/<int:imagem_id>")
+    @login_required
+    def agro_checklist_semanal_imagem(checklist_id, imagem_id):
+        if normalize_role(current_user.tipo_usuario) == "piloto_agro":
+            piloto, options, _, week = pilot_context()
+            query = pilot_records(piloto, options, week)
+        else:
+            _require_admin()
+            query = _scope()
+        image = query.filter_by(id=checklist_id).join(ChecklistSemanalAgro.imagens).filter(
+            ChecklistSemanalAgroImagem.id == imagem_id,
+        ).with_entities(ChecklistSemanalAgroImagem).first_or_404()
+        return serve_image(image.arquivo_path)
 
     @bp.route("/agro/checklists/<int:checklist_id>/editar", methods=["GET", "POST"])
     @login_required
