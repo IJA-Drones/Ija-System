@@ -258,6 +258,9 @@
     const progresso = document.querySelector('[data-sup-progresso]');
     const aviso = document.querySelector('[data-sup-aviso-quadro]');
     const sprints = document.querySelector('[data-sup-sprints]');
+    const criterios = document.querySelector('.sup-quadro-criterios');
+    const filtroSprint = sprints?.querySelector('[data-sup-filtro-sprint]');
+    if (filtroSprint) criterios.prepend(filtroSprint);
     const atalhos = document.querySelector('[data-sup-pendencias]');
     const contadores = atalhos?.querySelectorAll('[data-sup-contagem-pendencia]') ?? [];
     const dialogApagar = document.querySelector('[data-sup-dialog-apagar]');
@@ -292,8 +295,23 @@
       quadro.replaceChildren();
       progresso.replaceChildren();
       sprints?.replaceChildren();
+      filtroSprint?.remove();
+      document.querySelector('.sup-quadro-resumo-filtros')?.remove();
       if (atalhos) atalhos.hidden = true;
       window.location.replace(quadro.dataset.pagina);
+    }
+
+    // O calendário chega junto com as sprints. Mantenha o foco e a seleção ainda não aplicada.
+    function atualizarFiltroSprint() {
+      const campo = sprints.querySelector('[data-sup-filtro-sprint]');
+      if (!campo || !filtroSprint) return;
+      campo.remove();
+      const seletor = filtroSprint.querySelector('select');
+      const opcoes = campo.querySelector('select');
+      if (seletor.innerHTML === opcoes.innerHTML) return;
+      const valor = seletor.value;
+      seletor.replaceChildren(...opcoes.childNodes);
+      if (Array.from(seletor.options).some(opcao => opcao.value === valor)) seletor.value = valor;
     }
 
     function aplicar(dados) {
@@ -308,6 +326,7 @@
       if (sprints && typeof dados.sprints === 'string' && dados.sprints !== conteudoSprints) {
         const atalho = sprints.contains(foco) ? foco.id : null;
         sprints.innerHTML = dados.sprints;
+        atualizarFiltroSprint();
         conteudoSprints = dados.sprints;
         if (atalho) document.getElementById(atalho)?.focus({preventScroll: true});
       }
