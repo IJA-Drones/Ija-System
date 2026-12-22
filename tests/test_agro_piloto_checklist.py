@@ -31,6 +31,7 @@ from config import Config
 
 
 URL = "/agro/piloto/checklists/semanais"
+HISTORY_URL = "/agro/piloto/checklists/historico"
 NOW = datetime(2026, 11, 24, 9)
 
 
@@ -184,7 +185,7 @@ def test_mapping_drone_ignores_tank_and_unauthenticated_post_is_refused(app, for
     assert logged_client(app).post(URL, data={**form, "_csrf_token": ""}).status_code == 403
 
 
-def test_configured_profile_can_consult_without_editing(app, form):
+def test_configured_profile_can_consult_without_editing(app, form, admin_records):
     with app.app_context():
         db.session.add(CentralTiPerfilConfiguracao(perfil_codigo="piloto_agro", versao=2))
         for code in ("area:agro", "agro.checklists.consultar"):
@@ -196,6 +197,11 @@ def test_configured_profile_can_consult_without_editing(app, form):
     assert 'data-can-save="false"' in result.get_data(as_text=True)
     assert 'name="imagens_veiculo"' not in result.text and 'name="imagens_drone"' not in result.text
     assert client.post(URL, data=form).status_code == 403
+    edit_url = f"/agro/piloto/checklists/{admin_records['veiculo']}/editar"
+    history = client.get(HISTORY_URL)
+    assert history.status_code == 200 and "PLACA-TESTE" in history.text and edit_url not in history.text
+    assert client.get(edit_url).status_code == 403
+    assert client.post(edit_url, data=form).status_code == 403
 
 
 ADMIN_URL = "/agro/checklists/semanais"
@@ -242,9 +248,7 @@ def test_admin_correction_preserves_original_signature_date_and_author(app, form
     admin = logged_client(app, 2)
     vehicle_id = admin_records["veiculo"]
     edit_url = f"/agro/checklists/{vehicle_id}/editar"
-    edit = admin.get(edit_url)
-    assert edit.status_code == 200
-    revision = re.search(r'name="checklist_revision" value="([^\"]+)"', edit.get_data(as_text=True))[1]
+    revision = edit_revision(admin, edit_url, "veiculo")
     corrected = {**form, "checklist_revision": revision, "km_leitura": "1300.25", "assinatura_piloto": "ignored",
                  "nome_responsavel": "Outro nome", "condicao_embreagem_freios": "Ignorada sem defeito"}
     invalid = admin.post(edit_url, data={**corrected, "km_leitura": "-1"})
@@ -344,6 +348,97 @@ def photo(fmt="PNG", width=12):
     return buffer, "foto." + fmt.lower()
 
 
+def edit_revision(client, url, kind):
+    page = client.get(url)
+    assert page.status_code == 200
+    assert 'enctype="multipart/form-data"' in page.text and f'name="imagens_{kind}"' in page.text
+    return re.search(r'name="checklist_revision" value="([^"]+)"', page.text)[1]
+
+
+def test_pilot_edits_own_previous_week_without_changing_current_record(app, form, admin_records, skybox_files, monkeypatch):
+    pilot, other = logged_client(app), logged_client(app, 3)
+    vehicle_id = admin_records["veiculo"]
+    edit_url = f"/agro/piloto/checklists/{vehicle_id}/editar"
+    monkeypatch.setattr(checklists, "agora_brasilia_naive", lambda: NOW + timedelta(days=7))
+    history = pilot.get(HISTORY_URL)
+    assert history.status_code == 200 and edit_url in history.text and "PLACA-TESTE" in history.text
+    assert "PLACA-TESTE" not in other.get(HISTORY_URL).text
+    assert other.get(edit_url).status_code == 404
+    assert pilot.get(f"/agro/checklists/{vehicle_id}/editar").status_code == 403
+    assert pilot.post(URL, data=form).status_code == 303
+    current = rendered_data(pilot.get(URL))["saved"]
+    data = {**form, "checklist_revision": edit_revision(pilot, edit_url, "veiculo"),
+            "km_leitura": "1350", "assinatura_piloto": "ignored", "nome_responsavel": "Outro nome"}
+    assert other.post(edit_url, data={**data, "imagens_veiculo": photo()}).status_code == 404
+    assert pilot.post(edit_url, data={**data, "imagens_veiculo": photo()}).status_code == 303
+    assert len(skybox_files) == 1 and rendered_data(pilot.get(URL))["saved"] == current
+    with app.app_context():
+        row = db.session.get(ChecklistSemanalAgro, vehicle_id)
+        assert row.respostas["km_leitura"] == 1350 and row.data_registro == NOW
+        assert row.nome_responsavel == form["nome_responsavel"] and row.assinatura_piloto == form["assinatura_piloto"]
+        assert row.imagens[0].arquivo_path in skybox_files
+        photo_url = f"{ADMIN_URL}/{vehicle_id}/imagens/{row.imagens[0].id}"
+    assert pilot.get(photo_url).status_code == 200 and other.get(photo_url).status_code == 404
+    with app.app_context():
+        db.session.get(ChecklistSemanalAgro, vehicle_id).prefeitura_id = 2
+        db.session.commit()
+    assert pilot.get(edit_url).status_code == 404 and pilot.get(photo_url).status_code == 404
+    with app.app_context():
+        db.session.get(ChecklistSemanalAgro, vehicle_id).prefeitura_id = 1
+        db.session.get(PilotoAgro, 1).equipe_agro_id = 2
+        db.session.commit()
+    assert pilot.get(edit_url).status_code == 404 and pilot.get(photo_url).status_code == 404
+    assert "PLACA-TESTE" not in pilot.get(HISTORY_URL).text
+
+
+@pytest.mark.parametrize("role", ["diretor", "dev"])
+def test_agro_management_can_add_and_replace_photos_with_revision_control(app, form, admin_records, skybox_files, role):
+    with app.app_context():
+        db.session.add(Usuario(id=4, login=role, nome_uvis=role, senha_hash="unused", tipo_usuario=role,
+                               prefeitura_id=1, trabalha_agro=True))
+        db.session.commit()
+    client = logged_client(app, 4)
+    edit_url = f"/agro/checklists/{admin_records['drone']}/editar"
+    data = {**form, "checklist_revision": edit_revision(client, edit_url, "drone")}
+    result = client.post(edit_url, data={**data, "imagens_drone": photo()})
+    assert result.status_code == 303 and len(skybox_files) == 1
+    first = rendered_data(logged_client(app).get(URL))["saved"]["2"]["images"][0]
+    assert first["url"] in client.get(edit_url).text
+    assert client.post(edit_url, data={**data, "imagens_drone": photo()}).status_code == 409
+    data.update(checklist_revision=edit_revision(client, edit_url, "drone"), remover_imagens_drone=str(first["id"]),
+                imagens_drone=photo("JPEG"), num_baterias="4")
+    assert client.post(edit_url, data=data).status_code == 303
+    assert client.get(first["url"]).status_code == 404 and len(skybox_files) == 1
+    with app.app_context():
+        drone = db.session.get(ChecklistSemanalAgro, admin_records["drone"])
+        assert drone.respostas["num_baterias"] == 4 and drone.imagens[0].arquivo_path in skybox_files
+        assert drone.assinatura_piloto == form["assinatura_piloto"] and drone.data_registro == NOW
+
+
+@pytest.mark.parametrize("user_id, prefix", [(1, "/agro/piloto"), (2, "/agro")])
+def test_edit_rejects_invalid_images_and_rolls_back_on_upload_failure(app, form, skybox_files, monkeypatch, user_id, prefix):
+    pilot, editor = logged_client(app), logged_client(app, user_id)
+    assert pilot.post(URL, data={**form, "imagens_veiculo": photo(), "imagens_drone": photo()}).status_code == 303
+    saved = rendered_data(pilot.get(URL))["saved"]
+    previous = skybox_files.copy()
+    with app.app_context():
+        vehicle_id = ChecklistSemanalAgro.query.filter_by(tipo="veiculo").one().id
+    url = f"{prefix}/checklists/{vehicle_id}/editar"
+    data = {**form, "checklist_revision": edit_revision(editor, url, "veiculo"), "km_leitura": "9000"}
+    assert editor.post(url, data={**data, "imagens_veiculo": (BytesIO(b"invalid"), "foto.jpg")}).status_code == 400
+    foreign_id = str(saved["2"]["images"][0]["id"])
+    assert editor.post(url, data={**data, "remover_imagens_veiculo": foreign_id}).status_code == 400
+
+    def fail_upload(*args, **kwargs):
+        raise skybox.SkyboxError("Falha no envio")
+
+    monkeypatch.setattr(skybox, "upload_file_to_skybox", fail_upload)
+    result = editor.post(url, data={**data, "remover_imagens_veiculo": str(saved["1"]["images"][0]["id"]),
+                                    "imagens_veiculo": photo()})
+    assert result.status_code == 503 and skybox_files == previous
+    assert rendered_data(pilot.get(URL))["saved"] == saved
+
+
 def test_photos_by_equipment_survive_resubmission_and_admin_correction(app, form, skybox_files):
     pilot, admin = logged_client(app), logged_client(app, 2)
     page = pilot.get(URL).text
@@ -365,7 +460,7 @@ def test_photos_by_equipment_survive_resubmission_and_admin_correction(app, form
 
     assert pilot.post(URL, data=form).status_code == 303
     edit_url = f"/agro/checklists/{vehicle_id}/editar"
-    revision = re.search(r'name="checklist_revision" value="([^"]+)"', admin.get(edit_url).text)[1]
+    revision = edit_revision(admin, edit_url, "veiculo")
     result = admin.post(edit_url, data={**form, "checklist_revision": revision, "km_leitura": "5678"})
     assert result.status_code == 303
     detail = admin.get(result.location).text
@@ -425,7 +520,7 @@ def test_photo_access_and_removal_require_the_correct_pilot_and_equipment(app, f
     assert logged_client(app, 4).get(url).status_code == 404
     with monkeypatch.context() as patch:
         patch.setattr(checklists, "agora_brasilia_naive", lambda: NOW + timedelta(days=7))
-        assert pilot.get(url).status_code == 404
+        assert pilot.get(url).status_code == 200
         assert logged_client(app, 2).get(url).status_code == 200
     assert other.post(URL, data={**form, "remover_imagens_drone": ids}).status_code == 422
     assert pilot.post(URL, data={**form, "remover_imagens_veiculo": ids}).status_code == 422

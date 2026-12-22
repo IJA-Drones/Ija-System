@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Meus checklists | IJA Agro{% endblock %}
+
+{% block content %}
+<div class="container py-4">
+  <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-4">
+    <h2 class="mb-0"><i class="bi bi-clock-history me-2 text-primary" aria-hidden="true"></i>Meus checklists</h2>
+    <a class="btn btn-outline-primary" href="{{ url_for('main.agro_piloto_checklist_semanal') }}">
+      <i class="bi bi-calendar-week me-1" aria-hidden="true"></i>Checklist desta semana
+    </a>
+  </div>
+  {% for row in page.items %}
+    {% if loop.changed(row.semana_inicio) %}
+      <h3 class="h6 fw-bold text-muted mt-4 mb-2">Semana de {{ row.semana_inicio.strftime('%d/%m/%Y') }}</h3>
+    {% endif %}
+    <article class="card border-0 shadow-sm rounded-4 mb-2">
+      <div class="card-body d-flex flex-wrap gap-3 align-items-center">
+        <div class="me-auto">
+          <h4 class="h6 fw-bold mb-1">
+            <i class="bi {{ 'bi-car-front' if row.tipo == 'veiculo' else 'bi-airplane-engines' }} text-primary me-1" aria-hidden="true"></i>
+            {{ 'Veículo' if row.tipo == 'veiculo' else 'Drone' }} · {{ row.equipamento_identificacao }}
+          </h4>
+          <div class="small text-muted">{{ row.equipamento_modelo }} · {{ row.data_registro.strftime('%d/%m/%Y às %H:%M') }}</div>
+        </div>
+        {% if row.imagens %}
+          <div class="d-flex gap-2 flex-wrap">
+            {% for image in image_links(row) %}
+              <a href="{{ image.url }}" target="_blank" rel="noopener">
+                <img class="rounded border object-fit-cover" width="60" height="48" loading="lazy" src="{{ image.url }}"
+                     alt="Abrir foto {{ loop.index }} de {{ row.equipamento_identificacao }}">
+              </a>
+            {% endfor %}
+          </div>
+        {% endif %}
+        {% if can_edit %}
+          <a class="btn btn-primary btn-sm" href="{{ url_for('main.agro_piloto_checklist_semanal_editar', checklist_id=row.id) }}">
+            <i class="bi bi-pencil me-1" aria-hidden="true"></i>Editar e anexar fotos
+          </a>
+        {% endif %}
+      </div>
+    </article>
+  {% else %}
+    <p class="alert alert-info">Nenhum checklist encontrado para sua equipe.</p>
+  {% endfor %}
+  {% if page.pages > 1 %}
+    <nav class="d-flex align-items-center justify-content-between mt-4" aria-label="Páginas de checklists">
+      {% if page.has_prev %}<a href="{{ url_for(request.endpoint, page=page.prev_num) }}">Anterior</a>{% endif %}
+      <span class="text-muted">Página {{ page.page }} de {{ page.pages }}</span>
+      {% if page.has_next %}<a href="{{ url_for(request.endpoint, page=page.next_num) }}">Próxima</a>{% endif %}
+    </nav>
+  {% endif %}
+</div>
+{% endblock %}

@@ -13,9 +13,14 @@
       <h2 class="m-0"><i class="bi bi-ui-checks-grid text-primary me-2" aria-hidden="true"></i>Checklist semanal</h2>
       <p class="text-muted mb-0">{{ week.strftime('%d/%m/%Y') }} a {{ week_end.strftime('%d/%m/%Y') }}</p>
     </div>
-    <a href="{{ url_for('main.agro_piloto_dashboard') }}" class="btn btn-outline-secondary">
-      <i class="bi bi-arrow-left me-1" aria-hidden="true"></i> Painel do piloto
-    </a>
+    <div class="d-flex flex-wrap gap-2">
+      <a href="{{ url_for('main.agro_piloto_checklists_historico') }}" class="btn btn-outline-primary">
+        <i class="bi bi-clock-history me-1" aria-hidden="true"></i> Meus checklists
+      </a>
+      <a href="{{ url_for('main.agro_piloto_dashboard') }}" class="btn btn-outline-secondary">
+        <i class="bi bi-arrow-left me-1" aria-hidden="true"></i> Painel do piloto
+      </a>
+    </div>
   </div>
 
   {% if errors %}
@@ -103,35 +108,7 @@
                 <textarea class="form-control" id="observacoes_equipamento" name="observacoes_equipamento" maxlength="{{ max_observation }}" rows="3"></textarea>
               {% endif %}
 
-              <div data-checklist-images>
-                <h4 class="topic-divider"><i class="bi bi-images" aria-hidden="true"></i>Fotos do {{ 'veículo' if kind == 'veiculo' else 'drone' }}</h4>
-                {% if can_save %}
-                  <div class="d-flex align-items-center flex-wrap gap-2">
-                    <input type="file" class="btn-check" id="imagens_{{ kind }}" name="imagens_{{ kind }}"
-                           multiple accept="image/jpeg,image/png,image/webp" data-max-images="{{ max_images }}"
-                           data-max-mb="{{ max_image_mb }}" data-max-mp="{{ max_megapixels }}"
-                           aria-describedby="fotos_ajuda_{{ kind }} fotos_erro_{{ kind }}">
-                    <label for="imagens_{{ kind }}" class="btn btn-sm btn-outline-primary">
-                      <i class="bi bi-camera me-1" aria-hidden="true"></i>Adicionar fotos
-                    </label>
-                    <span class="small text-muted" data-photo-count aria-live="polite"></span>
-                  </div>
-                  <p class="form-text mb-0" id="fotos_ajuda_{{ kind }}">Fotos opcionais em JPG, PNG ou WebP de até {{ max_image_mb }} MB e {{ max_megapixels }} megapixels cada. As alterações só serão aplicadas ao salvar o checklist.</p>
-                  <p class="small text-danger mb-0" role="alert" id="fotos_erro_{{ kind }}"></p>
-                {% endif %}
-                <div class="d-flex flex-wrap gap-2 mt-2" data-gallery></div>
-                <template>
-                  <div class="d-flex flex-column align-items-center gap-1">
-                    <a target="_blank" rel="noopener">
-                      <img width="120" height="90" class="rounded border object-fit-cover">
-                    </a>
-                    {% if can_save %}
-                      <label class="small"><input type="checkbox" class="form-check-input me-1" name="remover_imagens_{{ kind }}">Remover</label>
-                      <button type="button" class="btn btn-sm btn-outline-danger">Descartar</button>
-                    {% endif %}
-                  </div>
-                </template>
-              </div>
+              {% include "agro/_checklist_imagens.html" %}
             </fieldset>
           {% endif %}
         </section>
@@ -171,6 +148,6 @@
 
 {% block scripts %}
   {% if options.veiculo or options.drone %}
-    <script src="{{ url_for('static', filename='js/agro-piloto-checklist.js', v='20261222-fotos') }}" defer></script>
+    <script type="module" src="{{ url_for('static', filename='js/agro-piloto-checklist.js', v='20261222-historico') }}"></script>
   {% endif %}
 {% endblock %}

@@ -63,7 +63,7 @@
                 {% if registro.pode_corrigir is not defined or registro.pode_corrigir %}
                 <a class="btn btn-sm btn-outline-secondary rounded-pill px-3"
                    href="{{ edit_url }}" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(edit_url, 'GET') if central_ti_url_allowed is defined else true) else 'false' }}">
-                  <i class="bi bi-pencil me-1"></i> Corrigir
+                  <i class="bi bi-pencil me-1"></i> {{ 'Editar e anexar fotos' if checklist_agro|default(false) else 'Corrigir' }}
                 </a>
                 {% endif %}
               </td>

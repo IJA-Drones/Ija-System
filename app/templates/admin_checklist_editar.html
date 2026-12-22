@@ -21,7 +21,8 @@
       <ul class="mb-0">{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul>
     </div>
   {% endif %}
-  <form method="post" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(request.full_path, 'POST') if central_ti_url_allowed is defined else true) else 'false' }}">
+  <form method="post"{% if checklist_agro %} enctype="multipart/form-data"{% endif %}
+        data-ti-allowed="{{ 'true' if (central_ti_url_allowed(request.full_path, 'POST') if central_ti_url_allowed is defined else true) else 'false' }}">
     {% if csrf_token is defined %}<input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">{% endif %}
     {% if checklist_revision %}<input type="hidden" name="checklist_revision" value="{{ checklist_revision }}">{% endif %}
     <div class="card border-0 shadow-sm rounded-4 mb-4">
@@ -79,10 +80,25 @@
         </div>
       </div>
     </div>
+    {% if checklist_agro %}
+    <div class="card border-0 shadow-sm rounded-4 mb-4">
+      <div class="card-body">
+        {% with kind=registro.tipo, saved_images=registro.imagens %}
+          {% include "agro/_checklist_imagens.html" %}
+        {% endwith %}
+      </div>
+    </div>
+    {% endif %}
     <div class="d-flex flex-wrap gap-2 justify-content-end">
       <a href="{{ voltar_url }}" class="btn btn-outline-secondary" data-ti-allowed="{{ 'true' if (central_ti_url_allowed(voltar_url) if central_ti_url_allowed is defined else true) else 'false' }}">Cancelar</a>
       <button type="submit" class="btn btn-primary">Salvar correção</button>
     </div>
   </form>
 </div>
+{% endblock %}
+
+{% block scripts %}
+  {% if checklist_agro %}
+    <script type="module" src="{{ url_for('static', filename='js/agro-checklist-images.js') }}"></script>
+  {% endif %}
 {% endblock %}

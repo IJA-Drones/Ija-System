@@ -33,6 +33,9 @@ from app.shared.skybox import SkyboxError
 
 
 ENDPOINT = "main.agro_piloto_checklist_semanal"
+HISTORY_ENDPOINT = "main.agro_piloto_checklists_historico"
+PILOT_EDIT_ENDPOINT = "main.agro_piloto_checklist_semanal_editar"
+ADMIN_EDIT_ENDPOINT = "main.agro_checklist_semanal_editar"
 SIGNATURE_PREFIX = "data:image/png;base64,"
 MAX_OBSERVACAO = 2000
 GROUPS = {
@@ -148,23 +151,42 @@ def validate_inspection(kind, form, errors, *, has_tank=False):
     return answers
 
 
-def pilot_context():
+def _active_pilot():
     piloto = current_user.piloto_agro
     if current_user.tipo_usuario != "piloto_agro" or not piloto or not piloto.ativo or not route_access(current_user, True):
         abort(403)
-    now = agora_brasilia_naive()
-    week = now.date() - timedelta(days=now.weekday())
-    return piloto, _team_equipment(current_user, piloto.equipe), now, week
+    if not can_access_endpoint(current_user, ENDPOINT):
+        abort(403)
+    return piloto
 
 
-def pilot_records(piloto, options, week):
-    ids = [int(equipment_id) for choices in options.values() for equipment_id in choices]
-    if not ids:
+def pilot_history():
+    piloto = _active_pilot()
+    team = piloto.equipe
+    tenant = get_user_prefeitura_id(current_user)
+    if not team or not team.ativa or (tenant is not None and tenant != team.prefeitura_id):
         return ChecklistSemanalAgro.query.filter(db.false())
     return ChecklistSemanalAgro.query.filter_by(
-        piloto_agro_id=piloto.id, equipe_agro_id=piloto.equipe.id, semana_inicio=week,
-        prefeitura_id=piloto.equipe.prefeitura_id,
-    ).filter(ChecklistSemanalAgro.equipamento_agro_id.in_(ids))
+        piloto_agro_id=piloto.id, equipe_agro_id=team.id, prefeitura_id=team.prefeitura_id,
+    ).filter(ChecklistSemanalAgro.tipo.in_(GROUPS))
+
+
+def save_error(exc, errors, *, invalid_status):
+    db.session.rollback()
+    if isinstance(exc, checklist_images.ChecklistImageError):
+        errors.append(str(exc))
+        return invalid_status
+    current_app.logger.warning("Falha ao salvar checklist Agro (%s).", type(exc).__name__)
+    errors.append("Não foi possível salvar o checklist. Tente novamente em instantes.")
+    return 503
+
+
+SAVE_ERRORS = (checklist_images.ChecklistImageError, SkyboxError, RequestException, FileRecoveryError, SQLAlchemyError)
+
+
+def remind_image_selection(errors):
+    if any(request.files.values()) or any(request.form.getlist(f"remover_imagens_{kind}") for kind in GROUPS):
+        errors.append("Selecione novamente as imagens que deseja adicionar ou remover.")
 
 
 def _save_records(piloto, equipe, week, now, records, name, signature):
@@ -197,8 +219,9 @@ def register_routes(bp):
     @bp.url_value_preprocessor
     def limit_agro_checklist_upload(endpoint, values):
         # Bound both inspections before the global CSRF hook parses the multipart form.
-        if endpoint == ENDPOINT and request.method == "POST":
-            limit = 2 * checklist_images.MAX_IMAGES * checklist_images.MAX_IMAGE_BYTES + 1024 * 1024
+        if endpoint in {ENDPOINT, PILOT_EDIT_ENDPOINT, ADMIN_EDIT_ENDPOINT} and request.method == "POST":
+            sections = 2 if endpoint == ENDPOINT else 1
+            limit = sections * checklist_images.MAX_IMAGES * checklist_images.MAX_IMAGE_BYTES + 1024 * 1024
             if request.max_content_length is not None:
                 limit = min(limit, request.max_content_length)
             request.stream = get_input_stream(request.environ, max_content_length=limit)
@@ -206,7 +229,10 @@ def register_routes(bp):
     @bp.route("/agro/piloto/checklists/semanais", methods=["GET", "POST"])
     @login_required
     def agro_piloto_checklist_semanal():
-        piloto, options, now, week = pilot_context()
+        piloto = _active_pilot()
+        options = _team_equipment(current_user, piloto.equipe)
+        now = agora_brasilia_naive()
+        week = now.date() - timedelta(days=now.weekday())
         errors = []
         error_status = 422
         draft = None
@@ -215,8 +241,6 @@ def register_routes(bp):
         signature = ""
 
         if request.method == "POST":
-            if not can_access_endpoint(current_user, ENDPOINT):
-                abort(403)
             form = request.form
             name = form.get("nome_responsavel", "").strip()
             if not 1 <= len(name) <= 150:
@@ -247,19 +271,12 @@ def register_routes(bp):
             if not errors:
                 try:
                     _save_records(piloto, piloto.equipe, week, now, records, name, signature)
-                except checklist_images.ChecklistImageError as exc:
-                    db.session.rollback()
-                    errors.append(str(exc))
-                except (SkyboxError, RequestException, FileRecoveryError, SQLAlchemyError) as exc:
-                    db.session.rollback()
-                    current_app.logger.warning("Falha ao salvar checklist Agro (%s).", type(exc).__name__)
-                    error_status = 503
-                    errors.append("Não foi possível salvar o checklist. Tente novamente em instantes.")
+                except SAVE_ERRORS as exc:
+                    error_status = save_error(exc, errors, invalid_status=422)
                 else:
                     flash("Checklist semanal salvo com sucesso.", "success")
                     return redirect(url_for(ENDPOINT, **{f"{kind}_id": draft[kind]["id"] for kind in options}), code=303)
-            if any(request.files.values()) or any(form.getlist(f"remover_imagens_{kind}") for kind in options):
-                errors.append("Selecione novamente as imagens que deseja adicionar ou remover.")
+            remind_image_selection(errors)
 
         selected = {}
         for kind, choices in options.items():
@@ -270,12 +287,14 @@ def register_routes(bp):
                 selected_id = request.args.get(f"{kind}_id", default)
                 selected[kind] = selected_id if selected_id in choices else ""
 
+        ids = [int(equipment_id) for choices in options.values() for equipment_id in choices]
+        current = pilot_history().filter_by(semana_inicio=week).filter(ChecklistSemanalAgro.equipamento_agro_id.in_(ids))
         saved = {
             str(row.equipamento_agro_id): {
                 "fields": row.respostas, "savedAt": row.data_registro.strftime("%d/%m/%Y às %H:%M"),
                 "responsible": row.nome_responsavel, "images": checklist_images.image_links(row),
             }
-            for row in pilot_records(piloto, options, week).options(selectinload(ChecklistSemanalAgro.imagens))
+            for row in current.options(selectinload(ChecklistSemanalAgro.imagens))
         }
 
         return render_template(
