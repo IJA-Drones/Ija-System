@@ -78,7 +78,7 @@ As flags do Config aceitam `1`, `true`, `yes` e `on` como verdadeiro. O exemplo 
 
 Fontes: [cliente CEP](../app/clients/cep_client.py), [Google Maps](../app/clients/google_maps_client.py), [health_news.py](../app/modules/portal_cidadao/health_news.py), [painel operacional](../app/modules/painel_operacional/service.py).
 
-O CEP consulta Correios quando há token, depois ViaCEP e, em falha de consulta, BrasilAPI. Um CEP explicitamente inexistente pode encerrar a busca com 404. O cliente genérico ViaCEP/BrasilAPI usa `verify=False`; a correção está registrada na [revisão técnica](revisao-documentacao-2026-09-25.md). Clima e feeds de notícias têm endpoints definidos no serviço, sem credencial configurável no Config. A disponibilidade real dessas fontes não foi testada nesta revisão.
+O CEP consulta Correios quando há token, depois ViaCEP e, em falha de consulta, BrasilAPI. Um CEP explicitamente inexistente pode encerrar a busca com 404. As consultas ao ViaCEP e à BrasilAPI usam a validação TLS padrão. A busca por endereço usa o [ViaCEP](https://viacep.com.br/), exige pelo menos três caracteres no logradouro e na cidade e devolve HTTP 200 com `matches=0` e `ok=false` quando a lista está vazia. Em falhas transitórias, o servidor repete a consulta externa uma vez. Indisponibilidade persistente ou resposta inválida devolve HTTP 502. Clima e feeds de notícias têm endpoints definidos no serviço, sem credencial configurável no Config. A disponibilidade real dessas fontes não foi testada nesta revisão.
 
 `GOOGLE_MAPS_API_KEY` aparece como fallback de `current_app.config` em uma rota de OS, mas não é carregada do ambiente por `Config`; prefira os dois nomes documentados na tabela.
 

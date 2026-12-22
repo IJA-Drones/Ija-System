@@ -32,6 +32,7 @@
         <input
           type="text"
           id="cep"
+          aria-describedby="cep-error cep-endereco-status"
           class="form-control"
           placeholder="Digite o CEP"
           maxlength="9"
@@ -46,7 +47,8 @@
           <i class="bi bi-arrow-left-right me-1"></i> Descobrir CEP
         </button>
       </div>
-      <div class="invalid-feedback" id="cep-error"></div>
+      <small class="text-danger d-block" id="cep-error" role="status"></small>
+      <small id="cep-endereco-status" class="d-block" role="status"></small>
     </div>
     <div class="col-md-4">
       <label class="form-label fw-bold small text-muted">
@@ -160,6 +162,7 @@
 </div>
 {% endblock %}
 {% block scripts %}
+<script src="{{ url_for('static', filename='js/cep-endereco.js', v='20261222-1') }}" defer></script>
 <script src="{{ url_for('static', filename='js/municipal-satellite.js', v='20261119-fundo') }}" defer></script>
 <script src="{{ url_for('static', filename='js/uvis-territory.js', v='20261119-vinculo') }}" defer></script>
 <script src="{{ url_for('static', filename='js/uvis-map.js', v='20261119-9') }}" defer></script>
@@ -205,6 +208,10 @@
   function consultarCep() {
     const cep = onlyDigits(document.getElementById('cep').value);
 
+    if (!cep) {
+      document.getElementById('cep-error').textContent = "";
+      return;
+    }
     if (cep.length !== 8) {
       document.getElementById('cep-error').textContent = "CEP inválido. Use 8 dígitos.";
       return;
@@ -227,64 +234,6 @@
       .catch(error => {
         document.getElementById('cep-error').textContent = "Erro ao consultar o CEP.";
       });
-  }
-
-  async function buscarCepPorEndereco() {
-    const btn = document.getElementById('btnBuscarCepEndereco');
-    const payload = {
-      logradouro: (document.getElementById('logradouro').value || '').trim(),
-      bairro: (document.getElementById('bairro').value || '').trim(),
-      cidade: (document.getElementById('cidade').value || '').trim(),
-      uf: (document.getElementById('uf').value || '').trim(),
-    };
-
-    if (!payload.logradouro || !payload.bairro || !payload.cidade || !payload.uf) {
-      document.getElementById('cep-error').textContent =
-        "Preencha logradouro, bairro, cidade e UF para descobrir o CEP.";
-      return;
-    }
-
-    document.getElementById('cep-error').textContent = "";
-
-    if (btn) {
-      btn.disabled = true;
-      btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Buscando';
-    }
-
-    try {
-      const response = await fetch("{{ url_for('main.api_cep_by_address') }}", {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Accept': 'application/json',
-        },
-        body: JSON.stringify(payload),
-      });
-
-      const data = await response.json();
-      if (!response.ok || !data.ok) {
-        throw new Error(data.error || 'Não foi possível descobrir o CEP.');
-      }
-
-      document.getElementById('cep').value = formatarCep(data.cep || '');
-      document.getElementById('logradouro').value = data.logradouro || payload.logradouro;
-      document.getElementById('bairro').value = data.bairro || payload.bairro;
-      document.getElementById('cidade').value = data.cidade || payload.cidade;
-      document.getElementById('uf').value = data.uf || payload.uf;
-      document.getElementById('cep-error').textContent = "";
-
-      if ((document.getElementById('numero').value || '').trim()) {
-        consultarGeocode();
-      }
-    } catch (error) {
-      document.getElementById('cep-error').textContent =
-        error.message || "Erro ao buscar CEP pelo endereÃ§o.";
-    } finally {
-      if (btn) {
-        btn.disabled = false;
-        btn.innerHTML = '<i class="bi bi-arrow-left-right me-1"></i> Descobrir CEP';
-      }
-    }
   }
 
   function consultarGeocode() {
@@ -371,10 +320,17 @@
       });
     }
 
-    const btnBuscarCepEndereco = document.getElementById('btnBuscarCepEndereco');
-    if (btnBuscarCepEndereco) {
-      btnBuscarCepEndereco.addEventListener('click', buscarCepPorEndereco);
-    }
+    window.initCepPorEndereco?.({
+      url: "{{ url_for('main.api_cep_by_address') }}",
+      logradouro: document.getElementById('logradouro'),
+      onFound(data) {
+        document.getElementById('cep-error').textContent = '';
+        for (const field of ['logradouro', 'bairro', 'cidade', 'uf']) {
+          if (data[field]) document.getElementById(field).value = data[field];
+        }
+        if (document.getElementById('numero').value.trim()) consultarGeocode();
+      },
+    });
   });
 </script>
 {% endblock %}
