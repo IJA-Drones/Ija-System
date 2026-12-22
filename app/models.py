@@ -789,7 +789,7 @@ class Solicitacao(db.Model):
 
     # Controle Admin
     protocolo = db.Column(db.String(50), index=True)
-    justificativa = db.Column(db.String(255))
+    justificativa = db.Column(db.Text)
     equipe_uvis_nome = db.Column(db.String(100), index=True)
     quadra_confirmada_admin = db.Column(db.Boolean, default=False, nullable=False, index=True)
     quadra_visualizada_admin = db.Column(db.Boolean, default=False, nullable=False, index=True)

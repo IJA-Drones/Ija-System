@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from flask import current_app, g, has_request_context, request, url_for
+from flask import current_app, g, request, url_for
 from flask_login import current_user
 from werkzeug.routing import BuildError
 
@@ -23,21 +23,42 @@ from app.modules.admin_dashboard.service import is_solicitacao_quadra as is_admi
 def register_template_helpers(bp, *, shared_layout_blueprints=()):
     from app.shared.maintenance_time import maintenance_datetime
     bp.add_app_template_filter(maintenance_datetime, 'maintenance_datetime')
+
+    def safe_url_for(endpoint, fallback=None, **values):
+        try:
+            return url_for(endpoint, **values)
+        except BuildError:
+            if fallback is not None:
+                return fallback
+            raise
+
     @bp.app_context_processor
-    def inject_public_links():
-        return {"telegram_bot_url": "https://t.me/" + (current_app.config.get("TELEGRAM_BOT_USERNAME") or "ija_vigilancia_bot")}
+    def inject_layout_defaults():
+        # O layout de erros também atende rotas sem blueprint e falhas de autenticação.
+        focus_catalog = build_focus_catalog()
+        return {
+            "telegram_bot_url": "https://t.me/" + (current_app.config.get("TELEGRAM_BOT_USERNAME") or "ija_vigilancia_bot"),
+            "notif_count": 0,
+            "limpeza_alertas_operacionais_count": 0,
+            "limpeza_alertas_admin_count": 0,
+            "denuncias_nav_count": 0,
+            "safe_url_for": safe_url_for,
+            "can_access_denuncias": can_access_denuncias,
+            "can_access_agro_panel": can_access_agro_panel,
+            "is_admin_global_user": is_admin_global_user,
+            "is_veiculos_supervisor": is_veiculos_supervisor,
+            "is_covisa_user": is_covisa_user,
+            "is_dev_user": is_dev_user,
+            "solicitacao_focus_catalog": focus_catalog,
+            "solicitacao_filter_foco_opcoes": focus_catalog["filtro_foco_opcoes"],
+            "solicitacao_tipo_visita_opcoes": focus_catalog["tipo_visita_opcoes"],
+            "solicitacao_tipo_imovel_opcoes": focus_catalog["tipo_imovel_opcoes"],
+            "is_solicitacao_quadra": is_solicitacao_quadra,
+            "is_admin_solicitacao_quadra": is_admin_solicitacao_quadra,
+        }
 
     @bp.context_processor
-    def inject_globals():
-        def safe_url_for(endpoint, fallback=None, **values):
-            try:
-                return url_for(endpoint, **values)
-            except BuildError:
-                if fallback is not None:
-                    return fallback
-                raise
-
-        focus_catalog = build_focus_catalog()
+    def inject_navigation_counts():
         if request.endpoint and current_user.is_authenticated and not (
             is_financeiro_endpoint(request.endpoint)
             or getattr(g, "financeiro_empresa", None) is not None
@@ -63,67 +84,14 @@ def register_template_helpers(bp, *, shared_layout_blueprints=()):
                     "limpeza_alertas_operacionais_count": count_limpeza_alertas_operacionais(current_user),
                     "limpeza_alertas_admin_count": count_limpeza_alertas_admin(current_user),
                     "denuncias_nav_count": count_denuncias_alerta(current_user),
-                    "safe_url_for": safe_url_for,
-                    "can_access_denuncias": can_access_denuncias,
-                    "can_access_agro_panel": can_access_agro_panel,
-                    "is_admin_global_user": is_admin_global_user,
-                    "is_veiculos_supervisor": is_veiculos_supervisor,
-                    "is_covisa_user": is_covisa_user,
-                    "is_dev_user": is_dev_user,
-                    "solicitacao_focus_catalog": focus_catalog,
-                    "solicitacao_filter_foco_opcoes": focus_catalog["filtro_foco_opcoes"],
-                    "solicitacao_tipo_visita_opcoes": focus_catalog["tipo_visita_opcoes"],
-                    "is_solicitacao_quadra": is_solicitacao_quadra,
-                    "is_admin_solicitacao_quadra": is_admin_solicitacao_quadra,
-                    "solicitacao_tipo_imovel_opcoes": focus_catalog["tipo_imovel_opcoes"],
                 }
-            except Exception:
+            except Exception as exc:
                 db.session.rollback()
-                return {
-                    "notif_count": 0,
-                    "limpeza_alertas_operacionais_count": 0,
-                    "limpeza_alertas_admin_count": 0,
-                    "denuncias_nav_count": 0,
-                    "safe_url_for": safe_url_for,
-                    "can_access_denuncias": can_access_denuncias,
-                    "can_access_agro_panel": can_access_agro_panel,
-                    "is_admin_global_user": is_admin_global_user,
-                    "is_veiculos_supervisor": is_veiculos_supervisor,
-                    "is_covisa_user": is_covisa_user,
-                    "is_dev_user": is_dev_user,
-                    "solicitacao_focus_catalog": focus_catalog,
-                    "solicitacao_filter_foco_opcoes": focus_catalog["filtro_foco_opcoes"],
-                    "solicitacao_tipo_visita_opcoes": focus_catalog["tipo_visita_opcoes"],
-                    "solicitacao_tipo_imovel_opcoes": focus_catalog["tipo_imovel_opcoes"],
-                }
-
-        return {
-            "notif_count": 0,
-            "limpeza_alertas_operacionais_count": 0,
-            "limpeza_alertas_admin_count": 0,
-            "denuncias_nav_count": 0,
-            "safe_url_for": safe_url_for,
-            "can_access_denuncias": can_access_denuncias,
-            "can_access_agro_panel": can_access_agro_panel,
-            "is_admin_global_user": is_admin_global_user,
-            "is_veiculos_supervisor": is_veiculos_supervisor,
-            "is_covisa_user": is_covisa_user,
-            "is_dev_user": is_dev_user,
-            "solicitacao_focus_catalog": focus_catalog,
-            "solicitacao_filter_foco_opcoes": focus_catalog["filtro_foco_opcoes"],
-            "solicitacao_tipo_visita_opcoes": focus_catalog["tipo_visita_opcoes"],
-            "solicitacao_tipo_imovel_opcoes": focus_catalog["tipo_imovel_opcoes"],
-        }
+                current_app.logger.warning("Contadores de navegação indisponíveis (%s).", type(exc).__name__)
+        return {}
 
     for layout_blueprint in shared_layout_blueprints:
-        layout_blueprint.context_processor(inject_globals)
-
-    @bp.app_context_processor
-    def inject_routing_error_layout():
-        # Erros de roteamento renderizam o layout sem um blueprint associado.
-        if has_request_context() and request.routing_exception is not None:
-            return inject_globals()
-        return {}
+        layout_blueprint.context_processor(inject_navigation_counts)
 
     @bp.app_template_filter("datetimeformat")
     def datetimeformat(value, format="%d-%m-%y"):

@@ -1,4 +1,5 @@
 from app.shared.edit_control import EditConflict
+from app.modules.auditoria.diagnostics import record_exception
 from app.modules.admin_dashboard import attention
 from sqlalchemy.orm.exc import StaleDataError
 from app.modules.gestao_ti.permissions import route_access
@@ -447,7 +448,8 @@ def register_routes(bp):
             except (EditConflict, StaleDataError):
                 raise
             except Exception as exc:
-                current_app.logger.error(f"Erro ao salvar arquivo fisico: {exc}")
+                record_exception(exc)
+                current_app.logger.error("Falha ao salvar anexo da solicitação (%s).", type(exc).__name__)
                 return _admin_update_error("Falha ao salvar o arquivo no servidor.", 500, "danger")
 
         try:
@@ -470,8 +472,9 @@ def register_routes(bp):
         except (EditConflict, StaleDataError):
             raise
         except Exception as exc:
-            db.session.rollback()
-            current_app.logger.error(f"Erro de Banco (Atualizar ID {id}): {exc}")
+            # Exceções do SQLAlchemy podem conter os valores enviados no formulário.
+            record_exception(exc)
+            current_app.logger.error("Falha ao gravar atualização da solicitação (%s).", type(exc).__name__)
             return _admin_update_error("Erro ao gravar dados no banco de dados.", 500, "danger")
 
     @bp.post("/admin/solicitacao/<int:id>/cancelar")
