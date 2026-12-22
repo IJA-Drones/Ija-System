@@ -37,7 +37,7 @@
       const actionLabel = action.querySelector?.('[data-voice-action-label]');
       if (actionLabel) actionLabel.textContent = actionText; else action.textContent = actionText;
       action.setAttribute('aria-label',actionText); action.setAttribute('title',actionText);
-      status.textContent = text;
+      status.textContent = controls.hidden ? '' : text;
       const calling = active && mode === 'conversation';
       root.dataset.voiceCallOpen = calling ? '1' : '0';
       if (call) {
@@ -152,7 +152,9 @@
         });
         if (expected !== version || !active) return;
         const result = await response.json();
+        if (expected !== version || !active) return;
         if (!response.ok || !result.text) {
+          if (result.code === 'audio_forbidden') { root.azulAudioPolicy.revoke(); return; }
           if ([401,403,409].includes(response.status)) root.dispatchEvent(new CustomEvent('azul:access-changed'));
           throw new Error(result.error || 'Não consegui entender essa fala. Tente novamente.');
         }
@@ -228,6 +230,7 @@
     }
     async function start(selectedMode = 'conversation') {
       if (active) { stop(); root.dispatchEvent(new CustomEvent('azul:interrupt')); return; }
+      if (controls.hidden || (selectedMode === 'conversation' && mic.hidden)) return;
       mode = selectedMode;
       root.azulCompanion?.stopVoice(); root.azulCompanion?.closeGuide();
       active = true; const expected = ++version; turns = 0; greeted = false;
@@ -239,7 +242,8 @@
       } catch (_) { if (expected === version) stop('Não foi possível ativar o áudio. Tente novamente.'); return; }
       if (!active || expected !== version) return;
       if (root.azulAudioPolicy && !await root.azulAudioPolicy.check(mode==='dictation'?'microphone':'conversation')) {
-        stop(root.azulAudioPolicy.message || agentText('O som ou o microfone da AZUL foi desativado nas configurações.')); return;
+        if (active && expected === version) stop(root.azulAudioPolicy.message);
+        return;
       }
       if (!active || expected !== version) return;
       sessionTimer = setTimeout(() => stop('A conversa por voz foi encerrada. Toque no microfone para retomar.'),(root.azulAudioPolicy?.current.session_minutes || 5)*60000);

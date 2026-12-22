@@ -674,7 +674,7 @@
     const mascot = document.getElementById('mobileAzulMascot')?.innerHTML || '';
     $app.innerHTML = `${bar('Fale com a Azul')}
       <main class="content app-azul-intro azul-help">${mascot}<h2>Vamos conversar?</h2>
-      <p>Peça orientações sobre saúde, prevenção e uso do aplicativo. Você também pode abrir o guia prático e ouvir as respostas.</p>
+      <p>Pergunte sobre saúde, prevenção ou uso do aplicativo. O guia prático mostra cada etapa na tela.</p>
       <button type="button" class="btn portal" id="mobileAzulOpen">Conversar com a Azul</button>
       <button type="button" class="btn outline" id="mobileAzulGuide" data-screen-guide-open>Guia prático</button></main>`;
     const open = () => companion?.dispatchEvent(new CustomEvent('azul:open'));

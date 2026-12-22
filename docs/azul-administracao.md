@@ -15,6 +15,8 @@ As alterações são versionadas. Salvar uma tela desatualizada retorna conflito
 
 ## Som global
 
+Somente **dev** e **estagiário dev** com sessão iniciada e acesso à Azul podem ouvir gravações e narrações, ditar mensagens e conversar por voz, inclusive no Portal do Cidadão. Os controles e as cotas de áudio não liberam outros perfis. O chat por texto continua disponível conforme as permissões de cada canal.
+
 Desativar **Som do chatbot** bloqueia novas ofertas e pedidos de narração e desliga a saída de áudio da interface, incluindo gravações e guias. Chats abertos atualizam a política a cada dez segundos e também antes de iniciar ou reproduzir uma fala. A ligação ativa é interrompida; o ditado pode continuar disponível, conforme sua configuração própria. Áudio já baixado não pode ser removido de um dispositivo, mas a interface atualizada interrompe sua reprodução.
 
 Os limites de tempo/falas chegam ao navegador pela política e também são validados nas etapas aplicáveis do servidor. As chaves `AZUL_VOICE_ENABLED=0` e `AZUL_CONVERSATION_ENABLED=0` do ambiente continuam como desligamentos de emergência, mesmo que o painel esteja habilitado.
@@ -57,11 +59,11 @@ separadas da narração. As vozes anteriores permanecem como opções explícita
 painel; não são usadas como fallback quando a JET falha. JET (`jet`) é um perfil
 separado da antiga Jett V2 (`jett`), que usa outra voz-base.
 
-O fluxo é híbrido: falas genéricas revisadas ficam no catálogo público por perfil;
-respostas variáveis usam geração sob demanda e cache temporário vinculado ao
+O catálogo protegido reúne as falas genéricas revisadas de cada perfil de voz.
+Respostas variáveis usam geração sob demanda e cache temporário vinculado ao
 acesso/sessão. As aberturas e o convite do DEV também usam a JET. Mudanças de
 perfil/estilo invalidam o reaproveitamento da voz anterior. Respostas privadas não
-são adicionadas à biblioteca pública. Falhas de geração mantêm a resposta em texto.
+são adicionadas à biblioteca. Falhas de geração mantêm a resposta em texto.
 
 `live_voice.py` envia somente o texto aprovado, sem histórico, ferramentas ou
 backend de raciocínio. O servidor retém o áudio até conferir a transcrição e o

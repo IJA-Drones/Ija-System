@@ -9,16 +9,11 @@ from flask_login import current_user
 from openai import OpenAI
 
 from app.modules.chatbot import voice, settings, metering, control_store
-from app.modules.chatbot.scope import chat_key
-from app.modules.gestao_ti.permissions import can_access_endpoint
+from app.modules.chatbot.scope import can_use_voice, chat_key
 
 MAX_SECONDS = 30
 MAX_BODY = 1024 * 1024
 SAMPLE_RATE = 16000
-
-
-def available():
-    return bool(current_app.config.get('OPENAI_API_KEY') and settings.policy()['microphone_enabled'])
 
 
 def canonical_audio(raw):
@@ -59,25 +54,24 @@ def transcribe(audio):
 
 
 def reply(*, public=False):
+    if not can_use_voice():
+        return jsonify(error='Seu acesso não permite conversar por voz.', code='audio_forbidden'), 403
     if public:
         expected = session.get('portal_chat_token', '')
         supplied = request.headers.get('X-Portal-Chat-Token', '')
         if not expected or not hmac.compare_digest(expected.encode(), supplied.encode()):
             return jsonify(error='Recarregue a página para conversar com a AZUL.'), 403
-        if not current_app.config.get('PORTAL_AZUL_VOICE_ENABLED', True):
-            return jsonify(error='A conversa por voz está indisponível.'), 503
     else:
-        if not can_access_endpoint(current_user, 'main.azul_help', 'POST', legacy=True):
-            return jsonify(error='Seu acesso não permite conversar por voz.'), 403
         supplied = request.headers.get('X-Azul-Chat-Key', '')
         if not hmac.compare_digest(supplied.encode(), chat_key(current_user).encode()):
             return jsonify(error='Seu acesso ou sessão mudou. Recarregue a página.', code='access_changed'), 409
-    if not available():
+    flags = settings.audio_flags(public=public)
+    if not flags['microphone_enabled']:
         return jsonify(error='A conversa por voz está indisponível. Continue pelo texto.'), 503
     mode = request.headers.get('X-Azul-Voice-Mode','conversation')
     if mode not in ('conversation','dictation'):
         return jsonify(error='Modo de microfone inválido.'),400
-    if mode=='conversation' and not settings.policy(public=public)['conversation_enabled']:
+    if mode=='conversation' and not flags['conversation_enabled']:
         return jsonify(error='A conversa por voz foi desativada. Você pode continuar pelo texto.'),503
     if request.mimetype != 'audio/wav':
         return jsonify(error='Formato de áudio inválido.'), 415

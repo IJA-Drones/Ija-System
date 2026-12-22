@@ -15,6 +15,11 @@
     function stopInvitation() {
       if (invitation) { invitation.pause(); invitation.src = ''; invitation = null; root.azulCompanion?.speaking(false); }
     }
+    function syncSound() {
+      listen.hidden = root.dataset.soundEnabled !== '1' || typeof Audio !== 'function';
+      if (listen.hidden) stopInvitation();
+      if (!request) setStatus(listen.hidden ? '' : 'Voz gerada por IA. Nenhum microfone será aberto.');
+    }
     function stop() {
       generation++;
       request?.abort(); request = null;
@@ -24,7 +29,7 @@
       listen.disabled = read.disabled = false;
     }
     async function invite() {
-      if (invited || document.hidden || card.hidden || card.dataset.invite !== '1') return;
+      if (invited || listen.hidden || document.hidden || card.hidden || card.dataset.invite !== '1') return;
       invited = true;
       // A generic prerecorded phrase has no user data and never invokes synthesis on load.
       if (!/^\/static\/audio\/azul-falas\/[a-f0-9]{64}\.wav(?:\?v=[a-f0-9]{12})?$/.test(card.dataset.clip || '') || typeof Audio !== 'function') return;
@@ -37,10 +42,10 @@
       invitation.onended = stopInvitation;
       invitation.onerror = stopInvitation;
       try { await invitation.play(); root.azulAudioPolicy.record(card.dataset.clip); }
-      catch (_) { stopInvitation(); setStatus('Escolha Ouvir pendências para iniciar a voz da Azul.'); }
+      catch (_) { stopInvitation(); if (!listen.hidden) setStatus('Escolha Ouvir pendências para iniciar a voz da Azul.'); }
     }
     async function load(speak) {
-      if (request) return;
+      if (request || (speak && listen.hidden)) return;
       stopInvitation();
       root.azulCompanion?.stopVoice();
       const controller = new AbortController();
@@ -79,8 +84,8 @@
           const link = document.createElement('a'); link.href = item.url; link.textContent = item.label; links.append(link);
         }
         result.append(links);
-        const button = root.azulCompanion?.attachSpeech(speech, payload.speech, 'Ouvir resumo');
-        setStatus(button ? 'Resumo atualizado. Use o controle abaixo para ouvir ou parar a narração.' : 'Resumo disponível em texto. A voz está indisponível ou desativada nas configurações da Azul.');
+        const button = !listen.hidden && root.azulCompanion?.attachSpeech(speech, payload.speech, 'Ouvir resumo');
+        setStatus(button ? 'Resumo atualizado. Use o controle abaixo para ouvir ou parar a narração.' : 'Resumo atualizado.');
         if (speak && button) button.click();
       } catch (error) {
         if (version !== generation) return;
@@ -96,11 +101,13 @@
     document.getElementById('devBriefingOpen')?.addEventListener('click', () => {
       card.hidden = false;
       card.scrollIntoView({block:'start',behavior:'smooth'});
-      listen.focus({preventScroll:true});
+      (listen.hidden ? read : listen).focus({preventScroll:true});
     });
+    root.addEventListener('azul:sound-changed', syncSound);
     root.addEventListener('azul:access-changed', () => { stop(); card.hidden = true; result.textContent = ''; speech.replaceChildren(); });
     document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); else invite(); });
     window.addEventListener('pagehide', stop);
+    syncSound();
     invite();
   });
 })();

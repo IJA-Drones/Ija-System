@@ -3,10 +3,11 @@ import wave
 from unittest.mock import patch
 
 import pytest
+from flask_login import login_user
 
 from app.modules.chatbot import speech_input, azul
-from tests.test_portal_azul_companion import env
-from tests.test_azul_help import env as private_env
+from tests.test_portal_azul_companion import dev_env, env
+from tests.test_azul_help import User, env as private_env
 
 
 def wav(seconds=.5,rate=16000,channels=1,silence=False):
@@ -17,13 +18,13 @@ def wav(seconds=.5,rate=16000,channels=1,silence=False):
     return output.getvalue()
 
 
-def post(client,body,**kwargs):
+def post(client,body,mode='conversation'):
     return client.post('/portal-cidadao/transcrever',data=body,content_type='audio/wav',
-                       headers={'X-Portal-Chat-Token':'public-session-a'},**kwargs)
+                       headers={'X-Portal-Chat-Token':'public-session-a', 'X-Azul-Voice-Mode':mode})
 
 
-def test_transcription_is_bounded_canonical_and_does_not_generate_a_chat_answer(env):
-    _, client = env
+def test_transcription_is_bounded_canonical_and_does_not_generate_a_chat_answer(dev_env):
+    _, client = dev_env
     raw=wav()
     with patch.object(speech_input,'transcribe',return_value='Como usar o portal?') as provider, patch.object(azul,'OpenAI') as answer:
         response=post(client,raw+b'PRIVATE-TRAILING-BYTES')
@@ -39,24 +40,35 @@ def test_transcription_is_bounded_canonical_and_does_not_generate_a_chat_answer(
     (wav(channels=2),422),(wav(silence=True),422),(wav()[:-10],422),
     (b'x'*(speech_input.MAX_BODY+1),413),
 ])
-def test_bad_or_oversized_audio_never_reaches_provider(env,raw,status):
-    _, client=env
+def test_bad_or_oversized_audio_never_reaches_provider(dev_env,raw,status):
+    _, client=dev_env
     with patch.object(speech_input,'transcribe') as provider:
         assert post(client,raw).status_code == status
     provider.assert_not_called()
 
 
-def test_microphone_requires_public_session_or_authenticated_private_chat(env):
-    _,client=env
+@pytest.mark.parametrize('mode', ['conversation', 'dictation'])
+def test_portal_microphone_denies_visitors_even_with_a_valid_public_session(env, mode):
+    _, visitor = env
+    with patch.object(speech_input, 'transcribe') as provider, \
+            patch('app.modules.portal_cidadao.chatbot.consume_quota') as quota:
+        denied = post(visitor, wav(), mode)
+        assert denied.status_code == 403 and denied.json['code'] == 'audio_forbidden'
+        quota.assert_not_called()
+        provider.assert_not_called()
+
+
+def test_microphone_requires_matching_public_session_or_authenticated_private_chat(dev_env):
+    app,client=dev_env
     with patch.object(speech_input,'transcribe') as provider:
         assert client.post('/portal-cidadao/transcrever',data=wav(),content_type='audio/wav').status_code == 403
-        assert client.post('/api/azul/transcrever',data=wav(),content_type='audio/wav').status_code == 401
+        assert app.test_client().post('/api/azul/transcrever',data=wav(),content_type='audio/wav').status_code == 401
         assert client.post('/portal-cidadao/transcrever',json={},headers={'X-Portal-Chat-Token':'public-session-a'}).status_code == 415
     provider.assert_not_called()
 
 
-def test_transcription_has_an_independent_quota_and_safe_failures(env):
-    app,client=env
+def test_transcription_has_an_independent_quota_and_safe_failures(dev_env):
+    app,client=dev_env
     app.config['PORTAL_AZUL_TRANSCRIBE_DAILY_LIMIT']=1
     with patch.object(speech_input,'transcribe',side_effect=RuntimeError('PRIVATE-ERROR')) as provider:
         response=post(client,wav())
@@ -78,7 +90,7 @@ def test_private_transcription_rechecks_permission_and_chat_scope(private_env):
         assert response.json['text']=='Como usar o sistema?'
         user.trabalha_agro=False
         assert client.post('/api/azul/transcrever',data=wav(),content_type='audio/wav',headers=headers).status_code==409
-        with patch.object(speech_input,'can_access_endpoint',return_value=False):
+        with patch('app.modules.chatbot.scope.can_access_endpoint',return_value=False):
             assert client.post('/api/azul/transcrever',data=wav(),content_type='audio/wav',headers=headers).status_code==403
     assert provider.call_count==1
 
@@ -86,7 +98,8 @@ def test_private_transcription_rechecks_permission_and_chat_scope(private_env):
 def test_transcription_sdk_uses_only_the_validated_audio_and_language_hints(env):
     app,_=env
     from types import SimpleNamespace
-    with app.app_context(),patch.object(speech_input,'OpenAI') as sdk:
+    with app.test_request_context(),patch.object(speech_input,'OpenAI') as sdk:
+        login_user(User())
         create=sdk.return_value.__enter__.return_value.audio.transcriptions.create
         create.return_value=SimpleNamespace(text='Qual seu nome?')
         assert speech_input.transcribe(wav())=='Qual seu nome?'

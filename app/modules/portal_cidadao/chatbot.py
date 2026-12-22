@@ -344,8 +344,9 @@ def reply():
     except sqlite3.Error:
         return jsonify(error="Azul temporariamente indisponível."), 503
     try:
+        voice_mode = data.get('voice') is True and settings.audio_flags(public=True)['conversation_enabled']
         text, parts = (answer(messages, extra_instructions='\n' + voice.DIALOGUE_STYLE)
-                       if data.get('voice') is True else answer(messages))
+                       if voice_mode else answer(messages))
         from .companion import offer
         return jsonify(answer=text, parts=parts, mode='ia', speech=offer(text))
     except ChatbotError as exc:

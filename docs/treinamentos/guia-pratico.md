@@ -9,7 +9,7 @@ para Prefeitura, Agro, Financeiro e Sistema, conforme o acesso da conta.
 3. O sistema abre a tela correspondente. A Azul usa os rótulos e controles
    disponíveis nessa tela para gerar o tutorial pela integração de IA existente.
 4. Use **Próximo**, **Voltar** ou **Ver todas as etapas**. **Ouvir etapa** solicita
-   a narração pela voz configurada da Azul.
+   a narração, disponível apenas para dev e estagiário dev com login e acesso à Azul.
 5. Escreva uma dúvida em **Perguntar à Azul** para continuar o tutorial. Se o
    formulário mudar, **Atualizar etapas com a Azul** gera um plano atualizado.
 6. **Escolher outro tutorial** retorna aos cartões. Escape ou o botão de fechar

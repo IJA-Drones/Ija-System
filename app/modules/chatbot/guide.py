@@ -151,6 +151,10 @@ def build(user, page):
         except BuildError:
             # Isolated deployments may omit the training module entirely.
             pass
-    add(*RECORDED_STEPS['continue'],
-        '[data-compose-input]', training)
+    if voice.available(user):
+        add(*RECORDED_STEPS['continue'], '[data-compose-input]', training)
+    else:
+        add('Continue com a Azul',
+            'Escreva sua dúvida e diga em qual etapa precisa de ajuda. Você pode reabrir este guia quando quiser.',
+            '[data-compose-input]', training)
     return steps

@@ -17,9 +17,8 @@ from flask import current_app, jsonify, request, send_file, url_for
 from flask_login import current_user
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 
-from app.modules.chatbot.scope import chat_key
+from app.modules.chatbot.scope import can_use_voice, chat_key
 from app.modules.chatbot import audio_cache, recordings, settings, metering, control_store, voice_profiles
-from app.modules.gestao_ti.permissions import can_access_endpoint
 
 MAX_TEXT = 3000
 MAX_BODY = 24000
@@ -32,10 +31,8 @@ DIALOGUE_STYLE = ('CONVERSA POR VOZ: responda em português brasileiro, com até
                   'Mantenha a identidade definida pelo sistema. Não amplie o escopo nem confirme ações que não realizou.')
 
 
-def available():
-    return bool(current_app.config.get('AZUL_VOICE_ENABLED', True)
-                and settings.get('sound_enabled')
-                and current_app.config.get('OPENAI_API_KEY'))
+def available(user=None, *, public=False):
+    return settings.audio_flags(user, public=public)['sound_enabled']
 
 
 def serializer():
@@ -43,7 +40,7 @@ def serializer():
 
 
 def offer(text, user):
-    if not available() or not isinstance(text, str) or not 0 < len(text) <= MAX_TEXT:
+    if not available(user) or not isinstance(text, str) or not 0 < len(text) <= MAX_TEXT:
         return None
     return recordings.decorate({'url': url_for('main.azul_voice'),
             'token': serializer().dumps({'user': str(user.get_id()),
@@ -196,8 +193,8 @@ def deliver(text, scope, consume_quota):
 
 
 def reply():
-    if not can_access_endpoint(current_user, 'main.azul_help', 'POST', legacy=True):
-        return jsonify(error='Seu acesso não permite usar a voz da Azul.'), 403
+    if not can_use_voice():
+        return jsonify(error='Seu acesso não permite usar a voz da Azul.', code='audio_forbidden'), 403
     if not request.is_json:
         return jsonify(error='Envie a solicitação em JSON.'), 415
     raw = request.stream.read(MAX_BODY + 1)

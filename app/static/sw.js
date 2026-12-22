@@ -1,6 +1,6 @@
 // static/sw.js — servido em /sw.js (escopo raiz). Push em qualquer página + cache do shell do aplicativo (/m/).
-const CACHE = "ija-app-movel-v21-bossa";
-const SHELL = ["/static/js/azul-runtime.js", "/static/css/components/azul-voice-call.css", "/static/css/components/azul-composer.css", "/static/js/azul-composer.js", "/static/js/azul-voice-chat.js", "/static/js/azul-mic-processor.js", "/m/", "/static/css/app-movel.css", "/static/js/app-movel.js", "/static/js/compartilhar.js", "/static/img/logo_oceano_azul_light.png",
+const CACHE = "ija-app-movel-v22-voz";
+const SHELL = ["/static/js/azul-runtime.js", "/static/css/components/azul-voice-call.css", "/static/css/components/azul-composer.css", "/static/js/azul-composer.js", "/static/js/azul-voice-chat.js", "/static/js/azul-mic-processor.js", "/static/css/app-movel.css", "/static/js/app-movel.js", "/static/js/compartilhar.js", "/static/img/logo_oceano_azul_light.png",
   "/static/css/components/azul-help.css", "/static/css/components/azul-drone.css", "/static/css/pages/portal_chatbot.css",
   "/static/js/azul-companion.js", "/static/js/azul-drag.js", "/static/js/portal-chat-mobile.js", "/static/js/portal-chatbot.js",
   "/static/css/components/azul-tutorial-launcher.css", "/static/css/pages/azul-tutorial.css", "/static/js/azul-tutorial-launcher.js", "/static/js/azul-tutorial.js",
@@ -8,7 +8,9 @@ const SHELL = ["/static/js/azul-runtime.js", "/static/css/components/azul-voice-
   "/static/img/icon-192.png", "/static/img/icon-512.png", "/static/manifest-portal.json", "/static/manifest-cidadao.json"];
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)).catch(() => {}).then(() => self.skipWaiting()));
+  // O modo offline usa apenas o HTML anônimo, sem controles ou ofertas de voz de outro login.
+  const offlinePage = new Request("/m/", { credentials: "omit", cache: "no-store" });
+  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll([...SHELL, offlinePage])).catch(() => {}).then(() => self.skipWaiting()));
 });
 self.addEventListener("activate", (event) => {
   event.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
@@ -19,11 +21,7 @@ self.addEventListener("fetch", (event) => {
   if (url.origin === self.location.origin && (url.pathname === '/api/ortomosaicos' || url.pathname.startsWith('/api/ortomosaicos/uploads'))) return;
   if (event.request.method !== "GET" || url.origin !== self.location.origin) { event.respondWith(fetch(event.request)); return; }
   if (url.pathname === "/m/" || url.pathname === "/m") {
-    // Shell: rede primeiro (token CSRF e versão novos), cache quando sem rede.
-    event.respondWith(fetch(event.request).then((response) => {
-      if (response.ok) { const copy = response.clone(); caches.open(CACHE).then((cache) => cache.put("/m/", copy)); }
-      return response;
-    }).catch(() => caches.match("/m/")));
+    event.respondWith(fetch(event.request).catch(() => caches.match("/m/")));
     return;
   }
   if (SHELL.includes(url.pathname)) {
@@ -34,15 +32,8 @@ self.addEventListener("fetch", (event) => {
     })));
     return;
   }
-  // Recorded public phrases are immutable by content version. Never cache private voice POSTs.
-  if (/^\/static\/audio\/azul-falas\/[a-f0-9]{64}\.wav$/.test(url.pathname)) {
-    event.respondWith(caches.open(CACHE).then(async cache => {
-      const hit = await cache.match(event.request);
-      if (hit) return hit;
-      const response = await fetch(event.request);
-      if (response.ok) await cache.put(event.request, response.clone());
-      return response;
-    }));
+  if (url.pathname.startsWith("/static/audio/azul-")) {
+    event.respondWith(fetch(event.request, { cache: "no-store" }));
     return;
   }
   event.respondWith(fetch(event.request)); // /api/ e demais rotas: só rede

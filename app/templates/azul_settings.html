@@ -39,7 +39,8 @@
         <section id="azmPanelbehavior" role="tabpanel" aria-labelledby="azmTabbehavior" data-panel="behavior" hidden>
           <div class="azm-section-head"><div><h2>Como a AZUL atende</h2><p>Controle a experiência e acrescente informações de referência.</p></div></div>
           <div class="azm-card">
-            {{ check('sound_enabled','Som do chatbot','Desativa toda saída de áudio: ligação, respostas e falas gravadas, inclusive no guia.') }}
+            <p class="azm-note">Só devs e estagiários dev conectados com acesso à Azul podem usar voz e microfone, inclusive no Portal do Cidadão.</p>
+            {{ check('sound_enabled','Som do chatbot','Controla o áudio das chamadas, das respostas e dos guias.') }}
             {{ check('microphone_enabled','Ditado pelo microfone','Permite transformar fala em texto. A transcrição tem cobrança própria.') }}
             {{ check('conversation_enabled','Conversa por voz','Disponível quando som e microfone estão ativos.') }}
             {{ check('enabled','Geração de respostas novas','Ao pausar, guias e respostas locais continuam disponíveis.') }}
@@ -55,7 +56,7 @@
             <p class="azm-note">JET é a voz feminina brasileira padrão da Azul, com timbre grave, baixo e aveludado. Ela mantém a mesma direção vocal nas falas prontas, nos guias e nas respostas geradas.</p>
             <div class="azm-grid">
               {% for name in ['jet', 'bossa', 'reyna', 'jett'] %}<div class="azm-field"><strong>{{ voice_profiles[name].label }}</strong>
-                {% if voice_previews[name] and cfg.sound_enabled %}<audio controls preload="none" src="{{ voice_previews[name][1] }}" aria-label="Amostra da voz {{ name|capitalize }}"></audio>
+                {% if voice_previews.get(name) %}<audio controls preload="none" src="{{ voice_previews[name][1] }}" aria-label="Amostra da voz {{ name|capitalize }}"></audio>
                 {% else %}<small>{{ 'Ative o som da Azul para ouvir a amostra.' if not cfg.sound_enabled else 'Amostra ainda não disponível.' }}</small>{% endif %}
               </div>{% endfor %}
             </div>

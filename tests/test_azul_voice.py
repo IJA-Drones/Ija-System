@@ -52,8 +52,8 @@ def test_voice_rechecks_session_scope_user_and_permission(env, context, change):
         user.trabalha_agro = False
     elif change == 'user':
         user.id = 10
-    with patch.object(voice, 'synthesize') as provider, patch.object(
-        voice, 'can_access_endpoint', return_value=change != 'permission'):
+    with patch.object(voice, 'synthesize') as provider, patch(
+        'app.modules.chatbot.scope.can_access_endpoint', return_value=change != 'permission'):
         response = client.post(offer['url'], json={'token': offer['token']})
     assert response.status_code == (403 if change == 'permission' else 409)
     provider.assert_not_called()

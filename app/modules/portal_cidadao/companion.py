@@ -6,7 +6,8 @@ import json
 from flask import current_app, jsonify, request, session, url_for
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 
-from app.modules.chatbot import voice, speech_input, settings, control_store
+from app.modules.chatbot import voice, settings, control_store
+from app.modules.chatbot.scope import can_use_voice
 from .chatbot import chat_token, consume_quota
 from .institutional import OCEANO_AZUL_SUMMARY, OCEANO_AZUL_URL
 
@@ -26,10 +27,6 @@ QUICK_ANSWERS = {
 }
 
 
-def available():
-    return voice.available() and current_app.config.get('PORTAL_AZUL_VOICE_ENABLED', True)
-
-
 def serializer():
     return URLSafeTimedSerializer(current_app.secret_key, salt='azul-public-narration-v1')
 
@@ -39,7 +36,7 @@ def session_fingerprint():
 
 
 def offer(text):
-    if ('main.portal_azul_voice' not in current_app.view_functions or not available()
+    if ('main.portal_azul_voice' not in current_app.view_functions or not voice.available(public=True)
             or not isinstance(text, str) or not 0 < len(text) <= voice.MAX_TEXT):
         return None
     return voice.recordings.decorate({'url': url_for('main.portal_azul_voice'),
@@ -93,20 +90,25 @@ def _context():
         'com o serviço responsável. A disponibilidade dessas informações depende do '
         'cadastro público do município.',
         [{'label': 'Contatos das prefeituras', 'url': url_for('main.portal_contatos')}])
-    add('Converse ou ouça a Azul',
-        'Escreva uma dúvida sobre saúde, prevenção ou uso do portal. Nas respostas com '
-        'áudio disponível, escolha Ouvir resposta. A voz é gerada por inteligência '
-        'artificial e só começa quando você pede. Você pode interromper quando quiser.')
+    audio_policy = settings.policy(public=True)
+    if audio_policy['sound_enabled']:
+        add('Converse ou ouça a Azul',
+            'Escreva uma dúvida sobre saúde, prevenção ou uso do portal. Nas respostas com '
+            'áudio disponível, escolha Ouvir resposta. A voz é gerada por inteligência '
+            'artificial e só começa quando você pede. Você pode interromper quando quiser.')
+    else:
+        add('Converse com a Azul',
+            'Escreva uma dúvida sobre saúde, prevenção ou uso do portal. Evite enviar dados pessoais pelo chat.')
     return {'public_azul': True, 'public_azul_guide': steps,
             'public_azul_usage_scope':hashlib.sha256(chat_token().encode()).hexdigest()[:24],
-            'public_azul_audio_policy':settings.policy(public=True),
+            'public_azul_audio_policy': audio_policy,
             'public_azul_transcribe_url': url_for('main.portal_azul_transcribe')
-                if speech_input.available() and current_app.config.get('PORTAL_AZUL_VOICE_ENABLED', True) else '',
+                if audio_policy['microphone_enabled'] else '',
             'public_azul_tutorial_url': url_for('main.azul_tutorial', publico='publico')
                 if 'main.azul_tutorial' in current_app.view_functions else None,
             'public_azul_has_form': request.endpoint == 'main.portal_cidadao',
             'public_azul_report_url': report_url, 'portal_chat_token': chat_token(),
-            'public_azul_voice': available(), 'public_azul_speech': {
+            'public_azul_voice': audio_policy['sound_enabled'], 'public_azul_speech': {
                 'welcome': offer(WELCOME), 'welcome_text': WELCOME,
                 'institutional': offer(OCEANO_AZUL_SUMMARY),
                 'quick': {question: {'answer': answer, 'speech': offer(answer)}
@@ -123,6 +125,8 @@ def context():
 
 
 def reply():
+    if not can_use_voice():
+        return jsonify(error='Seu acesso não permite usar a voz da Azul.', code='audio_forbidden'), 403
     expected = session.get('portal_chat_token', '')
     supplied = request.headers.get('X-Portal-Chat-Token', '')
     if not expected or not hmac.compare_digest(expected.encode(), supplied.encode()):
@@ -146,6 +150,6 @@ def reply():
     text = source.get('text')
     if not isinstance(text, str) or not 0 < len(text) <= voice.MAX_TEXT:
         return jsonify(error='Não foi possível preparar este áudio.'), 400
-    if not available():
+    if not voice.available(public=True):
         return jsonify(error='A voz está indisponível. Você pode continuar lendo a resposta.'), 503
     return voice.deliver(text, ['public', source['session']], lambda: consume_quota(voice=True))

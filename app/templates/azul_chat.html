@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from '_azul_drone.html' import drone with context %}
+{% set azul_microphone = azul_transcribe_url|default('') and azul_audio_policy.microphone_enabled %}
 {% block title %}{{ azul_agent_name|default('Azul') }} · Conversa | Oceano Azul{% endblock %}
 {% block extra_styles %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/components/azul-help.css', v='20261124-rich-text') }}">
@@ -36,7 +37,7 @@
     <div class="azul-page-body">
       <div class="azul-conversation">
         {% include '_azul_guide.html' %}
-        {% include '_azul_voice_call.html' %}
+        {% if azul_microphone %}{% include '_azul_voice_call.html' %}{% endif %}
         <div class="azul-empty" data-empty>
           {{ drone('azul-drone-large') }}
           <span class="azul-eyebrow">{{ azul_agent_title|default('Inteligência do sistema')|upper }}</span>
@@ -93,9 +94,9 @@
 {% endblock %}
 {% block scripts %}
 {{ super() }}
-<script src="{{ url_for('static', filename='js/azul-runtime.js', v='20261222-kanban') }}" defer></script>
-<script src="{{ url_for('static', filename='js/azul-companion.js', v='20261124-bossa-v1') }}" defer></script>
-<script src="{{ url_for('static', filename='js/azul-voice-chat.js', v='20261124-bossa-v1') }}" defer></script>
+<script src="{{ url_for('static', filename='js/azul-runtime.js', v='20261222-voice') }}" defer></script>
+<script src="{{ url_for('static', filename='js/azul-companion.js', v='20261222-voice') }}" defer></script>
+{% if azul_microphone %}<script src="{{ url_for('static', filename='js/azul-voice-chat.js', v='20261222-voice') }}" defer></script>{% endif %}
 <script src="{{ url_for('static', filename='js/azul-tutorial-launcher.js', v='20261119-fly1') }}" defer></script>
 {% if not azul_is_agro|default(false) %}<script src="{{ url_for('static', filename='js/azul-dock.js', v='20261222-kanban') }}" defer></script>{% endif %}
 <script src="{{ url_for('static', filename='js/azul-help.js', v='20261222-kanban') }}" defer></script>

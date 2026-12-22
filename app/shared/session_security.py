@@ -8,6 +8,7 @@ from flask import Blueprint, current_app, flash, jsonify, redirect, request, ses
 from flask_login import current_user, logout_user
 
 from app.shared.password_policy import password_policy, security_enabled
+from app.shared.private_uploads import is_azul_recording_request
 
 
 SESSION_KEY = "_ija_security"
@@ -116,7 +117,9 @@ def _touch_session():
 
 
 def enforce_idle_timeout():
-    if not security_enabled() or request.endpoint == "static" or request.path.startswith("/static/"):
+    if not security_enabled():
+        return
+    if (request.endpoint == "static" or request.path.startswith("/static/")) and not is_azul_recording_request():
         return
     if request.path in {"/healthz", "/healthz/full"} or not current_user.is_authenticated:
         return

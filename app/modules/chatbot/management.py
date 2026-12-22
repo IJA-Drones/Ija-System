@@ -5,13 +5,13 @@ import re
 import secrets
 
 import sqlalchemy as sa
-from flask import abort, g, jsonify, make_response, render_template, request, session, url_for
+from flask import abort, jsonify, make_response, render_template, request, session, url_for
 from flask_login import current_user, login_required
 
 from app.shared.access import is_dev_user
+from app.shared.private_uploads import is_azul_recording_request
 from app.modules.chatbot import control_store, metering, recordings, settings
-from app.modules.chatbot.scope import chat_key
-from app.modules.gestao_ti.permissions import can_access_endpoint
+from app.modules.chatbot.scope import can_use_voice, chat_key
 
 
 def require_dev():
@@ -41,6 +41,11 @@ def body(limit=40000):
 
 
 def register_routes(bp):
+    @bp.before_app_request
+    def protect_voice_recordings():
+        if is_azul_recording_request() and not can_use_voice():
+            abort(403)
+
     @bp.app_errorhandler(control_store.BudgetExceeded)
     def budget_error(error):
         return jsonify(error=str(error),answer=str(error),code='azul_budget'),429
@@ -64,7 +69,10 @@ def register_routes(bp):
         for row in history:
             row['fields'] = ', '.join(json.loads(row['fields'])) or 'Sem mudança de valores'
         from app.modules.chatbot import recordings, voice_profiles
-        previews = {name: recordings.find(voice_profiles.SAMPLE, profile=name) for name in ('jet', 'bossa', 'reyna', 'jett')}
+        previews = {}
+        if cfg['sound_enabled'] and can_use_voice():
+            previews = {name: recordings.find(voice_profiles.SAMPLE, profile=name)
+                        for name in ('jet', 'bossa', 'reyna', 'jett')}
         return render_template('azul_settings.html',voice_profiles=voice_profiles.PROFILES, voice_previews=previews, voice_sample=voice_profiles.SAMPLE,azul_settings=cfg,control_csrf=csrf(),
             text_models=settings.TEXT_MODELS,voice_models=settings.VOICE_MODELS,
             transcribe_models=settings.TRANSCRIBE_MODELS,voices=settings.VOICES,history=history)
@@ -108,15 +116,15 @@ def register_routes(bp):
     @bp.post('/api/azul/audio-evento',endpoint='azul_audio_event')
     def audio_event():
         public_token = request.headers.get('X-Portal-Chat-Token')
+        if not public_token and not current_user.is_authenticated:
+            abort(401)
+        if not can_use_voice():
+            abort(403)
         if public_token:
             expected = session.get('portal_chat_token','')
             if not expected or not hmac.compare_digest(expected,public_token):
                 abort(403)
         else:
-            if not current_user.is_authenticated:
-                abort(401)
-            if not can_access_endpoint(current_user,'main.azul_help','POST',legacy=True):
-                abort(403)
             if not hmac.compare_digest(request.headers.get('X-Azul-Chat-Key',''),chat_key(current_user)):
                 abort(409)
         data = body(1024)
@@ -131,13 +139,13 @@ def register_routes(bp):
             known = path.is_file()
         if not known:
             abort(400)
-        if settings.policy()['sound_enabled']:
+        if settings.audio_flags(public=bool(public_token))['sound_enabled']:
             metering.free('voice','recorded',event_id)
         return '',204
 
     @bp.after_app_request
     def management_headers(response):
-        if request.endpoint in {'main.azul_settings','main.azul_settings_api','main.azul_usage',
+        if is_azul_recording_request() or request.endpoint in {'main.azul_settings','main.azul_settings_api','main.azul_usage',
                                 'main.azul_audio_policy','main.azul_audio_event'}:
             response.headers['Cache-Control']='private, no-store'
             response.headers['X-Content-Type-Options']='nosniff'

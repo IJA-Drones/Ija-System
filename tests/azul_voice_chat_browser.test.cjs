@@ -164,6 +164,16 @@ test('a disabled conversation policy stops before requesting microphone permissi
  assert.equal(env.contexts[0].closed,true);
 });
 
+test('voice-only denial ends dictation without closing the text session',async()=>{
+ const env=setup({fetcher:async()=>({ok:false,status:403,json:async()=>({code:'audio_forbidden'})})});
+ env.root.azulAudioPolicy={current:{},check:async()=>true,revoke:()=>env.root.azulVoice.stop()};
+ env.input.value='Minha mensagem';
+ env.dictate.events.click();await settle();speak(env);await settle();
+ assert.equal(env.root.azulVoice.isActive(),false);
+ assert.equal(env.input.value,'Minha mensagem');
+ assert.equal(env.sent.some(event=>event.type==='azul:access-changed'),false);
+});
+
 
 test('IJA Fly opens voice without playing the Azul identity recording', async()=>{
  const env=setup({identity:{agentId:'ija-fly',agentName:'IJA Fly'}});

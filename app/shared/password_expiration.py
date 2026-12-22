@@ -13,6 +13,7 @@ from app.extensions import db
 from app.models import PoliticaSenha
 from app.shared.csrf_security import CSRF_SESSION_KEY
 from app.shared.login_protection import utcnow
+from app.shared.private_uploads import is_azul_recording_request
 
 RENEWAL_KEY = "_ija_password_renewal"
 PASSWORD_SESSION_KEY = "_ija_password_changed_at"
@@ -90,7 +91,9 @@ def valid_csrf(supplied):
 
 
 def enforce_password_expiration():
-    if request.endpoint in {"static", "auth.logout", "main.logout", "healthz", "healthz_full"}:
+    if request.endpoint == "static" and not is_azul_recording_request():
+        return
+    if request.endpoint in {"auth.logout", "main.logout", "healthz", "healthz_full"}:
         return
     if not current_user.is_authenticated:
         return

@@ -426,14 +426,14 @@ def reply(channel):
                          export_preview=None, chat_key=current_key)
         result.headers['Cache-Control'] = 'private, no-store'
         return result, status
+    voice_mode = payload.get('voice') is True and settings.audio_flags()['conversation_enabled']
     if decision.subject == 'health':
         from app.modules.portal_cidadao.chatbot import answer as public_answer
-        from app.modules.chatbot.voice import DIALOGUE_STYLE
         try:
             if not settings.get('enabled') or not current_app.config.get('OPENAI_API_KEY') or not consume_help_quota(current_user.id):
                 return jsonify(answer='A consulta de saúde está indisponível. Tente mais tarde.'), 503
             text, parts = public_answer(topics.health_history(history) + [{'role':'user','content':message}],
-                                        extra_instructions=DIALOGUE_STYLE if payload.get('voice') is True else '',
+                                        extra_instructions=voice.DIALOGUE_STYLE if voice_mode else '',
                                         **({'agent_identity': 'ija-fly'} if fly else {}))
         except control_store.BudgetExceeded:
             raise
@@ -593,7 +593,7 @@ def reply(channel):
                     instructions=(persona.IDENTITY_RULE + SHARED_INSTRUCTIONS if fly else INSTRUCTIONS) + export_instructions
                     + ('\n' + finance_help.STYLE if finance_help.available(context) else '')
                     + settings.context()
-                    + ('\n' + voice.DIALOGUE_STYLE if payload.get('voice') is True else '')
+                    + ('\n' + voice.DIALOGUE_STYLE if voice_mode else '')
                     + '\nCONTEXTO DO SERVIDOR:\n' + json.dumps(context, ensure_ascii=False)
                     + ('\nGUIA DA TELA ATUAL:\n' + json.dumps(agro_help.current_topic(context, page) or finance_help.current_topic(context, page), ensure_ascii=False) if (agro_help.current_topic(context, page) or finance_help.current_topic(context, page)) else '')
                     + '\nMANUAL GERAL (não concede permissões):\n' + json.dumps(faq, ensure_ascii=False),

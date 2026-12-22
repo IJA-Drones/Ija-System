@@ -4,7 +4,7 @@
     const agentName = root.dataset.agentName || 'Azul';
     const agentText = text => root.dataset.agentId === 'ija-fly' ? text.replace(/da (?:AZUL|Azul)/g, 'do IJA Fly').replace(/(?:a |A )?(?:AZUL|Azul)/g, 'IJA Fly') : text;
     if (root.azulCompanion) return;
-    const voiceUrl = root.dataset.voiceUrl || '/api/azul/voz';
+    const voiceUrl = root.dataset.portalChat !== undefined ? '/portal-cidadao/voz' : '/api/azul/voz';
     const guide = root.querySelector('[data-guide]');
     const voiceStatus = root.querySelector('[data-voice-status]');
     let steps = [];
@@ -14,6 +14,13 @@
     let audio = null, audioRequest = null, voiceButton = null, voiceVersion = 0;
     let thinking = false, listening = false, voicePlaying = false, reactionTimer = null, speechContext = null;
     const clips = new Map();
+    // A narração do guia e do resumo também pode ficar fora do painel do chat.
+    const speechButtons = new WeakSet();
+    root.addEventListener('azul:sound-changed', () => {
+      for (const button of document.querySelectorAll('.azul-speak')) {
+        if (speechButtons.has(button)) button.style.display = root.dataset.soundEnabled === '1' ? '' : 'none';
+      }
+    });
     const setVoiceStatus = text => { if (voiceStatus) voiceStatus.textContent = text; };
     function droneState(value) { root.dataset.droneState = value; }
     function settleDrone() { droneState(voicePlaying ? 'speak' : (thinking || audioRequest) ? 'think' : listening ? 'listen' : 'idle'); }
@@ -39,10 +46,11 @@
       clips.clear();
     }
     function attachSpeech(container, offer, idleLabel = 'Ouvir resposta') {
-      if (offer?.engine === 'browser-pt-BR') return;
-      if (!['/api/azul/voz', '/portal-cidadao/voz'].includes(voiceUrl) || !offer || offer.url !== voiceUrl || typeof offer.token !== 'string' || typeof Audio !== 'function') return;
+      if (root.dataset.soundEnabled !== '1' || offer?.engine === 'browser-pt-BR') return;
+      if (!offer || offer.url !== voiceUrl || typeof offer.token !== 'string' || typeof Audio !== 'function') return;
       const recorded = typeof offer.clip === 'string' && /^\/static\/audio\/azul-falas\/[a-f0-9]{64}\.wav(?:\?v=[a-f0-9]{12})?$/.test(offer.clip) ? offer.clip : null;
       const button = document.createElement('button');
+      speechButtons.add(button);
       button.type = 'button';
       button.className = 'azul-speak';
       button.textContent = idleLabel;
@@ -50,6 +58,7 @@
       button.setAttribute('aria-label', idleLabel + ' com voz gerada por inteligência artificial');
       button.setAttribute('aria-pressed', 'false');
       button.addEventListener('click', async event => {
+        if (root.dataset.soundEnabled !== '1') return;
         if (event?.isTrusted && root.azulVoice?.isActive()) {
           const wasPlaying = voiceButton === button;
           root.azulVoice.stop();
@@ -57,9 +66,7 @@
         }
         if (voiceButton === button) { stopVoice(); return; }
         const wasConversation = root.azulVoice?.isActive();
-        if (root.azulAudioPolicy && !await root.azulAudioPolicy.check('sound')) {
-          setVoiceStatus(root.azulAudioPolicy.message || agentText('O som da AZUL está desativado nas configurações.')); return;
-        }
+        if (root.azulAudioPolicy && !await root.azulAudioPolicy.check('sound')) return;
         if (wasConversation && !root.azulVoice?.isActive()) return;
         const sameProfile = !offer.profile || !root.dataset.voiceProfile || offer.profile === root.dataset.voiceProfile;
         const sameStyle = !root.dataset.voiceStyle || offer.style === root.dataset.voiceStyle || (!offer.style && root.dataset.voiceProfile === 'original');
@@ -91,6 +98,10 @@
             if (version !== voiceVersion) return;
             if (!response.ok) {
               const failure = await response.json().catch(() => ({}));
+              if (failure.code === 'audio_forbidden') {
+                root.azulAudioPolicy.revoke();
+                return;
+              }
               if ([401, 403].includes(response.status) || failure.code === 'access_changed') {
                 root.dispatchEvent(new CustomEvent('azul:access-changed'));
                 return;

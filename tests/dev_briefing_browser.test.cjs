@@ -17,6 +17,7 @@ function setup(fetcher,options={}){
   ids.devBriefing.dataset={url:'/dev/briefing',invite:options.invite?'1':'0',clip:options.clip||''};
   ids.devBriefing.hidden=!options.invite;
   const root=new Element(), requests=[], audio=[], speechClicks=[];
+  root.dataset.soundEnabled=options.sound===false?'0':'1';
   root.azulAudioPolicy={check:async()=>options.sound!==false,record(){}};
   root.azulCompanion={stopVoice(){},speaking(){},attachSpeech(container,offer){
     if (!offer) return;
@@ -80,4 +81,15 @@ test('revoked access hides the summary instead of narrating stale data',async()=
   const env=setup(async()=>({ok:false,status:403}),{invite:true});
   await env.ids.devBriefingListen.events.click();await settle();
   assert.equal(env.ids.devBriefing.hidden,true);assert.equal(env.speechClicks.length,0);
+});
+test('revoking only sound keeps the daily briefing readable and hides listening controls',async()=>{
+  const env=setup(response,{invite:true});
+  assert.equal(env.ids.devBriefingListen.hidden,false);
+  env.root.dataset.soundEnabled='0';
+  env.root.dispatchEvent({type:'azul:sound-changed'});
+  assert.equal(env.ids.devBriefingListen.hidden,true);
+  await env.ids.devBriefingRead.events.click();
+  assert.equal(env.ids.devBriefingResult.textContent,'2 falhas nas últimas 24 horas.');
+  assert.equal(env.ids.devBriefingStatus.textContent,'Resumo atualizado.');
+  assert.equal(env.ids.devBriefingSpeech.children.length,0);
 });

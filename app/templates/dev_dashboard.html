@@ -19,7 +19,7 @@
       <div class="dev-hero-tools">
         <button class="btn btn-primary btn-sm" type="button" id="devAnalyzeHealth"><i class="bi bi-stars" aria-hidden="true"></i> Analisar saúde com a Azul</button>
         {% if dev_briefing_enabled|default(false) %}
-        <button class="btn btn-outline-secondary btn-sm" type="button" id="devBriefingOpen"><i class="bi bi-volume-up" aria-hidden="true"></i> Resumo do dia</button>
+        <button class="btn btn-outline-secondary btn-sm" type="button" id="devBriefingOpen"><i class="bi bi-card-text" aria-hidden="true"></i> Resumo do dia</button>
         {% endif %}
         <button class="btn btn-outline-secondary btn-sm" type="button" id="devCopySnapshot"><i class="bi bi-clipboard" aria-hidden="true"></i> Copiar diagnóstico</button>
       </div>
@@ -122,17 +122,17 @@
   <section class="dev-briefing" id="devBriefing" aria-label="Resumo de desenvolvimento com a Azul"
       data-url="{{ url_for('main.dev_dashboard_briefing') }}" data-invite="{{ '1' if dev_briefing_invite else '0' }}"
       data-clip="{{ dev_briefing_clip or '' }}" {% if not dev_briefing_invite %}hidden{% endif %}>
-    <div class="dev-briefing-icon"><i class="bi bi-soundwave" aria-hidden="true"></i></div>
+    <div class="dev-briefing-icon"><i class="bi bi-list-check" aria-hidden="true"></i></div>
     <div class="dev-briefing-main">
       <span class="dev-label">Azul · Seu início de trabalho</span>
-      <h2 class="h5 fw-bold">Gostaria de ouvir suas pendências de hoje?</h2>
-      <p class="small text-muted">Confira {% if azul_dev_priorities and azul_dev_priorities.has_board %}o andamento do Kanban e {% endif %}as falhas das últimas 24 horas. Você escolhe quando ouvir.</p>
+      <h2 class="h5 fw-bold">Suas pendências de hoje</h2>
+      <p class="small text-muted">Confira {% if azul_dev_priorities and azul_dev_priorities.has_board %}o andamento do Kanban e {% endif %}as falhas das últimas 24 horas.</p>
       <div class="d-flex flex-wrap gap-2">
-        <button class="btn btn-primary btn-sm" type="button" id="devBriefingListen"><i class="bi bi-play-fill" aria-hidden="true"></i> Ouvir pendências</button>
+        <button class="btn btn-primary btn-sm" type="button" id="devBriefingListen" hidden><i class="bi bi-play-fill" aria-hidden="true"></i> Ouvir pendências</button>
         <button class="btn btn-outline-secondary btn-sm" type="button" id="devBriefingRead">Ler resumo</button>
         <button class="btn btn-link btn-sm" type="button" id="devBriefingDismiss">Agora não</button>
       </div>
-      <p class="small text-muted mt-2 mb-0" id="devBriefingStatus" role="status">Voz gerada por IA. Nenhum microfone será aberto.</p>
+      <p class="small text-muted mt-2 mb-0" id="devBriefingStatus" role="status"></p>
       <div id="devBriefingResult" class="dev-briefing-result" hidden></div>
       <div id="devBriefingSpeech" class="mt-2"></div>
     </div>
@@ -487,7 +487,7 @@
 {{ super() }}
 <script type="module" src="{{ url_for('static', filename='js/dev-presence-house.js', v='20261216-full') }}"></script>
 <script src="{{ url_for('static', filename='js/dev-timeline.js', v='20261215') }}" defer></script>
-<script src="{{ url_for('static', filename='js/dev-briefing.js', v='20261222-kanban') }}" defer></script>
+<script src="{{ url_for('static', filename='js/dev-briefing.js', v='20261222-voice') }}" defer></script>
 <script>
   (function () {
     const mapsKey = {{ maps_key|tojson }};
