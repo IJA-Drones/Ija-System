@@ -249,7 +249,7 @@ def register_routes(bp):
                     except SAVE_ERRORS as exc:
                         status = save_error(exc, errors, invalid_status=400)
                     else:
-                        mark_outcome("CHECKLIST_AGRO_CORRIGIDO", "SUCESSO")
+                        mark_outcome("CHECKLIST_AGRO_EDIT", "SUCESSO")
                         flash("Checklist atualizado com sucesso.", "success")
                         return redirect(back, code=303)
             remind_image_selection(errors)

@@ -12,6 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app import create_app
 from app.extensions import db
 from app.models import (
+    AuditoriaUsuario,
     CentralTiPerfilConfiguracao,
     CentralTiSelecao,
     ChecklistSemanalAgro,
@@ -355,6 +356,15 @@ def edit_revision(client, url, kind):
     return re.search(r'name="checklist_revision" value="([^"]+)"', page.text)[1]
 
 
+def assert_edit_audited(app, response, user_id, checklist_id):
+    with app.app_context():
+        audit = AuditoriaUsuario.query.filter_by(
+            requisicao_id=response.headers["X-Request-ID"], tipo_evento="CHECKLIST_AGRO_EDIT",
+        ).one()
+        assert len(audit.tipo_evento) <= AuditoriaUsuario.tipo_evento.type.length
+        assert (audit.usuario_id, audit.objeto_id, audit.resultado) == (user_id, str(checklist_id), "SUCESSO")
+
+
 def test_pilot_edits_own_previous_week_without_changing_current_record(app, form, admin_records, skybox_files, monkeypatch):
     pilot, other = logged_client(app), logged_client(app, 3)
     vehicle_id = admin_records["veiculo"]
@@ -370,7 +380,9 @@ def test_pilot_edits_own_previous_week_without_changing_current_record(app, form
     data = {**form, "checklist_revision": edit_revision(pilot, edit_url, "veiculo"),
             "km_leitura": "1350", "assinatura_piloto": "ignored", "nome_responsavel": "Outro nome"}
     assert other.post(edit_url, data={**data, "imagens_veiculo": photo()}).status_code == 404
-    assert pilot.post(edit_url, data={**data, "imagens_veiculo": photo()}).status_code == 303
+    saved = pilot.post(edit_url, data={**data, "imagens_veiculo": photo()})
+    assert saved.status_code == 303
+    assert_edit_audited(app, saved, 1, vehicle_id)
     assert len(skybox_files) == 1 and rendered_data(pilot.get(URL))["saved"] == current
     with app.app_context():
         row = db.session.get(ChecklistSemanalAgro, vehicle_id)
@@ -402,6 +414,7 @@ def test_agro_management_can_add_and_replace_photos_with_revision_control(app, f
     data = {**form, "checklist_revision": edit_revision(client, edit_url, "drone")}
     result = client.post(edit_url, data={**data, "imagens_drone": photo()})
     assert result.status_code == 303 and len(skybox_files) == 1
+    assert_edit_audited(app, result, 4, admin_records["drone"])
     first = rendered_data(logged_client(app).get(URL))["saved"]["2"]["images"][0]
     assert first["url"] in client.get(edit_url).text
     assert client.post(edit_url, data={**data, "imagens_drone": photo()}).status_code == 409
