@@ -107,6 +107,9 @@ def test_empty_monitor_does_not_create_upload_storage(app):
     response = c.get(PAGE)
     assert response.status_code == 200
     assert b'dev-video-uploads.js' in response.data
+    assert b'data-video-url="/os/OS_ID/video"' in response.data
+    assert b'data-stop-url="/dev/envios-videos/SESSION_ID/interromper"' in response.data
+    assert b'data-resume-url="/dev/envios-videos/SESSION_ID/retomar"' in response.data
     assert 'private, no-store' == response.headers['Cache-Control']
     response = c.get(PAGE + '/data')
     assert response.json['items'] == []

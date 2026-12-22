@@ -1,84 +1,110 @@
 {% extends 'base.html' %}
 {% block title %}Envios de vídeos · Dev{% endblock %}
 {% block extra_styles %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/dev_video_uploads.css', v='20261221a') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/dev_video_uploads.css', v='20261222a') }}">
 {% endblock %}
 {% block content %}
-<div class="container-fluid py-4 video-monitor" id="videoUploadMonitor"
+<div class="video-monitor" id="videoUploadMonitor"
      data-url="{{ url_for('main.dev_video_uploads_data') }}"
      data-stop-url="{{ url_for('main.dev_video_upload_stop', session_id='SESSION_ID') }}"
-     data-resume-url="{{ url_for('main.dev_video_upload_resume', session_id='SESSION_ID') }}">
-  <div class="d-flex flex-wrap align-items-start justify-content-between gap-3 mb-4">
+     data-resume-url="{{ url_for('main.dev_video_upload_resume', session_id='SESSION_ID') }}"
+     data-video-url="{{ url_for('main.os_video', os_id=0)|replace('/0/video', '/OS_ID/video') }}">
+  <div class="vm-heading">
     <div>
-      <span class="badge bg-primary mb-2">DEV · Acompanhamento</span>
-      <h1 class="h3 fw-bold mb-2">Envios de vídeos</h1>
-      <p class="text-muted mb-0">Acompanhe a fila de todos os pilotos, do recebimento até o Skybox.</p>
+      <a class="vm-back" href="{{ url_for('main.dev_dashboard') }}"><i class="bi bi-arrow-left" aria-hidden="true"></i>Painel Dev</a>
+      <h1>Envios de vídeos</h1>
     </div>
-    <a class="btn btn-outline-secondary" href="{{ url_for('main.dev_dashboard') }}"><i class="bi bi-arrow-left me-1" aria-hidden="true"></i>Painel Dev</a>
+    <div class="vm-sync">
+      <span id="monitorUpdated" title="Horário de Brasília. Atualização automática a cada 5 segundos.">Carregando envios…</span>
+      <button class="vm-button" type="button" id="monitorRefresh" aria-label="Atualizar">
+        <i class="bi bi-arrow-clockwise" aria-hidden="true"></i><span>Atualizar</span>
+      </button>
+    </div>
   </div>
 
-  <div class="video-monitor-stats mb-4" aria-label="Resumo dos envios">
-    <div class="card"><div class="card-body"><span class="text-muted">Vagas ocupadas</span><strong id="monitorActive">—</strong><small>Recebimento e processamento · limite de 4</small></div></div>
-    <div class="card"><div class="card-body"><span class="text-muted">Na fila</span><strong id="monitorWaiting">—</strong><small>Aguardando uma vaga</small></div></div>
-    <div class="card"><div class="card-body"><span class="text-muted">Sem atualização</span><strong id="monitorInactive">—</strong><small>Há mais de 2 minutos</small></div></div>
-    <div class="card"><div class="card-body"><span class="text-muted">Com erro</span><strong id="monitorErrors">—</strong><small>No histórico exibido e na fila</small></div></div>
-    <div class="card"><div class="card-body"><span class="text-muted">Interrompidos</span><strong id="monitorCancelled">—</strong><small>No histórico exibido</small></div></div>
-    <div class="card"><div class="card-body"><span class="text-muted">Concluídos</span><strong id="monitorSuccess">—</strong><small>No histórico exibido</small></div></div>
+  <div class="vm-stats" role="group" aria-label="Resumo dos envios. Selecione um indicador para filtrar.">
+    <button type="button" class="vm-capacity" data-monitor-filter="occupied" aria-pressed="false">
+      <span>Vagas ocupadas</span><strong id="monitorActive">—</strong>
+      <span class="vm-slots" id="monitorSlots" aria-hidden="true"></span>
+    </button>
+    {% for key, state, icon, label in [
+      ('Waiting', 'waiting', 'hourglass-split', 'Na fila'),
+      ('Inactive', 'inactive', 'clock-history', 'Sem atualização'),
+      ('Errors', 'error', 'exclamation-circle', 'Com erro'),
+      ('Cancelled', 'cancelled', 'slash-circle', 'Interrompidos'),
+      ('Success', 'success', 'check-circle', 'Concluídos')
+    ] %}
+    <button type="button" class="vm-metric vm-{{ state }}" data-monitor-filter="{{ state }}" aria-pressed="false">
+      <i class="bi bi-{{ icon }}" aria-hidden="true"></i>
+      <span>{{ label }}</span><strong id="monitor{{ key }}">—</strong>
+    </button>
+    {% endfor %}
   </div>
 
-  <section class="card" aria-label="Fila global de vídeos">
-    <div class="card-body border-bottom">
-      <div class="d-flex flex-wrap justify-content-between align-items-end gap-3">
-        <div class="d-flex flex-wrap gap-3 video-monitor-filters">
-          <div>
-            <label class="form-label small" for="monitorSearch">Buscar piloto, conta, OS ou arquivo</label>
-            <input class="form-control" type="search" id="monitorSearch" placeholder="Nome ou número da OS" autocomplete="off">
-          </div>
-          <div>
-            <label class="form-label small" for="monitorFilter">Situação</label>
-            <select class="form-select" id="monitorFilter">
-              <option value="all">Todas</option>
-              <option value="ongoing">Em andamento</option>
-              <option value="waiting">Na fila</option>
-              <option value="stalled">Sem partes novas</option>
-              <option value="inactive">Sem atualização</option>
-              <option value="cancelling">Interrompendo</option>
-              <option value="cancelled">Interrompidos</option>
-              <option value="error">Com erro</option>
-              <option value="success">Concluídos</option>
-            </select>
-          </div>
-        </div>
-        <button class="btn btn-outline-primary" type="button" id="monitorRefresh"><i class="bi bi-arrow-clockwise me-1" aria-hidden="true"></i>Atualizar</button>
+  <div class="vm-tools">
+    <h2><span id="monitorHeading">Fila de envios</span> <span class="vm-count" id="monitorCount">—</span></h2>
+    <div class="vm-filters" role="search" aria-label="Filtrar fila e histórico">
+      <label class="vm-field vm-search">
+        <i class="bi bi-search" aria-hidden="true"></i>
+        <input type="search" id="monitorSearch" aria-label="Buscar piloto, conta, equipe, prefeitura, OS ou arquivo" placeholder="Buscar OS, piloto ou arquivo" autocomplete="off">
+      </label>
+      <label class="vm-field vm-select">
+        <i class="bi bi-funnel" aria-hidden="true"></i>
+        <select id="monitorFilter" aria-label="Situação">
+          <option value="all">Todas as situações</option>
+          <option value="attention">Exigem atenção</option>
+          <option value="occupied">Vagas ocupadas</option>
+          <option value="ongoing">Em andamento</option>
+          <option value="waiting">Na fila</option>
+          <option value="stalled">Sem partes novas</option>
+          <option value="inactive">Sem atualização</option>
+          <option value="cancelling">Interrompendo</option>
+          <option value="cancelled">Interrompidos</option>
+          <option value="error">Com erro</option>
+          <option value="success">Concluídos</option>
+        </select>
+        <i class="bi bi-chevron-down" aria-hidden="true"></i>
+      </label>
+      <button class="vm-button vm-clear" type="button" id="monitorClear" hidden>Limpar</button>
+    </div>
+  </div>
+  <div class="alert alert-warning mb-3" id="monitorFailure" role="alert" hidden></div>
+  <div id="monitorStopStatus" role="status" hidden></div>
+  <form id="monitorResume" class="vm-resume" hidden>
+    <label id="monitorResumeTitle" for="monitorResumeFile">Selecione o vídeo original</label>
+    <input class="form-control" type="file" id="monitorResumeFile" accept=".mp4,.mov,.webm,.m4v,.lrf" required>
+    <div class="vm-actions">
+      <button class="vm-button vm-primary" type="submit">Verificar e retomar</button>
+      <button class="vm-button" id="monitorResumeClose" type="button">Fechar</button>
+    </div>
+    <p id="monitorResumeStatus" role="status"></p>
+  </form>
+
+  <section id="monitorPending" class="vm-queue" aria-label="Fila de envios"></section>
+  <section id="monitorHistory" aria-label="Histórico de envios" hidden>
+    <h2 id="monitorHistoryHeading">Histórico <span class="vm-count" id="monitorHistoryCount"></span></h2>
+    <div class="vm-history">
+      <div class="vm-columns" aria-hidden="true">
+        <span>OS / Vídeo</span><span>Piloto / Equipe</span><span>Situação</span><span>Duração</span><span>Última atividade</span>
       </div>
-      <p class="small text-muted mt-3 mb-0" id="monitorUpdated" role="status" aria-live="polite">Carregando envios…</p>
-      <div class="alert alert-warning mt-3 mb-0" id="monitorFailure" role="alert" hidden></div>
-      <div id="monitorStopStatus" role="status" aria-live="polite" hidden></div>
-      <form id="monitorResume" class="border rounded p-3 mt-3" hidden>
-        <label class="form-label" id="monitorResumeTitle" for="monitorResumeFile">Selecione o vídeo original</label>
-        <input class="form-control mb-2" type="file" id="monitorResumeFile" accept=".mp4,.mov,.webm,.m4v,.lrf" required>
-        <button class="btn btn-primary btn-sm" type="submit">Verificar e retomar</button>
-        <button class="btn btn-outline-secondary btn-sm" id="monitorResumeClose" type="button">Fechar</button>
-        <p class="small mt-2 mb-0" id="monitorResumeStatus" role="status"></p>
-      </form>
-    </div>
-    <div class="table-responsive">
-      <table class="table align-middle mb-0 video-monitor-table">
-        <thead><tr><th scope="col">Piloto / conta de envio</th><th scope="col">OS / equipe</th><th scope="col">Vídeo</th><th scope="col">Situação / fila</th><th scope="col">Progresso</th><th scope="col">Quando começou</th><th scope="col">Duração</th><th scope="col">Última atividade</th></tr></thead>
-        <tbody id="monitorRows"></tbody>
-      </table>
-    </div>
-    <p class="text-muted text-center py-5 mb-0" id="monitorEmpty" hidden>Nenhum envio encontrado.</p>
-    <div class="card-footer small text-muted">
-      <p class="mb-1">Atualização automática a cada 5 segundos enquanto esta página estiver visível. A porcentagem se refere à etapa indicada.</p>
-      <p class="mb-1">A duração inclui a espera na fila, o recebimento e o processamento até a conclusão. Em registros antigos, pode contar apenas desde o processamento, conforme indicado.</p>
-      <p class="mb-1">Exibimos todos os envios pendentes registrados no servidor e os últimos 100 finalizados. Vídeos guardados apenas no aparelho aparecem após a conexão do piloto.</p>
-      <p class="mb-0">“Sem atualização” indica ausência de sinal recente do aparelho ou do processamento. “Sem partes novas” indica que o aparelho ainda dá sinal e nenhuma parte foi confirmada nos últimos dois minutos. A contagem de vagas reflete a última situação registrada.</p>
+      <div id="monitorRows"></div>
+      <div class="vm-pages" id="monitorPages" hidden>
+        <span id="monitorRange" role="status"></span>
+        <button type="button" class="vm-button" id="monitorPrev" aria-label="Página anterior"><i class="bi bi-chevron-left" aria-hidden="true"></i></button>
+        <button type="button" class="vm-button" id="monitorNext" aria-label="Próxima página"><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
     </div>
   </section>
+  <p class="vm-empty" role="status" id="monitorEmpty" hidden>Nenhum envio encontrado.</p>
+  <details class="vm-help">
+    <summary><i class="bi bi-info-circle" aria-hidden="true"></i> Como funciona o monitor</summary>
+    <p>O painel é atualizado a cada 5 segundos com a página visível. Os horários seguem o fuso de Brasília. O histórico mostra os últimos 100 envios finalizados.</p>
+    <p>A porcentagem é da etapa atual. Primeiro o servidor recebe o vídeo do aparelho. Depois, processa o arquivo e o envia ao Skybox. A duração inclui a espera na fila, exceto quando só há registro do processamento.</p>
+    <p>Após 2 minutos sem sinal, o envio aparece como “Sem atualização”. Em “Sem partes novas”, o aparelho continua conectado, mas nenhuma parte foi confirmada nesse intervalo. Vídeos só aparecem aqui após o primeiro contato com o servidor.</p>
+  </details>
   <noscript><p class="alert alert-warning mt-3">Ative o JavaScript para acompanhar os envios.</p></noscript>
 </div>
 {% endblock %}
 {% block scripts %}
-<script src="{{ url_for('static', filename='js/dev-video-uploads.js', v='20261221a') }}" defer></script>
+<script src="{{ url_for('static', filename='js/dev-video-uploads.js', v='20261222a') }}" defer></script>
 {% endblock %}
