@@ -11,7 +11,7 @@ from flask_login import current_user, login_required
 from app.shared.access import is_dev_user
 from app.shared.private_uploads import is_azul_recording_request
 from app.modules.chatbot import control_store, metering, recordings, settings
-from app.modules.chatbot.scope import can_use_voice, chat_key
+from app.modules.chatbot.scope import can_use_voice, chat_key, usage_scope
 
 
 def require_dev():
@@ -111,7 +111,13 @@ def register_routes(bp):
 
     @bp.get('/api/azul/politica',endpoint='azul_audio_policy')
     def policy():
-        return jsonify(settings.policy(public=request.args.get('audience')=='public'))
+        public = request.args.get('audience') == 'public'
+        result = settings.policy(public=public)
+        if not public and can_use_voice():
+            result['usage_scope'] = usage_scope(chat_key(current_user))
+        response = jsonify(result)
+        response.headers['Cache-Control'] = 'private, no-store'
+        return response
 
     @bp.post('/api/azul/audio-evento',endpoint='azul_audio_event')
     def audio_event():

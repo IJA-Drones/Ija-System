@@ -14,6 +14,13 @@ from app.modules.chatbot.scope import can_use_voice, chat_key
 MAX_SECONDS = 30
 MAX_BODY = 1024 * 1024
 SAMPLE_RATE = 16000
+COMMON_KEYWORDS = ('AZUL', 'Oceano Azul', 'dengue', 'LIRAa', 'SINAN', 'UVIS')
+# Use fixed vocabulary only. Never send account data or chat history as hints.
+INTERNAL_KEYWORDS = COMMON_KEYWORDS + (
+    'Kanban', 'painel DEV', 'Central de TI', 'OS', 'ordens de serviço', 'RD',
+    'COVISA', 'IJA Fly', 'Agro', 'Financeiro', 'Estoque', 'Solicitações',
+    'Auditoria', 'Backups', 'filtrar', 'preencha', 'selecione', 'clique',
+)
 
 
 def canonical_audio(raw):
@@ -33,16 +40,19 @@ def canonical_audio(raw):
     return clean.getvalue()
 
 
-def transcribe(audio):
+def transcribe(audio, *, public=False):
     model = settings.get('transcribe_model')
+    keywords = COMMON_KEYWORDS if public else INTERNAL_KEYWORDS
     seconds = (len(audio)-44)/(SAMPLE_RATE*2)
     event = metering.start('transcription',model,audio_seconds=seconds)
     result = None
     failed = True
     try:
         with OpenAI(api_key=current_app.config['OPENAI_API_KEY'], timeout=30, max_retries=0) as client:
-            hints = ({'extra_body':{'languages':['pt'], 'keywords':['AZUL','Oceano Azul','dengue','LIRAa','SINAN','UVIS']}}
-                     if model=='gpt-transcribe' else {'language':'pt','prompt':'AZUL, Oceano Azul, dengue, LIRAa, SINAN, UVIS.'})
+            if model == 'gpt-transcribe':
+                hints = {'extra_body': {'languages': ['pt'], 'keywords': list(keywords)}}
+            else:
+                hints = {'language': 'pt', 'prompt': ', '.join(keywords) + '.'}
             result = client.audio.transcriptions.create(model=model,file=('fala.wav',audio,'audio/wav'),**hints)
         text = result.text.strip()
         if not 0 < len(text) <= settings.get('max_message_chars'):
@@ -73,6 +83,12 @@ def reply(*, public=False):
         return jsonify(error='Modo de microfone inválido.'),400
     if mode=='conversation' and not flags['conversation_enabled']:
         return jsonify(error='A conversa por voz foi desativada. Você pode continuar pelo texto.'),503
+    action_page = None
+    if not public and mode == 'conversation' and 'X-Azul-Action-Page' in request.headers:
+        from app.modules.chatbot.voice_actions import page_id
+        action_page = page_id(current_user, request.headers['X-Azul-Action-Page'])
+        if not action_page:
+            return jsonify(error='Os comandos de voz não estão disponíveis nessa tela.'), 403
     if request.mimetype != 'audio/wav':
         return jsonify(error='Formato de áudio inválido.'), 415
     raw = request.stream.read(MAX_BODY + 1)
@@ -96,7 +112,11 @@ def reply(*, public=False):
     if not voice.VOICE_SLOTS.acquire(blocking=False):
         return jsonify(error='A conversa por voz está ocupada. Tente novamente em instantes.'), 503
     try:
-        text = transcribe(audio)
+        text = transcribe(audio, public=public)
+        if action_page:
+            if supplied != chat_key(current_user) or not settings.audio_flags()['conversation_enabled']:
+                return jsonify(error='Seu acesso mudou. Recarregue a página.', code='access_changed'), 409
+            return jsonify(text=text, action_page=action_page)
         return jsonify(text=text)
     except control_store.BudgetExceeded:
         raise

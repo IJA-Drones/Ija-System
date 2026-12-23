@@ -23,7 +23,11 @@
   <div class="azul-intro-inner">
     <div class="azul-mascot">{{ drone() }}</div>
     <h2>Por onde começamos?</h2>
+    {% if azul_navigation|default(none) %}
+    <p>{% if 'kanban' in azul_navigation and not no_quadro %}Experimente “Azul, abre o Kanban”.{% elif 'dev_dashboard' in azul_navigation %}Experimente “Azul, me leva pro painel Dev”.{% else %}Peça para abrir uma tela pelo nome.{% endif %}</p>
+    {% else %}
     <p>{{ 'Posso te ajudar com o quadro da equipe.' if no_quadro else 'Pergunte sobre esta tela ou escolha um atalho.' }}</p>
+    {% endif %}
     <div class="azul-choices">
       {% if no_quadro %}
         {% with destaque=true %}{% include '_azul_kanban.html' %}{% endwith %}

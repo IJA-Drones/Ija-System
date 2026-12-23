@@ -1,0 +1,11 @@
+{% if azul_screen_available|default(false) and not public_azul|default(false) %}
+<div class="azul-screen-controls">
+  <button type="button" data-screen-toggle aria-pressed="false" title="Diga “Azul, leia a tela” ou “Pare de ler a tela”">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+      <rect x="2" y="3" width="20" height="14" rx="3"/><path d="M12 17v4M8 21h8M6 8h12M6 12h7"/>
+    </svg>
+    <span data-screen-label>Ler tela</span>
+  </button>
+  <span data-screen-status role="status">Ao ativar, a OpenAI pode receber texto visível a cada pergunta.</span>
+</div>
+{% endif %}

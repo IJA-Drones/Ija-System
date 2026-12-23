@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy.exc import SQLAlchemyError
 from app.extensions import db
 from app.modules.chatbot import exports, operations, search, topics, voice, settings, metering, control_store, dev_diagnostics, dev_health
-from app.modules.chatbot.scope import chat_key
+from app.modules.chatbot.scope import can_use_voice, chat_key
 from pathlib import Path
 
 from flask import current_app, jsonify, request, url_for, g
@@ -376,11 +376,34 @@ def reply(channel):
                          code='access_changed')
         result.headers['Cache-Control'] = 'private, no-store'
         return result, 409
+    if payload.get('intent') == 'voice_action':
+        from app.modules.chatbot.voice_actions import feedback
+        return feedback(current_user, payload, channel, current_key)
+    screen_request = 'screen' in payload or payload.get('intent') in ('stop_screen', 'screen_help')
+    if screen_request and (channel != 'sistema' or not supplied_key or not can_use_voice(current_user)
+            or payload.get('intent') not in (None, 'stop_screen', 'screen_help')
+            or persona.is_agro(current_user, page, channel)
+            or (payload.get('voice') is True and not settings.audio_flags(current_user)['conversation_enabled'])):
+        return jsonify(answer='Leitura de tela indisponível neste acesso.'), 403
     if payload.get('intent') == 'practical_guide':
         from app.modules.chatbot.practical import reply as practical_reply
         return practical_reply(payload, current_user, topics.clean_history(history), current_key)
     fly = persona.is_agro(current_user, page, channel)
     decision = topics.evaluate(message, history)
+    # Some screen names (e.g. Kanban or Painel Dev) aren't general help topics.
+    # Resolve direct requests before dispatching questions to specialized handlers.
+    if (channel == 'sistema' and not fly and payload.get('intent') is None
+            and decision.kind in ('allowed', 'clarify')):
+        from app.modules.chatbot.navigation import resolve
+        navigation = resolve(current_user, payload, current_key, decision)
+        if navigation:
+            result = jsonify(**navigation, mode='navigation', chat_key=current_key,
+                             profile=profile_code(current_user), export_preview=None)
+            result.headers['Cache-Control'] = 'private, no-store'
+            return result
+    if screen_request and decision.kind in ('allowed', 'clarify'):
+        from app.modules.chatbot import screen_context
+        return screen_context.reply(current_user, payload, current_key)
     from app.modules.chatbot import prospecting
     if fly and decision.kind != 'blocked' and prospecting.matches(message, history):
         from app.modules.portal_cidadao.chatbot import ChatbotError

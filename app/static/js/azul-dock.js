@@ -108,23 +108,26 @@
     const context = subtitle.textContent;
     const widthKey = 'azul-panel-width';
     const mobile = matchMedia('(max-width: 991.98px)');
+    const pilot = root.dataset.agentId === 'azul' && root.querySelector('[data-azul-navigation]');
+    const inCall = () => !!pilot && !panel.hidden && root.dataset.voiceCallOpen === '1';
     let width = 402;
     try { width = Number(localStorage.getItem(widthKey)) || width; } catch (_) {}
     let drag = null;
     const boardHeader = document.querySelector('.sup-quadro-cabecalho');
     let opened = false, restoreSidebar = false;
-    function fitBoard() {
+    function fitPage(calling) {
       const body = document.body;
-      if (boardHeader && !opened && !panel.hidden && !mobile.matches && !body.classList.contains('sidebar-collapsed')) {
+      const needsSpace = !!(boardHeader || calling) && !panel.hidden && !mobile.matches;
+      if (needsSpace && !opened && !body.classList.contains('sidebar-collapsed')) {
         // O menu acompanha a classe do body. Não alterar a preferência salva.
         restoreSidebar = innerWidth - panel.offsetWidth < 1120;
         if (restoreSidebar) body.classList.add('sidebar-collapsed');
       }
-      if (restoreSidebar && (panel.hidden || mobile.matches)) {
+      if (restoreSidebar && !needsSpace) {
         body.classList.remove('sidebar-collapsed');
         restoreSidebar = false;
       }
-      opened = !panel.hidden;
+      opened = needsSpace;
     }
     function setWidth(value, persist) {
       const max = Math.min(740, Math.floor(innerWidth * .46));
@@ -141,10 +144,13 @@
     }
     function update() {
       const full = root.dataset.expanded === '1';
-      fitBoard();
-      const modal = !panel.hidden && (full || mobile.matches);
-      document.body.classList.toggle('azul-side-open', !panel.hidden && !modal);
+      // Preserve the previous panel size while the caller uses the page underneath.
+      const calling = inCall();
+      const modal = !panel.hidden && !calling && (full || mobile.matches);
+      document.body.classList.toggle('azul-dock-call', calling);
+      document.body.classList.toggle('azul-side-open', !panel.hidden && !modal && !mobile.matches);
       document.body.classList.toggle('azul-full-open', modal);
+      fitPage(calling);
       if (modal) {
         panel.setAttribute('role', 'dialog');
         panel.setAttribute('aria-modal', 'true');
@@ -160,7 +166,7 @@
       expand.title = full ? 'Voltar ao painel lateral' : 'Tela cheia';
       expand.setAttribute('aria-label', expand.title);
       expand.firstElementChild.className = 'bi ' + (full ? 'bi-arrows-angle-contract' : 'bi-arrows-fullscreen');
-      if (panel.hidden) { more.open = false; drawer.open = false; }
+      if (panel.hidden || calling) { more.open = false; drawer.open = false; }
     }
     expand.addEventListener('click', () => {
       root.dataset.expanded = root.dataset.expanded === '1' ? '0' : '1';
@@ -187,6 +193,7 @@
     window.addEventListener('resize', () => setWidth(width, false));
     mobile.addEventListener('change', update);
     new MutationObserver(update).observe(panel, {attributes:true, attributeFilter:['hidden']});
+    if (pilot) new MutationObserver(update).observe(root, {attributes:true, attributeFilter:['data-voice-call-open']});
     new MutationObserver(() => {
       subtitle.textContent = {listen:'Ouvindo…', think:'Pensando…', speak:'Falando…'}[root.dataset.droneState] || context;
     }).observe(root, {attributes:true, attributeFilter:['data-drone-state']});
@@ -202,7 +209,7 @@
         const menu = more.open ? more : drawer;
         menu.open = false;
         menu.querySelector('summary').focus();
-      } else if (root.dataset.expanded === '1' && !mobile.matches) {
+      } else if (root.dataset.expanded === '1' && !mobile.matches && !inCall()) {
         expand.click();
       } else return;
       e.stopImmediatePropagation();

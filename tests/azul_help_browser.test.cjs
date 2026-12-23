@@ -14,9 +14,12 @@ class Element {
   setAttribute(name,value) {this[name]=value;}
   focus() {}
 }
-function setup(fetcher, storage, chatKey, page = false, identity = {}) {
+function setup(fetcher, storage, chatKey, page = false, identity = {}, screens) {
   const root=new Element(); root.dataset={url:'/api/azul/ajuda',page:'/admin',csrf:'token',chatKey,...identity};
   const parts=Object.fromEntries(['.azul-panel','[data-toggle]','[data-messages]','form','input','[data-status]','[data-profile]','[data-clear]','[data-close]'].map(key=>[key,new Element()]));
+  if (screens) parts['[data-azul-navigation]']={textContent:JSON.stringify(screens)};
+  parts['[data-new]']=new Element();
+  root.contains=node=>Object.values(parts).includes(node);
   if (page) {
     root.dataset.view='page';
     parts.textarea = new Element();
@@ -30,12 +33,14 @@ function setup(fetcher, storage, chatKey, page = false, identity = {}) {
   const send=new Element(); const chip=new Element();chip.dataset.question='Meus acessos?';
   parts.form.querySelector=()=>send;
   root.querySelector=key=>parts[key];root.querySelectorAll=()=>[chip];
-  const requests=[];
-  vm.runInNewContext(source,{document:{querySelectorAll:()=>[root],createElement:tag=>new Element(tag)},
-    navigator:{clipboard:{writeText:async text=>copied.push(text)}},sessionStorage:storage,window:{location:{origin:'http://localhost:5002'}},URL,AbortController,setTimeout,clearTimeout,
+  const requests=[], visits=[];
+  const document=Object.assign(new Element(),{hidden:false,querySelectorAll:()=>[root],createElement:tag=>new Element(tag)});
+  const window={location:{origin:'http://localhost:5002',assign:path=>visits.push(path)},matchMedia:()=>({matches:false})};
+  vm.runInNewContext(source,{document,window,Event,
+    navigator:{clipboard:{writeText:async text=>copied.push(text)}},sessionStorage:storage,URL,AbortController,setTimeout,clearTimeout,
     CustomEvent:class{constructor(type,options={}){this.type=type;this.detail=options.detail;}},
     fetch:async(url,options)=>{requests.push(options);return fetcher(url,options);}});
-  return {root,parts,send,chip,requests,copied};
+  return {root,parts,send,chip,requests,copied,document,window,visits};
 }
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
 
@@ -445,4 +450,272 @@ test('board follow-ups only forward the filters, not private messages, draft lin
   const other=setup(async()=>({ok:true,json:async()=>({answer:'Oi!'})}),storage,'comum:2');
   assert.equal(storage.getItem('azul-chat:dev:1'),null);
   assert.ok(!JSON.stringify(other.parts['[data-messages]']).includes('privada'));
+});
+
+const pilot = {agentId:'azul'};
+const screens = {dev_dashboard:'/dev'};
+const openDev = {mode:'navigation',chat_key:'dev:1',answer:'Abrindo o painel.',open_screen:'dev_dashboard',
+  links:[{label:'Painel DEV',url:'/dev'}]};
+const reply = data => ({ok:true,json:async()=>({...data})});
+const ask = (env, message='Abre o painel dev', options={}) => env.root.dispatchEvent({type:'azul:ask',detail:{message,...options}});
+
+test('a current voice command stops the call and saves the mobile chat closed before opening the authorized screen once', async()=>{
+  const storage=memoryStorage(), events=[];
+  const env=setup(async()=>reply(openDev),storage,'dev:1',true,pilot,screens);
+  env.window.matchMedia=()=>({matches:true});
+  env.window.location.assign=path=>{
+    const saved=JSON.parse(storage.getItem('azul-chat:dev:1'));
+    assert.equal(saved.opened,false);
+    assert.equal(saved.interrupted,false);
+    assert.equal(saved.history.at(-1).content,openDev.answer);
+    events.push(path);
+  };
+  env.root.azulVoice={isActive:()=>true,stop:()=>events.push('stop')};
+  env.root.addEventListener('azul:reply',()=>events.push('speech'));
+  env.document.events.input({target:env.parts.textarea});
+  await ask(env,undefined,{voice:true});
+  assert.deepEqual(events,['stop','/dev']);
+  assert.equal(JSON.parse(env.requests[0].body).voice,true);
+  const restored=setup(()=>{throw Error('No replay expected');},storage,'dev:1',false,pilot,screens);
+  assert.equal(restored.parts['.azul-panel'].hidden,true);
+  assert.equal(restored.requests.length,0);
+  assert.deepEqual(restored.visits,[]);
+  assert.ok(!storage.getItem('azul-chat:dev:1').includes('open_screen'));
+});
+
+test('the chat never auto-opens an arbitrary link, mismatched identity, unsupported response, or non-canonical path', async()=>{
+  const badPaths=['https://evil.com','//evil.com','/\\evil.com','/path/../dev','/dev//x','/%2e%2e/dev','/dev?x=1','/dev#section','/api/dev'];
+  for (const [data, map, identity=pilot, options={}] of [
+    [{...openDev,mode:'ia'},screens], [{...openDev,chat_key:'other'},screens], [openDev,undefined],
+    [openDev,screens,{agentId:'ija-fly'}], [openDev,screens,pilot,{intent:'kanban'}],
+    [{...openDev,open_screen:'toString'},screens], [openDev,{dev_dashboard:'/other'}],
+    [{...openDev,links:[]},screens], [{...openDev,links:openDev.links.concat(openDev.links)},screens],
+    ...badPaths.map(url=>[{...openDev,links:[{label:'Dev',url}]},{dev_dashboard:url}])
+  ]) {
+    const env=setup(async()=>reply(data),memoryStorage(),'dev:1',false,identity,map);
+    await ask(env,undefined,options);
+    assert.deepEqual(env.visits,[]);
+  }
+});
+
+test('an interrupted, hidden or closed chat and an ended call cannot move the tab on a late response', async()=>{
+  for (const action of ['interrupt','hide','close','end']) {
+    let release;
+    const env=setup(()=>new Promise(resolve=>{release=resolve;}),memoryStorage(),'dev:1',false,pilot,screens);
+    let active=true;
+    env.root.azulVoice={isActive:()=>active,stop:()=>{active=false;}};
+    const result=ask(env,undefined,{voice:true});
+    if (action==='interrupt') env.root.dispatchEvent({type:'azul:interrupt'});
+    if (action==='hide') { env.document.hidden=true; env.document.events.visibilitychange(); env.document.hidden=false; }
+    if (action==='close') { env.parts['[data-close]'].events.click(); env.root.dispatchEvent({type:'azul:open'}); }
+    if (action==='end') active=false;
+    release(reply(openDev)); await result;
+    assert.deepEqual(env.visits,[],action);
+  }
+});
+
+test('editing another form keeps the current screen and shows an explicit shortcut instead', async()=>{
+  const env=setup(async()=>reply(openDev),memoryStorage(),'dev:1',false,pilot,screens);
+  env.document.events.change({target:{form:{}}});
+  await ask(env);
+  assert.deepEqual(env.visits,[]);
+  const bubble=env.parts['[data-messages]'].children.at(-1);
+  assert.match(renderedText(bubble),/salve/);
+  assert.equal(descendants(bubble).find(n=>n.tagName==='A').href,'/dev');
+});
+
+test('a spoken command preserves an unsent draft and offers the link without changing screens', async()=>{
+  const env=setup(async()=>reply(openDev),memoryStorage(),'dev:1',false,pilot,screens);
+  env.parts.input.value='Rascunho privado';
+  env.root.azulVoice={isActive:()=>true,stop(){}};
+  await ask(env,undefined,{voice:true});
+  assert.equal(env.parts.input.value,'Rascunho privado');
+  assert.ok(!env.requests[0].body.includes('Rascunho privado'));
+  assert.deepEqual(env.visits,[]);
+  assert.match(renderedText(env.parts['[data-messages]'].children.at(-1)),/mensagem por enviar/);
+});
+
+test('navigation choices stay in memory for just the next turn in the same conversation', async()=>{
+  const question={mode:'navigation',chat_key:'dev:1',answer:'Qual painel?',navigation_context:'private-choice',links:openDev.links};
+  for (const action of ['followup','reset','thread','intent','reload']) {
+    const storage=memoryStorage();
+    let first=true;
+    let env=setup(async()=>{
+      if (!first) return reply(openDev);
+      first=false;
+      return reply(question);
+    },storage,'dev:1',false,pilot,screens);
+    let detail;
+    env.root.addEventListener('azul:reply',event=>{detail=event.detail;});
+    await ask(env,'Abre o painel');
+    assert.equal(detail.navigationQuestion,question.answer);
+    assert.ok(!storage.getItem('azul-chat:dev:1').includes('private-choice'));
+    assert.deepEqual(env.visits,[]);
+    if (action==='reset') env.parts['[data-clear]'].events.click();
+    if (action==='thread') env.parts['[data-new]'].events.click();
+    if (action==='reload') env=setup(async()=>reply(openDev),storage,'dev:1',false,pilot,screens);
+    await ask(env,'A primeira',action==='intent'?{intent:'attention_today'}:{});
+    if (action==='followup') {
+      assert.equal(JSON.parse(env.requests.at(-1).body).navigation_context,'private-choice');
+      assert.deepEqual(env.visits,['/dev']);
+      await ask(env,'Painel DEV');
+    }
+    assert.equal(JSON.parse(env.requests.at(-1).body).navigation_context,undefined);
+  }
+});
+
+test('a voice command arms the verified destination before loading it and skips ordinary stop', async()=>{
+  const env=setup(async()=>reply(openDev),memoryStorage(),'dev:1',true,pilot,screens);
+  const events=[];
+  env.root.azulVoice={isActive:()=>true,stop:()=>events.push('stop'),
+    prepareNavigation(path){ events.push('continue '+path);return true; }};
+  env.window.location.assign=path=>events.push('visit '+path);
+  await ask(env,undefined,{voice:true});
+  assert.deepEqual(events,['continue /dev','visit /dev']);
+});
+
+function withReader(page=false) {
+  const storage=memoryStorage();
+  let active=false, captures=0;
+  const env=setup(async(_,options)=>{
+    const {message,screen,intent}=JSON.parse(options.body);
+    if (message==='Abre o painel dev') return reply(openDev);
+    if (screen || intent) return reply({answer:'Indicador temporário',mode:'screen',chat_key:'dev:1',links:[]});
+    return reply({answer:'Em modo comum',mode:'guided'});
+  },storage,'dev:1',page,pilot,screens);
+  env.root.azulScreen={
+    enabled:()=>active,
+    setEnabled(value) { active=value; if (!value) env.root.dispatchEvent({type:'azul:screen-off'}); },
+    snapshot() { return {lines:['Painel '+ ++captures]}; }
+  };
+  return Object.assign(env,{storage,last:()=>JSON.parse(env.requests.at(-1).body),captures:()=>captures});
+}
+
+test('opt-in is explicit and fresh screen data and follow-ups stay out of storage, threads and regular history', async()=>{
+  const env=withReader();
+  await ask(env,'Como cadastrar um item?');
+  assert.equal(env.last().screen,undefined);
+  await ask(env,'Como posso ler a tela?');
+  assert.equal(env.captures(),0);
+  await ask(env,'O que você está vendo na minha tela?');
+  assert.equal(env.last().intent,'screen_help');
+  assert.equal(env.last().screen,undefined);
+  await ask(env,'Ei Azul, lê essa tela pra mim!',{voice:true});
+  assert.deepEqual(env.last().screen,{lines:['Painel 1']});
+  assert.equal(env.last().voice,true);
+  assert.deepEqual(env.last().history,[]);
+  await ask(env,'Quantos registros aparecem?');
+  assert.deepEqual(env.last().screen,{lines:['Painel 2']});
+  assert.equal(env.last().screen_question,'Ei Azul, lê essa tela pra mim!');
+  assert.equal(env.last().kanban_context,undefined);
+  assert.ok(renderedText(env.parts['[data-messages]']).includes('Indicador temporário'));
+  await ask(env,'Azul, para de ler a tela.',{voice:true});
+  assert.equal(env.last().intent,'stop_screen');
+  assert.equal(env.last().screen,undefined);
+  assert.equal(env.captures(),2);
+  await ask(env,'O que posso acessar?');
+  assert.equal(env.last().screen,undefined);
+  assert.ok(env.last().history.some(item=>item.content==='Como cadastrar um item?'));
+  assert.doesNotMatch(JSON.stringify(env.last()),/Indicador temporário|registros aparecem|Painel 2/);
+  env.parts['[data-new]'].events.click();
+  assert.doesNotMatch(env.storage.getItem('azul-chat:dev:1'),/Indicador temporário|registros aparecem|Painel 2|lê essa tela/);
+});
+
+test('turning off, closing, clearing or changing a thread ends access to the previous question',async()=>{
+  for(const action of ['[data-close]','[data-clear]','[data-new]','toggle']) {
+    const env=withReader();
+    await ask(env,'Ative a leitura da tela');
+    assert.equal(env.root.azulScreen.enabled(),true);
+    if(action==='toggle') env.root.azulScreen.setEnabled(false);
+    else env.parts[action].events.click();
+    assert.equal(env.root.azulScreen.enabled(),false,action);
+    await ask(env,'Azul, leia a minha tela');
+    assert.equal(env.last().screen_question,'');
+    await ask(env,'Desligue a leitura de tela');
+    assert.equal(env.last().intent,'stop_screen');
+  }
+});
+
+test('reader never collects the chat itself and keeps authorized navigation available',async()=>{
+  const env=withReader(true);
+  await ask(env,'Azul, leia a tela');
+  assert.equal(env.captures(),0);
+  assert.deepEqual(env.last().screen,{lines:[]});
+  await ask(env,'Abre o painel dev');
+  assert.deepEqual(env.visits,['/dev']);
+  assert.equal(env.captures(),0);
+});
+
+test('missing permission or a different identity cannot enable a reader injected in the DOM',async()=>{
+  for(const identity of [pilot,{agentId:'ija-fly'}]) {
+    const env=setup(async()=>reply({answer:'Resposta',mode:'guided'}),memoryStorage(),'dev:1',false,
+      identity,identity===pilot ? undefined : screens);
+    env.root.azulScreen={setEnabled:()=>assert.fail('reader enabled'),enabled:()=>true,
+      snapshot:()=>assert.fail('captured')};
+    await ask(env,'Azul, leia a tela');
+    assert.equal(JSON.parse(env.requests[0].body).screen,undefined);
+  }
+});
+
+function actionChat(result) {
+  const storage=memoryStorage(),events=[];
+  const env=setup(async()=>reply({mode:'action',chat_key:'dev:1',answer:'Comando concluído.'}),
+    storage,'dev:1',false,{agentId:'azul',actionPage:'estoque_listar',page:'/estoque'},
+    {estoque_listar:'/estoque',estoque_novo:'/estoque/novo',dev_dashboard:'/dev'});
+  env.root.dispatchEvent({type:'azul:open'});
+  const voiceTurn=message=>env.root.dispatchEvent({type:'azul:ask',detail:{message,voice:true},owned:true});
+  env.root.azulVoice={isActive:()=>true, ownsTurn:event=>event.owned===true,
+    prepareNavigation:path=>{events.push(path);return true;},stop(){}};
+  env.root.azulCommands={handle(){events.push('handle');return result;},cancel(){}};
+  env.root.addEventListener('azul:reply',event=>events.push(event.detail.mode));
+  return {...env,events,storage,voiceTurn};
+}
+
+test('only the original microphone turn can operate a control and no field value reaches chat or screen reading',async()=>{
+  const env=actionChat({code:'filled',message:'Campo preenchido.'});
+  await ask(env,'Preencha o modelo com texto',{voice:true});
+  await ask(env,'Preencha o modelo com texto');
+  assert.ok(!env.events.includes('handle'));
+  env.root.azulScreen={enabled:()=>true,snapshot:()=>assert.fail('no screen data on an action')};
+  await env.voiceTurn('Preencha o modelo com RASCUNHO PRIVADO');
+  assert.deepEqual(env.events.slice(-2),['handle','action']);
+  const sent=JSON.parse(env.requests.at(-1).body);
+  assert.equal(sent.message,'Comando de voz');
+  assert.equal(sent.intent,'voice_action');
+  assert.equal(sent.feedback,'filled');
+  assert.deepEqual(sent.history,[]);
+  assert.equal(sent.screen,undefined);
+  assert.doesNotMatch(JSON.stringify(sent),/PRIVADO/);
+  assert.doesNotMatch(env.storage.getItem('azul-chat:dev:1'),/PRIVADO|Campo preenchido|Comando de voz/);
+});
+
+test('filter handoff keeps query on the destination only and protects unrelated edits',async()=>{
+  const response={navigate:'/estoque?q=H%C3%A9lice',code:'selected',message:'Aplicando filtros.'};
+  const env=actionChat(response);
+  env.document.events.input({target:{form:{method:'get'}}});
+  await env.voiceTurn('Filtre por Hélice');
+  assert.deepEqual(env.visits,[response.navigate]);
+  assert.deepEqual(env.events,['handle','/estoque']);
+  assert.equal(env.requests.length,0);
+  assert.doesNotMatch(env.storage.getItem('azul-chat:dev:1'),/Hélice|%C3/);
+  for(const change of ['draft','other']) {
+    const blocked=actionChat(response);
+    if(change==='draft') blocked.parts.input.value='draft';
+    else blocked.document.events.input({target:{form:{method:'post'}}});
+    await blocked.voiceTurn('Clique em Filtrar');
+    assert.deepEqual(blocked.visits,[]);
+    assert.equal(JSON.parse(blocked.requests[0].body).feedback,'draft');
+  }
+});
+
+test('only a reviewed create link can change paths and replies from chat can never operate controls',async()=>{
+  const valid=actionChat({navigate:'/estoque/novo'});
+  await valid.voiceTurn('Clique em nova peça');
+  assert.deepEqual(valid.visits,['/estoque/novo']);
+  for (const path of ['https://example.org/estoque','//evil.invalid','/estoque/novo?admin=1','/dev','/logout','/api/azul']) {
+    const env=actionChat({navigate:path});
+    await env.voiceTurn('Clique no botão');
+    assert.deepEqual(env.visits,[]);
+    assert.equal(JSON.parse(env.requests[0].body).feedback,'changed');
+  }
 });

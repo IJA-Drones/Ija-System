@@ -23,6 +23,58 @@ Os limites de tempo/falas chegam ao navegador pela política e também são vali
 
 Pausar a geração paga mantém os guias, as respostas locais e as gravações disponíveis, conforme os demais controles. Perguntas fora do escopo continuam bloqueadas antes da chamada ao modelo. Nenhuma configuração concede ferramentas, altera vínculos ou amplia o acesso do usuário a registros.
 
+## Navegação por voz e texto no piloto DEV
+
+Na página da Azul ou no chat lateral, use **Conversar por voz** e peça “Azul, me leva pro painel Dev” ou “Abre o Kanban”. Também é possível escrever o pedido. **Ditar mensagem** continua preenchendo o campo para revisão. Nesse modo, a tela só pode abrir depois que você enviar a mensagem.
+
+- “Em que tela eu estou?” identifica a página quando ela consta no menu autorizado. “Quais telas você consegue abrir?” traz exemplos para a conta.
+- Se houver mais de uma tela com o mesmo nome, como Clientes, responda “a do Agro”, “a primeira” ou “cancelar”. A escolha vale por dois minutos, somente na sessão e no acesso que receberam as opções. A interface a descarta ao mudar de conversa ou recarregar.
+- Nomes e apelidos conhecidos funcionam sem geração de texto. Para descrições como “me leva na parte do sistema que mostra se os serviços estão funcionando”, a IA pode sugerir uma tela autorizada. Só depois de uma confirmação, como “pode abrir”, a Azul navega. A transcrição, a narração e as sugestões com IA continuam sujeitas aos controles e cotas existentes.
+- A tela abre na mesma aba. Se detectar edição em outro formulário ou uma mensagem por enviar, a Azul mostra um atalho para você decidir quando sair.
+
+O piloto exige login como DEV ou estagiário DEV e acesso à Azul. A Central de TI e os vínculos de cada módulo continuam valendo. A Azul pode levar a uma página do Agro quando autorizada. O IJA Fly, o login e o Portal do Cidadão ficam fora do piloto.
+
+O servidor usa o catálogo de telas do guia prático e os destinos adicionais revisados em `navigation_catalog.py`. A interface confere o identificador e o caminho com o menu recebido no carregamento. A navegação só abre páginas internas por GET. A Azul não executa instruções do modelo, envia formulários de cadastro, altera registros ou inicia downloads. Não há nova tabela nem gravação de áudio para aprender a voz do usuário.
+
+### Conversa entre telas
+
+Durante uma chamada, peça “Azul, abre o Kanban” ou siga um link interno do catálogo na mesma aba. A captura pausa enquanto a página carrega. Aguarde **Estou ouvindo** antes de voltar a falar. A Azul confere o destino, a sessão, o acesso e a política de áudio, retoma a escuta e mantém o tempo e o número de falas que restavam. Se o navegador exigir uma interação, toque em **Retomar**.
+
+A retomada usa um marcador de uso único com validade de 20 segundos na própria aba. Ele contém os caminhos de origem e destino sem parâmetros, identificadores da sessão e da conversa, limites de tempo e falas e a opção de leitura. Ele não contém áudio nem trechos da tela. **Encerrar**, trocar de aba, atualizar, voltar pelo histórico ou mudar de conta interrompe a chamada. O ditado não é retomado automaticamente.
+
+### Leitura da tela
+
+1. Na tela de estoque, por exemplo, diga “Azul, leia a tela” ou ative **Ler tela** e pergunte “Quais peças estão com saldo baixo?”.
+2. Com **Lendo tela** ativo, role a página ou mude os filtros e pergunte de novo. Durante a chamada, a leitura acompanha a navegação entre telas compatíveis. A página de conversa da Azul não lê o próprio chat.
+3. Diga “Pare de ler a tela” ou toque em **Lendo tela** para continuar conversando sem compartilhar. Encerrar a chamada, fechar o painel ou iniciar outra conversa também desliga a leitura.
+
+A opção começa desligada. A cada pergunta o navegador coleta até 50 linhas de texto visível, com até 240 caracteres por linha e 5.000 no total. Podem entrar títulos, indicadores, colunas do Kanban e células de tabelas permitidas. Campos digitados e conteúdo oculto, coberto ou fora da área visível ficam de fora. A Azul não captura imagens, vídeos, outras abas ou o computador. Gráficos sem rótulos em texto podem ficar de fora. Páginas de credenciais, auditoria, backups e relatos de saúde não oferecem a leitura.
+
+Quando a análise está ativa, a OpenAI recebe a pergunta, os trechos filtrados, o nome da tela e, quando útil, a pergunta anterior feita nessa tela. A análise usa o modelo interno e as cotas existentes, sem ferramentas de ação ou consulta adicional. A narração segue os controles de áudio da Azul. Os filtros procuram dados pessoais e credenciais, mas não identificam todos os casos. Desligue a leitura antes de consultar informações sensíveis.
+
+As perguntas e respostas dessa leitura aparecem no chat atual e ficam fora do histórico salvo na aba. O conteúdo é parcial. Confira se o indicador representa um total ou somente as linhas visíveis. Com a geração de IA desligada, a leitura por texto mostra apenas um trecho local filtrado.
+
+### Interação por voz
+
+Com **Conversar por voz** ativo, diga um comando de cada vez. A leitura da tela pode ficar desligada. Pergunte “Quais comandos posso usar aqui?” para receber exemplos. As ações funcionam durante a conversa por voz de DEV e estagiário DEV em telas compatíveis, conforme as permissões da conta. Uma mensagem digitada, o ditado e as respostas da IA não acionam esses controles.
+
+| Tela | Experimente dizer |
+| --- | --- |
+| Estoque | “Filtre por status reservada”, “Limpe os filtros”, “Clique em Nova peça” |
+| Nova peça | “Preencha o modelo da peça com Hélice DJI”, “Coloque três em quantidade” |
+| Kanban | “Clique em Filtros”, “Filtre por minhas tarefas”, “Clique em Nova tarefa” |
+| Nova tarefa | “Preencha o título com Revisar a agenda”, “Preencha a descrição” |
+| Agenda | “Clique em Hoje”, “Filtre por data inicial 10/04/2026” |
+| Solicitações | “Clique em Filtros”, “Selecione status pendente”, “Aplique os filtros” |
+| Clientes | “Clique em Filtros”, “Selecione Mais recentes”, “Clique em Filtrar” |
+| Painel DEV | “Clique na aba Erros”, “Clique em Limpar filtros” |
+
+Use o nome do campo e uma opção disponível. **Selecionar** ajusta o controle. **Filtrar** aplica o critério e mantém os demais filtros compatíveis. Se faltar um valor, a Azul pede que você o dite na próxima fala. Se já houver texto ou um número no campo de cadastro, diga “confirmo a substituição” ou “cancelar”. A confirmação vale só para o campo original e expira em 30 segundos. Trocar de tela, interromper a chamada ou mudar de acesso descarta a escolha.
+
+O microfone usa a transcrição configurada. O navegador interpreta os comandos reconhecidos localmente, sem enviar os campos atuais nem repetir o valor ditado no histórico ou na narração. Ao aplicar um filtro, os critérios seguem para a própria tela pela URL, como na busca manual. Evite ditar informações pessoais ou credenciais.
+
+Somente os controles revisados em `azul-actions.js` podem ser acionados. O navegador verifica se estão disponíveis e desimpedidos. A Azul pode abrir um cadastro e preparar um rascunho. Confira os valores e use o botão da tela para salvar ou enviar. Exclusões, downloads, alterações de permissão e ações financeiras continuam manuais.
+
 ## Consumo e valores
 
 O painel mede novas interações a partir da implantação. Não reconstrói custos antigos. Apresenta filtros por período/canal, totais e conversas recentes, com:
