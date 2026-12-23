@@ -12,6 +12,31 @@
     }
     return recent;
   }
+  // Only server-rendered screen IDs and plain application paths can move this tab.
+  function navigationScreens(root) {
+    const screens = new Map();
+    if (root.dataset.agentId !== 'azul' || !root.dataset.chatKey) return screens;
+    try {
+      const config = JSON.parse(root.querySelector('[data-azul-navigation]')?.textContent || '{}');
+      if (config && typeof config === 'object' && !Array.isArray(config)) {
+        for (const [id, path] of Object.entries(config)) {
+          if (typeof path === 'string' && /^\/[a-zA-Z0-9_/-]+$/.test(path)
+              && !path.includes('//') && !path.startsWith('/api/')) screens.set(id, path);
+        }
+      }
+    } catch (_) { /* Keep ordinary chat available if the screen list is invalid. */ }
+    return screens;
+  }
+  // Only an explicit, standalone request can turn on the reader hands-free.
+  function screenCommand(text) {
+    const words = text.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
+      .replace(/[^a-z0-9]+/g,' ').trim().replace(/^(?:(?:oi |ei )?azul |por favor )+/, '')
+      .replace(/(?: (?:pra mim|para mim|por favor|agora))+$/, '');
+    if (/^(?:(?:voce )?pode )?(?:(?:par[ae]r?|deix[ae]r?) de ler|nao (?:leia|le)(?: mais)?|deslig(?:a|ue|ar)|desativ(?:a|e|ar)|encerr[ae]) (?:a )?(?:leitura(?: d[ae])?(?: (?:minha )?tela)?|(?:essa |esta |minha )?tela)(?: mais)?$/.test(words)) return 'off';
+    if (/^(?:(?:voce )?pode )?(?:le|leia|ler|ativ[ae] a leitura d[ae]|lig(?:a|ue) a leitura d[ae]) (?:a |essa |esta |minha |a minha )?tela(?: atual)?$/.test(words)) return 'on';
+    if (/^(?:o que (?:voce |vc )?(?:ve|enxerga|esta vendo|ta vendo)|(?:voce )?(?:consegue|pode) (?:ver|ler|enxergar)|o que (?:tem|aparece|esta|ta)) (?:n?a |nessa |nesta |na minha |a minha )?tela\b/.test(words)) return 'help';
+    return null;
+  }
   // Render a small Markdown subset with DOM nodes; model text never becomes HTML.
   function renderAnswer(container, text) {
     if (!/(?:^|\n)\s*(?:\\?#{1,6}\s|\\?[-*•]\s|\d+\\?[.)]\s|```)|\*\*[^*]+\*\*|`[^`\n]+`/.test(text)) {
@@ -91,6 +116,27 @@
     let history = [], pending = null, generation = 0;
     let threads = [], boardContext = null;
     let transcript = [], restoring = false, accessChanged = false;
+    const screens = navigationScreens(root);
+    let screenQuestion = '';
+    root.addEventListener('azul:screen-off', () => { screenQuestion = ''; });
+    const savedMessages = () => transcript.filter(item => item.mode !== 'screen' && item.mode !== 'action');
+    let navigationContext = null, navigationVersion = 0, edited = false, unsavedForm = false;
+    function cancelNavigation() {
+      root.azulCommands?.cancel();
+      navigationVersion++;
+      navigationContext = null;
+    }
+    if (screens.size) {
+      const markEdited = ({target}) => {
+        if (!root.contains(target) && (target.form || target.isContentEditable)) {
+          edited = true;
+          if (target.form?.method !== 'get' || target.isContentEditable) unsavedForm = true;
+        }
+      };
+      document.addEventListener('input', markEdited, true);
+      document.addEventListener('change', markEdited, true);
+      document.addEventListener('visibilitychange', () => { if (document.hidden) cancelNavigation(); });
+    }
     const storageBase = root.dataset.chatKey ? 'azul-chat:' + root.dataset.chatKey : null;
     const storageKey = storageBase ? storageBase + (root.dataset.agentId === 'ija-fly' ? ':ija-fly' : '') : null;
     // Keep only this login/access context in this tab's private chat storage.
@@ -111,11 +157,11 @@
       if (stop) stop.hidden = !pending;
       if (counter) counter.textContent = `${input.value.length} / 1.500`;
     }
-    function save() {
+    function save(opened = !panel.hidden) {
       updateView();
       if (!storageKey || restoring || accessChanged) return;
-      try { sessionStorage.setItem(storageKey, JSON.stringify({transcript: transcript.slice(-40), history, threads, boardContext,
-        opened: !panel.hidden, interrupted: !!pending, savedAt: Date.now()})); } catch (_) { /* Storage may be disabled. */ }
+      try { sessionStorage.setItem(storageKey, JSON.stringify({transcript: savedMessages(), history, threads, boardContext,
+        opened, interrupted: !!pending, savedAt: Date.now()})); } catch (_) { /* Storage may be disabled. */ }
     }
     function renderLinks(bubble, items) {
       const links = document.createElement('div');
@@ -123,7 +169,7 @@
       for (const item of (Array.isArray(items) ? items.slice(0,12) : [])) {
         if (!item || typeof item.label !== 'string' || typeof item.url !== 'string' || !item.url.startsWith('/') || item.url.startsWith('//') || item.url.includes('\\')) continue;
         const url = new URL(item.url, window.location.origin);
-        if (url.origin !== window.location.origin) continue;
+        if (url.origin !== window.location.origin || url.pathname.startsWith('//')) continue;
         const link = document.createElement('a');
         link.href = url.pathname + url.search;
         link.textContent = item.label;
@@ -165,7 +211,7 @@
             body:JSON.stringify({token:preview.token,selected})
           });
           if (version !== generation) return;
-          if (response.status === 401 || response.status === 403) { invalidateAccess(); return; }
+          if (response.status === 401 || response.status === 403) { root.dispatchEvent(new CustomEvent('azul:access-changed')); return; }
           if (!response.ok) throw new Error('Não foi possível concluir. A seleção pode ter expirado; atualize a lista ou faça uma nova pesquisa.');
           if (exporting) {
             if (!(response.headers.get('Content-Type')||'').startsWith('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')) throw new Error('Arquivo indisponível. Atualize a página.');
@@ -207,6 +253,7 @@
         && Array.isArray(data.history) && data.history.every(valid);
     }
     function showThread(data) {
+      cancelNavigation();
       restoring = true;
       messages.replaceChildren();
       transcript = data.transcript.slice(-40);
@@ -226,9 +273,11 @@
     }
     function switchThread(index) {
       if (accessChanged || pending) return;
+      root.azulScreen?.setEnabled(false);
       const next = index == null ? null : threads.splice(index, 1)[0];
-      if (transcript.some(item => item.role === 'user')) {
-        threads.unshift({transcript, history, boardContext, savedAt:Date.now()});
+      const messages = savedMessages();
+      if (messages.some(item => item.role === 'user')) {
+        threads.unshift({transcript:messages, history, boardContext, savedAt:Date.now()});
         threads = threads.slice(0, 6);
         while (JSON.stringify(threads).length > 500000) threads.pop();
       }
@@ -268,7 +317,7 @@
       bubble.className = `azul-message azul-${role}`;
       if (role === 'assistant') {
         const label = document.createElement('small');
-        label.textContent = mode === 'faq' ? agentText('AZUL · GUIA LOCAL') : mode === 'error' ? agentText('AZUL · NÃO CONCLUÍDO') : agentText('AZUL');
+        label.textContent = mode === 'action' ? 'AZUL · COMANDO DE VOZ' : mode === 'screen' ? 'AZUL · TELA ATUAL' : mode === 'faq' ? agentText('AZUL · GUIA LOCAL') : mode === 'error' ? agentText('AZUL · NÃO CONCLUÍDO') : agentText('AZUL');
         bubble.append(label);
       }
       const content = document.createElement('div');
@@ -305,15 +354,18 @@
     }
     function open(value) {
       if (isPage) return;
-      if (!value) root.azulCompanion?.stop();
+      if (!value) { cancelNavigation(); root.azulScreen?.setEnabled(false); root.azulCompanion?.stop(); }
       panel.hidden = !value;
       root.azulDock?.update();
       toggle.setAttribute('aria-expanded', String(value));
       save();
-      if (value) input.focus(); else toggle.focus();
+      if (!value) toggle.focus();
+      else if (!root.azulVoice?.isActive?.()) input.focus();
     }
     function reset() {
       if (accessChanged) return;
+      root.azulScreen?.setEnabled(false);
+      cancelNavigation();
       root.azulCompanion?.clear();
       generation++;
       if (pending) pending.abort();
@@ -379,7 +431,7 @@
           if (!response.ok) {
             const error = await response.json().catch(() => ({}));
             if (response.status === 401 || response.status === 403 || error.code === 'access_changed') {
-              invalidateAccess();
+              root.dispatchEvent(new CustomEvent('azul:access-changed'));
               return;
             }
             throw new Error(error.error || 'Não foi possível gerar o arquivo. Confira seu acesso e peça uma nova prévia.');
@@ -409,6 +461,8 @@
       bubble.append(card);
     }
     function invalidateAccess() {
+      cancelNavigation();
+      root.azulScreen?.setEnabled(false);
       root.azulCompanion?.clear();
       generation++;
       if (pending) pending.abort();
@@ -436,15 +490,75 @@
       status.textContent = 'Conversa encerrada para atualizar seu acesso.';
       updateView();
     }
+    // Only a control in the local catalog can supply a destination. Query
+    // parameters belong to the current page's GET filter, never to a model.
+    function followControl(path) {
+      if (unsavedForm || input.value.trim()) return {code:'draft',message:'Guarde seu rascunho antes de mudar de tela.'};
+      try {
+        const next = new URL(path,window.location.origin);
+        const samePage = next.pathname === root.dataset.page;
+        const target = {kanban:'nova_tarefa',estoque_listar:'estoque_novo'}[root.dataset.actionPage];
+        if (next.origin === window.location.origin && !next.hash && path === next.pathname + next.search &&
+            (samePage || (target && screens.get(target) === next.pathname && !next.search)) &&
+            !document.hidden && !panel.hidden && root.azulVoice?.isActive()) {
+          save(!window.matchMedia?.('(max-width: 991.98px)').matches);
+          if (!root.azulVoice.prepareNavigation(next.pathname)) root.azulVoice.stop();
+          window.location.assign(path);
+          return null;
+        }
+      } catch (_) { /* No navigation for an invalid local target. */ }
+      return {code:'changed',message:'Não consegui confirmar o destino.'};
+    }
     async function ask(text, intent, options = {}) {
       text = text.trim();
       if (!text || pending || accessChanged || text.length > 1500) return;
+      const choice = !intent && navigationContext, navigationRequest = navigationVersion;
+      navigationContext = null;
+      let action = null;
+      if (options.spoken && options.voice && !intent && !isPage && !document.hidden && !panel.hidden &&
+          screens.get(root.dataset.actionPage) === root.dataset.page && root.azulVoice?.isActive()) {
+        action = root.azulCommands?.handle(text);
+        if (action?.then) {
+          action = await action;
+          if (!action || pending || accessChanged || navigationRequest !== navigationVersion ||
+              document.hidden || panel.hidden || !root.azulVoice.isActive()) return;
+        }
+        if (action) {
+          screenQuestion = '';
+          if (action.navigate) {
+            action = followControl(action.navigate);
+            if (!action) return;
+          }
+          // The server narrates a fixed acknowledgement. Never replay the
+          // dictated field value in chat, history, screen context or speech.
+          text = 'Comando de voz';
+          intent = 'voice_action';
+        }
+      }
+      let destination = null;
       if (!options.voice) root.azulVoice?.stop();
       root.azulCompanion?.closeGuide();
       root.azulCompanion?.stopVoice();
       open(true);
-      append(text, 'user');
-      input.value = '';
+      const reader = !intent && screens.size && root.azulScreen;
+      const command = reader && screenCommand(text);
+      if (command === 'off') {
+        reader.setEnabled(false);
+        intent = 'stop_screen';
+      } else if (command === 'on') {
+        reader.setEnabled(true);
+      } else if (command === 'help' && !reader.enabled()) {
+        intent = 'screen_help';
+      }
+      // Capture once per question. The full-page chat itself is never a data source.
+      const snapshot = reader && reader.enabled() && (!isPage && reader.snapshot() || {lines:[]});
+      const temporary = !!action || !!snapshot || intent === 'stop_screen' || intent === 'screen_help';
+      const privateMode = action ? 'action' : temporary ? 'screen' : undefined;
+      const previous = screenQuestion;
+      screenQuestion = '';
+      append(text, 'user', privateMode);
+      // A spoken request does not submit the draft in the text composer.
+      if (!options.voice || !screens.size) input.value = '';
       send.disabled = true;
       const controller = new AbortController();
       pending = controller;
@@ -458,18 +572,55 @@
         const response = await fetch(root.dataset.url, {
           method: 'POST', signal: controller.signal,
           headers: {'Content-Type': 'application/json', 'X-CSRFToken': root.dataset.csrf,'X-Azul-Conversation':root.dataset.conversationId || ''},
-          body: JSON.stringify({message: text, history: intent === 'start_report' ? [] : history, page: root.dataset.page, intent, chat_key: root.dataset.chatKey,
-            ...(boardContext && !intent ? {kanban_context: boardContext} : {}),
+          body: JSON.stringify({message: text, history: temporary || intent === 'start_report' ? [] : history, page: root.dataset.page, intent, chat_key: root.dataset.chatKey,
+            ...(snapshot ? {screen:snapshot, screen_question:previous} : {}),
+            ...(boardContext && !intent && !snapshot ? {kanban_context: boardContext} : {}),
+            ...(choice && !command && !intent ? {navigation_context: choice} : {}),
+            ...(action ? {feedback:action.code} : {}),
             ...(options.voice ? {voice:true} : {})})
         });
         const data = await response.json().catch(() => ({}));
         if (version !== generation) return;
         if (response.status === 401 || response.status === 403 || data.code === 'access_changed') {
-          invalidateAccess();
+          root.dispatchEvent(new CustomEvent('azul:access-changed'));
           return;
         }
         if (!response.ok || !data.answer) throw new Error(data.answer || data.error || 'Sua sessão pode ter expirado. Atualize a página e tente novamente.');
-        const bubble = append(data.answer, 'assistant', data.mode);
+        if (action || data.mode === 'action') {
+          if (!action || data.mode !== 'action' || data.chat_key !== root.dataset.chatKey) throw new Error('Comando inválido.');
+          const message = action.message || data.answer;
+          const bubble = append(message, 'assistant', 'action');
+          const speechButton = root.azulCompanion?.attachSpeech(bubble, data.speech);
+          root.dispatchEvent(new CustomEvent('azul:reply',{detail:{speechButton, mode:'action',actionMessage:message}}));
+          return;
+        }
+        const opening = data.mode === 'navigation' && data.open_screen;
+        if (data.mode === 'navigation') {
+          if (!screens.size || intent || data.chat_key !== root.dataset.chatKey) {
+            throw new Error('Não consegui confirmar o acesso à tela. Atualize a página e tente novamente.');
+          }
+          const current = navigationRequest === navigationVersion && !controller.signal.aborted
+            && !panel.hidden && !document.hidden && (!options.voice || root.azulVoice?.isActive());
+          if (opening) {
+            const target = screens.get(data.open_screen);
+            if (!target || !Array.isArray(data.links) || data.links.length !== 1 || data.links[0]?.url !== target
+                || typeof data.links[0].label !== 'string') {
+              throw new Error('Não consegui confirmar o destino. Atualize a página e tente novamente.');
+            }
+            data.speech = null;
+            if (!current) data.answer = 'A navegação foi interrompida. Use o atalho abaixo para abrir a tela.';
+            else if (edited) data.answer = 'Há alterações nesta página. Para não perder seu trabalho, salve o que precisa e use o atalho abaixo.';
+            else if (input.value.trim()) data.answer = 'Há uma mensagem por enviar. Guarde o texto antes de usar o atalho abaixo.';
+            else if (target === root.dataset.page) data.answer = 'Você já está nessa tela.';
+            else destination = target;
+          } else if (current && typeof data.navigation_context === 'string') {
+            navigationContext = data.navigation_context;
+          }
+        }
+        if (data.mode === 'screen' && (!temporary || data.chat_key !== root.dataset.chatKey)) {
+          throw new Error('Não consegui confirmar esta leitura. Atualize a página.');
+        }
+        const bubble = append(data.answer, 'assistant', privateMode || data.mode);
         const entry = transcript[transcript.length - 1];
         boardContext = data.mode === 'kanban' ? data.kanban_context || null : null;
         if (data.mode === 'kanban' && data.kanban) {
@@ -491,10 +642,20 @@
         renderPartnerPreview(bubble, entry.partner_preview);
         const speechButton = root.azulCompanion?.attachSpeech(bubble, data.speech);
         root.querySelector('[data-profile]').textContent = data.profile ? `· ${data.profile}` : '';
-        history = data.mode === 'kanban' ? [] : boundedHistory([...(intent === 'start_report' ? [] : history), {role:'user', content:text}, {role:'assistant', content:data.answer}]);
+        if (data.mode === 'screen' && snapshot && reader.enabled() && text.length <= 300) screenQuestion = text;
+        if (!temporary) history = data.mode === 'kanban' ? [] : boundedHistory([...(intent === 'start_report' ? [] : history), {role:'user', content:text}, {role:'assistant', content:data.answer}]);
         positionAnswer(bubble);
-        root.dispatchEvent(new CustomEvent('azul:reply',{detail:{speechButton,mode:data.mode}}));
+        if (opening && !destination) root.azulVoice?.stop();
+        else if (!opening) root.dispatchEvent(new CustomEvent('azul:reply',{detail:{speechButton,mode:data.mode,
+          ...(navigationContext ? {navigationQuestion:data.answer} : {})}}));
       } catch (error) {
+        destination = null;
+        if (action && version === generation) {
+          const message = action.message || root.dataset.actionExample || 'Não consegui narrar a resposta.';
+          append(message,'assistant','action');
+          root.dispatchEvent(new CustomEvent('azul:reply',{detail:{mode:'action',actionMessage:message}}));
+          return;
+        }
         if (version === generation) append(error.name === 'AbortError' ? 'A resposta demorou mais que o esperado. Tente novamente.' : error.message, 'assistant', 'error');
         if (version === generation) root.dispatchEvent(new CustomEvent('azul:reply-error'));
       } finally {
@@ -504,14 +665,20 @@
           root.azulCompanion?.thinking(false);
           send.disabled = false;
           status.textContent = idleStatus;
-          save();
-          if (!panel.hidden) input.focus();
+          const hideOnArrival = destination && window.matchMedia?.('(max-width: 991.98px)').matches;
+          save(!panel.hidden && !hideOnArrival);
+          if (destination) {
+            if (!options.voice || !root.azulVoice?.prepareNavigation?.(destination)) root.azulVoice?.stop();
+            window.location.assign(destination);
+          }
+          else if (!panel.hidden && !options.voice) input.focus();
         }
       }
     }
     root.addEventListener('azul:open', () => open(true));
     root.addEventListener('azul:close', () => open(false));
-    root.addEventListener('azul:ask', event => ask(event.detail?.message || '', event.detail?.intent, {voice:event.detail?.voice === true}));
+    root.addEventListener('azul:ask', event => ask(event.detail?.message || '', event.detail?.intent,
+      {voice:event.detail?.voice === true, spoken:root.azulVoice?.ownsTurn?.(event) === true}));
     root.addEventListener('azul:interrupt', () => {
       if (!pending) return;
       generation++; pending.abort(); pending = null; send.disabled = false;
@@ -550,5 +717,6 @@
     root.querySelector('[data-new]')?.addEventListener('click', () => switchThread());
     if (!restore()) { welcome(); root.azulHistory?.(threads, switchThread); }
     root.azulDock?.start(toggle);
+    root.azulVoice?.resumeNavigation?.();
   });
 })();

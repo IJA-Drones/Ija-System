@@ -10,7 +10,8 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/components/azul-composer.css', v='20261119-fly1') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/components/azul-voice-call.css', v='20261110-3') }}">
 {% set dock = not azul_is_agro|default(false) %}
-{% if dock %}<link rel="stylesheet" href="{{ url_for('static', filename='css/components/azul-dock.css', v='20261222-kanban') }}">{% endif %}
+{% if azul_navigation|default(none) %}<link rel="stylesheet" href="{{ url_for('static', filename='css/components/azul-screen.css', v='20261223-1') }}">{% endif %}
+{% if dock %}<link rel="stylesheet" href="{{ url_for('static', filename='css/components/azul-dock.css', v='20261223-actions') }}">{% endif %}
 {% endblock %}
 {% block content %}
 <div class="azul-help azul-workspace" data-azul-help data-voice-profile="{{ azul_voice_profile|default('original') }}" data-call-welcome="{{ azul_call_welcome|default('') }}" data-call-scope="{{ azul_call_scope|default('') }}" data-agent-id="{{ azul_agent_id|default('azul') }}" data-agent-name="{{ azul_agent_name|default('Azul') }}" data-agent-welcome="{{ azul_agent_welcome|default('') }}" data-view="page" data-conversation="0"
@@ -42,7 +43,11 @@
           {{ drone('azul-drone-large') }}
           <span class="azul-eyebrow">{{ azul_agent_title|default('Inteligência do sistema')|upper }}</span>
           <h2>Por onde vamos começar?</h2>
+          {% if azul_navigation|default(none) %}
+          <p>Peça para abrir uma tela{% if azul_audio_policy.conversation_enabled %} por voz ou por texto{% endif %}. Experimente “Azul, me leva para a página inicial”.</p>
+          {% else %}
           <p>{{ 'Pesquise parceiros comerciais na região de Itajubá e consulte OS, RDs, mapeamentos e pendências da sua operação.' if azul_is_agro|default(false) else 'Encontre informações, entenda os processos e avance no seu trabalho. Tudo dentro do seu acesso.' }}</p>
+          {% endif %}
           <div class="azul-starters" aria-label="Começar uma conversa">
             {% if azul_is_agro|default(false) and azul_can_agro|default(false) %}
             <button type="button" data-question="Pesquise cooperativas e lojas agropecuárias em um raio de 200 km de Itajubá, para serviços em café, milho, soja e pastagem. Traga telefones comerciais, fontes e possíveis oportunidades."><i class="bi bi-search" aria-hidden="true"></i><strong>Encontrar parceiros</strong><span>Contatos, fontes e sugestões de abordagem comercial.</span><i class="bi bi-arrow-up-right" aria-hidden="true"></i></button>
@@ -94,11 +99,12 @@
 {% endblock %}
 {% block scripts %}
 {{ super() }}
-<script src="{{ url_for('static', filename='js/azul-runtime.js', v='20261222-voice') }}" defer></script>
+<script src="{{ url_for('static', filename='js/azul-runtime.js', v='20261223-actions') }}" defer></script>
+{% if azul_microphone %}<script src="{{ url_for('static', filename='js/azul-voice-chat.js', v='20261223-actions') }}" defer></script>{% endif %}
 <script src="{{ url_for('static', filename='js/azul-companion.js', v='20261222-segments') }}" defer></script>
-{% if azul_microphone %}<script src="{{ url_for('static', filename='js/azul-voice-chat.js', v='20261222-voice') }}" defer></script>{% endif %}
+{% if azul_screen_available|default(false) %}<script src="{{ url_for('static', filename='js/azul-screen.js', v='20261223-1') }}" defer></script>{% endif %}
 <script src="{{ url_for('static', filename='js/azul-tutorial-launcher.js', v='20261119-fly1') }}" defer></script>
-{% if not azul_is_agro|default(false) %}<script src="{{ url_for('static', filename='js/azul-dock.js', v='20261222-kanban') }}" defer></script>{% endif %}
-<script src="{{ url_for('static', filename='js/azul-help.js', v='20261222-kanban') }}" defer></script>
+{% if not azul_is_agro|default(false) %}<script src="{{ url_for('static', filename='js/azul-dock.js', v='20261223-actions') }}" defer></script>{% endif %}
+<script src="{{ url_for('static', filename='js/azul-help.js', v='20261223-actions') }}" defer></script>
 <script src="{{ url_for('static', filename='js/azul-composer.js', v='20261119-fly1') }}" defer></script>
 {% endblock %}

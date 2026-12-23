@@ -51,3 +51,8 @@ def chat_key(user):
     if not session.get('azul_chat_id'):
         session['azul_chat_id'] = secrets.token_urlsafe(24)
     return f'{user.get_id()}:{session["azul_chat_id"]}:{access_fingerprint(user)}'
+
+
+def usage_scope(key):
+    """Opaque tab/session label shared by the rendered chat and audio policy."""
+    return hashlib.sha256(key.encode()).hexdigest()[:24] if key else ''

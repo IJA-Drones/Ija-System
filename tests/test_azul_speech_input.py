@@ -1,13 +1,13 @@
 import io
 import wave
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from flask_login import login_user
 
 from app.modules.chatbot import speech_input, azul
 from tests.test_portal_azul_companion import dev_env, env
-from tests.test_azul_help import User, env as private_env
+from tests.test_azul_help import env as private_env
 
 
 def wav(seconds=.5,rate=16000,channels=1,silence=False):
@@ -95,14 +95,33 @@ def test_private_transcription_rechecks_permission_and_chat_scope(private_env):
     assert provider.call_count==1
 
 
-def test_transcription_sdk_uses_only_the_validated_audio_and_language_hints(env):
-    app,_=env
-    from types import SimpleNamespace
-    with app.test_request_context(),patch.object(speech_input,'OpenAI') as sdk:
-        login_user(User())
-        create=sdk.return_value.__enter__.return_value.audio.transcriptions.create
-        create.return_value=SimpleNamespace(text='Qual seu nome?')
-        assert speech_input.transcribe(wav())=='Qual seu nome?'
-    assert create.call_args.kwargs['model']=='gpt-transcribe'
-    assert create.call_args.kwargs['file'][1]==wav()
-    assert create.call_args.kwargs['extra_body']['languages']==['pt']
+@pytest.mark.parametrize('model', ['gpt-transcribe', 'gpt-4o-mini-transcribe'])
+@pytest.mark.parametrize('public', [False, True])
+def test_transcription_sdk_uses_only_the_validated_audio_and_scoped_language_hints(dev_env, model, public):
+    app, client = dev_env
+    app.config['AZUL_TRANSCRIBE_MODEL'] = model
+    raw = wav()
+    with patch.object(speech_input, 'OpenAI') as sdk:
+        create = sdk.return_value.__enter__.return_value.audio.transcriptions.create
+        create.return_value = SimpleNamespace(text='  Qual seu nome?  ')
+        if public:
+            response = post(client, raw)
+        else:
+            key = client.post('/api/azul/ajuda', json={'message': 'Qual seu nome?'}).json['chat_key']
+            response = client.post('/api/azul/transcrever', data=raw, content_type='audio/wav',
+                                   headers={'X-Azul-Chat-Key': key})
+    assert response.status_code == 200
+    assert response.json == {'text': 'Qual seu nome?'}
+    args = create.call_args.kwargs
+    assert args['model'] == model and args['file'] == ('fala.wav', raw, 'audio/wav')
+    if model == 'gpt-transcribe':
+        assert args['extra_body']['languages'] == ['pt']
+        keywords = args['extra_body']['keywords']
+    else:
+        assert args['language'] == 'pt'
+        keywords = args['prompt'].removesuffix('.').split(', ')
+    common = ['AZUL', 'Oceano Azul', 'dengue', 'LIRAa', 'SINAN', 'UVIS']
+    if public:
+        assert keywords == common
+    else:
+        assert set(common + ['Kanban', 'painel DEV', 'Central de TI', 'OS', 'Agro', 'Financeiro']) <= set(keywords)

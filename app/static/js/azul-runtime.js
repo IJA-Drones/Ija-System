@@ -3,6 +3,9 @@
   const roots=new Set([...document.querySelectorAll('[data-azul-help]'),...document.querySelectorAll('[data-azul-companion]')]);
   for(const root of roots){
     const publicChat=root.hasAttribute('data-portal-chat');
+    const pilotScope=!publicChat && root.dataset.agentId==='azul' &&
+      root.querySelector('[data-azul-navigation]') && root.dataset.usageScope;
+    let accessChanged=false;
     let policy={}, revision=0;
     try{policy=JSON.parse(root.querySelector('[data-audio-policy]')?.textContent||'{}')||{};}catch(_){}
     const storageKey='azul_meter_'+(root.dataset.usageScope||'anonymous');
@@ -47,13 +50,19 @@
       apply({...policy,sound_enabled:false,microphone_enabled:false,conversation_enabled:false,call_welcome:'',call_scope:''});
     }
     async function refresh(){
+      if(accessChanged)return false;
       const expected=revision;
       const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),5000);
       try{
         const response=await fetch('/api/azul/politica'+(publicChat?'?audience=public':''),{credentials:'same-origin',cache:'no-store',signal:controller.signal});
         if(!response.ok)throw new Error();
         const value=await response.json();
-        if(expected!==revision)return false;
+        if(expected!==revision || accessChanged)return false;
+        // A new login can have identical audio flags. Never capture in a stale tab.
+        if(pilotScope && value.usage_scope!==pilotScope){
+          root.dispatchEvent(new CustomEvent('azul:access-changed'));
+          return false;
+        }
         apply(value);return true;
       }
       catch(_){if(expected===revision)apply({unavailable:true});return false;}
@@ -68,7 +77,7 @@
       refresh,revoke
     };
     apply(policy);
-    root.addEventListener('azul:access-changed',revoke);
+    root.addEventListener('azul:access-changed',()=>{accessChanged=true;revoke();});
     const interval=setInterval(()=>{
       if(!document.hidden && (root.querySelector('.azul-panel,.portal-chat-panel')?.hidden!==true ||
           document.querySelector('.azul-training-dialog[open],.screen-guide-panel,#devBriefing:not([hidden])')))refresh();

@@ -54,3 +54,27 @@ test('public audio revocation clears playback and microphone even with a late po
  assert.equal(controls.hidden,true);assert.equal(input.value,'Rascunho');
  assert.deepEqual(events,['azul:sound-changed']);
 });
+
+test('the DEV pilot revokes the old tab before capture even if another account also has audio enabled',async()=>{
+ const flags={sound_enabled:true,microphone_enabled:true,conversation_enabled:true};
+ const listeners={}, events=[];
+ let scope='first-session',checks=0;
+ const root={dataset:{usageScope:scope,agentId:'azul'},hasAttribute:()=>false,
+  addEventListener(name,cb){listeners[name]=cb;},
+  dispatchEvent(event){events.push(event.type);listeners[event.type]?.(event);},
+  querySelector:key=>({'[data-audio-policy]':{textContent:JSON.stringify(flags)},'[data-azul-navigation]':{}}[key])};
+ vm.runInNewContext(source,{
+  document:{querySelectorAll:()=>[root]},window:{addEventListener(){}},
+  sessionStorage:{getItem:()=>null,setItem(){}},crypto:{randomUUID:()=> 'a'.repeat(32)},
+  AbortController,setTimeout,clearTimeout,setInterval:()=>1,clearInterval(){},
+  CustomEvent:class{constructor(type){this.type=type;}},
+  fetch:async()=>{checks++;return {ok:true,json:async()=>({...flags,usage_scope:scope})};}
+ });
+ assert.equal(await root.azulAudioPolicy.check('conversation'),true);
+ scope='second-session';
+ assert.equal(await root.azulAudioPolicy.check('conversation'),false);
+ assert.ok(events.includes('azul:access-changed'));
+ assert.equal(root.dataset.microphoneEnabled,'0');
+ assert.equal(await root.azulAudioPolicy.check('microphone'),false);
+ assert.equal(checks,2);
+});

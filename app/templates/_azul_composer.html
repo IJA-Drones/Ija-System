@@ -1,4 +1,5 @@
 <form class="azul-compose form-no-loading" data-azul-compose>
+  {% include '_azul_screen_controls.html' %}
   <label class="azul-sr-only" for="{{ composer_id }}">Mensagem para {{ azul_agent_name|default('Azul') }}</label>
   <div class="azul-composer-shell">
     <textarea id="{{ composer_id }}" data-compose-input rows="2" maxlength="1500" required autocomplete="off" placeholder="Pergunte {{ 'ao IJA Fly' if azul_is_agro|default(false) else 'à AZUL' }}…" aria-describedby="{{ composer_id }}Status"></textarea>

@@ -1,8 +1,7 @@
 from app.modules.gestao_ti.permissions import route_access, can_access_endpoint
-import hashlib
 from flask import abort, current_app, g, jsonify, make_response, render_template, request, url_for, session
 from flask_login import current_user, login_required, user_logged_in, user_logged_out
-from app.modules.chatbot.scope import chat_key
+from app.modules.chatbot.scope import chat_key, usage_scope
 from app.modules.chatbot import persona
 
 from app.modules.chatbot.azul import reply as azul_reply
@@ -75,6 +74,9 @@ def register_routes(bp):
         from app.modules.chatbot.search import allowed as search_allowed
         from app.modules.chatbot.guide import build as build_guide
         from app.modules.chatbot.practical import catalog as practical_catalog
+        from app.modules.chatbot.navigation_catalog import screens
+        from app.modules.chatbot.screen_context import readable
+        from app.modules.chatbot.voice_actions import EXAMPLES, page_id
         identity = persona.context(current_user)
         fly = identity['azul_is_agro']
         try:
@@ -86,8 +88,14 @@ def register_routes(bp):
         from app.modules.suporte_interno import service as suporte, quadro_azul
         kanban = allowed and not fly and quadro_azul.permitido(current_user)
         key = chat_key(current_user) if allowed else ''
+        groups = practical_catalog(current_user) if allowed else []
+        destinations = screens(current_user, groups) if allowed and not fly else {}
+        actions = (page_id(current_user, request.path, destinations)
+                   if destinations and audio_policy['conversation_enabled'] else None)
         return {**identity, 'azul_chat_key':key,
-                'azul_usage_scope':hashlib.sha256(key.encode()).hexdigest()[:24] if key else '',
+                'azul_usage_scope':usage_scope(key),
+                'azul_screen_available':bool(readable(destinations, request.path)),
+                'azul_action_page':actions, 'azul_action_example':EXAMPLES.get(actions, ''),
                 'azul_audio_policy':audio_policy,
                 'azul_voice_profile':audio_policy.get('voice_profile', 'original'),
                 'azul_call_welcome':audio_policy.get('call_welcome', ''),
@@ -103,7 +111,8 @@ def register_routes(bp):
                 'azul_can_view_operations': operations_allowed(current_user) if allowed and not fly else False,
                 'azul_can_search': search_allowed(current_user) if allowed and not fly else False,
                 'azul_guide': build_guide(current_user, '/agro/' if fly else request.path) if allowed else [],
-                'azul_practical_catalog': practical_catalog(current_user) if allowed else [],
+                'azul_practical_catalog': groups,
+                'azul_navigation': {screen_id: item['url'] for screen_id, item in destinations.items()},
                 'azul_tutorial_url': url_for('main.azul_tutorial', publico='sistema', **({'area': 'agro'} if fly else {})) if allowed else None,
                 'azul_transcribe_url': url_for('main.azul_transcribe') if allowed and audio_policy['microphone_enabled'] else '',
                 'azul_voice_available': allowed and audio_policy['sound_enabled']}

@@ -1,5 +1,26 @@
 /* Microphone turns use the same guarded chat as text. No direct voice-agent session. */
 (() => {
+  const navigationKey = 'azul-voice-navigation';
+  const grace = 20000;
+  function takeNavigation() {
+    try {
+      const raw = sessionStorage.getItem(navigationKey);
+      sessionStorage.removeItem(navigationKey);
+      if (raw && raw.length <= 1500) return JSON.parse(raw);
+    } catch (_) { /* Storage is optional. A normal call still works. */ }
+    return null;
+  }
+  function catalogPaths(catalog) {
+    try {
+      const paths = JSON.parse(catalog.textContent);
+      if (paths && typeof paths === 'object' && !Array.isArray(paths)) {
+        return new Set(Object.values(paths).filter(path => typeof path === 'string' &&
+          /^\/[a-zA-Z0-9_/-]+$/.test(path) && !path.includes('//') &&
+          !/^\/(?:api|auth|login|logout|portal-cidadao|agro)(?:\/|$)/.test(path)));
+      }
+    } catch (_) { /* Missing catalog disables continuity. */ }
+    return new Set();
+  }
   for (const root of new Set([...document.querySelectorAll('[data-azul-help]'), ...document.querySelectorAll('[data-azul-companion]')])) {
     const agentName = root.dataset.agentName || 'Azul';
     const agentText = text => root.dataset.agentId === 'ija-fly' ? text.replace(/da (?:AZUL|Azul)/g, 'do IJA Fly').replace(/(?:a |A )?(?:AZUL|Azul)/g, 'IJA Fly') : text;
@@ -12,6 +33,7 @@
     const callTitle = call?.querySelector('[data-call-title]'), callDescription = call?.querySelector('[data-call-description]');
     const callAction = call?.querySelector('[data-call-action]'), callActionLabel = call?.querySelector('[data-call-action-label]');
     const callEnd = call?.querySelector('[data-call-end]');
+    const callResume = call?.querySelector('[data-call-resume]');
     const url = root.dataset.transcribeUrl;
     if (!['/api/azul/transcrever','/portal-cidadao/transcrever'].includes(url)) { controls.hidden = true; continue; }
     const Context = window.AudioContext || window.webkitAudioContext;
@@ -21,6 +43,35 @@
     }
     let active = false, version = 0, context = null, capture = null, request = null, clipSource = null, greeted = false;
     let phase = 'idle', mode = 'conversation', turns = 0, sessionTimer = null, nextTimer = null, moduleReady = null;
+    let navigationQuestion = '';
+    const catalog = root.querySelector('[data-azul-navigation]');
+    const canNavigate = url === '/api/azul/transcrever' && root.dataset.agentId === 'azul' && !!catalog;
+    const paths = canNavigate ? catalogPaths(catalog) : new Set();
+    let departure = null, started = 0, deadline = 0, turnLimit = 0;
+    let commandTurn = null;
+    function actionScope() {
+      const {agentId, actionPage, page, chatKey, usageScope, conversationId} = root.dataset;
+      if (!active || mode !== 'conversation' || !canNavigate || agentId !== 'azul' || !actionPage ||
+          !root.azulCommands || !internalCall() || !paths.has(page) || window.location.pathname !== page ||
+          root.azulAudioPolicy.current.usage_scope !== usageScope || Date.now() >= deadline) return null;
+      return {actionPage, page, chatKey, usageScope, conversationId, commands:root.azulCommands, href:window.location.href};
+    }
+    function sameActionScope(scope) {
+      const current = actionScope();
+      return current && Object.keys(scope).every(key => scope[key] === current[key]);
+    }
+    // Only the event dispatched synchronously for the authorized audio can be claimed.
+    function ownsTurn(event) {
+      const turn = commandTurn;
+      if (!turn || turn.event !== event) return false;
+      commandTurn = null;
+      return turn.version === version && phase === 'waiting' && event.detail.voice === true &&
+        event.detail.message === turn.message && !event.detail.intent && !!sameActionScope(turn.scope);
+    }
+    function cancelCommands() {
+      commandTurn = null;
+      root.azulCommands?.cancel?.();
+    }
     function state(value, text, notice = false) {
       phase = value; root.dataset.voiceState = value; root.dataset.voiceMode = active ? mode : '';
       root.dataset.voiceNotice = notice ? '1' : '0';
@@ -43,11 +94,15 @@
       if (call) {
         const wasOpen = !call.hidden;
         call.hidden = !calling;
-        callTitle.textContent = ({starting:'Conectando…',listening:'Estou ouvindo',transcribing:'Entendendo sua fala…',waiting:'Pensando na sua pergunta…',preparing:'Preparando a voz…',speaking:agentText('A AZUL está falando')})[value] || agentText('Conversa com a AZUL');
-        callDescription.textContent = text;
+        callTitle.textContent = ({starting:'Conectando…',paused:'Conversa pausada',listening:'Estou ouvindo',transcribing:'Entendendo sua fala…',waiting:'Pensando na sua pergunta…',preparing:'Preparando a voz…',speaking:agentText('A AZUL está falando')})[value] || agentText('Conversa com a AZUL');
+        callDescription.textContent = navigationQuestion && ['preparing','speaking','listening'].includes(value)
+          ? navigationQuestion : text;
         const label = value === 'listening' ? 'Enviar fala' : 'Falar agora';
         callActionLabel.textContent = label; callAction.setAttribute('aria-label',label); callAction.setAttribute('title',label);
-        callAction.disabled = value === 'starting';
+        callAction.disabled = value === 'starting' || value === 'paused';
+        callAction.hidden = value === 'paused';
+        callActionLabel.hidden = value === 'paused';
+        if (callResume) callResume.hidden = value !== 'paused';
         if (calling && !wasOpen) call.focus();
         else if (!calling && wasOpen) mic.focus();
       }
@@ -104,7 +159,10 @@
       } finally { clearTimeout(timeout); }
     }
     function stop(message = 'Microfone desligado. Você pode continuar escrevendo.') {
-      active = false; version++;
+      const wasCalling = active && mode === 'conversation';
+      active = false; version++; navigationQuestion = '';
+      cancelCommands();
+      departure = null;
       clearTimeout(sessionTimer); clearTimeout(nextTimer);
       request?.abort(); request = null;
       stopClip();
@@ -112,6 +170,7 @@
       root.azulCompanion?.listening(false); root.azulCompanion?.thinking(false); root.azulCompanion?.stopVoice();
       root.azulCompanion?.useAudioContext(null);
       context?.close().catch(() => {}); context = null; moduleReady = null;
+      if (wasCalling) root.azulScreen?.setEnabled(false);
       state('idle',message,message !== 'Microfone desligado. Você pode continuar escrevendo.');
     }
     function wav(segment) {
@@ -138,6 +197,9 @@
       if (!segment || !active) return;
       capture = null; release(segment); root.azulCompanion?.listening(false);
       if (segment.heard < .2) { stop('Não ouvi uma fala. Toque no microfone para tentar novamente.'); return; }
+      const scope = segment.actionScope;
+      const refusal = 'Não consegui confirmar seu acesso a esta tela. Atualize a página para continuar.';
+      if (scope && !sameActionScope(scope)) { stop(refusal); return; }
       state('transcribing','Entendendo sua fala…'); root.azulCompanion?.thinking(true);
       const controller = new AbortController(); request = controller;
       const timeout = setTimeout(() => controller.abort(),35000);
@@ -147,6 +209,7 @@
           headers:{'Content-Type':'audio/wav','X-CSRFToken':root.dataset.csrf,
             'X-Azul-Voice-Mode':mode,
             'X-Azul-Conversation':root.dataset.conversationId || '',
+            ...(scope ? {'X-Azul-Action-Page':scope.page} : {}),
             ...(root.dataset.token ? {'X-Portal-Chat-Token':root.dataset.token} : {'X-Azul-Chat-Key':root.dataset.chatKey})},
           body:wav(segment)
         });
@@ -159,6 +222,9 @@
           throw new Error(result.error || 'Não consegui entender essa fala. Tente novamente.');
         }
         request = null;
+        if (scope && (result.action_page !== scope.actionPage || !sameActionScope(scope))) {
+          stop(refusal); return;
+        }
         if (mode === 'dictation') {
           const input = root.querySelector('[data-compose-input]');
           const text = input.value ? input.value.trimEnd() + ' ' + result.text : result.text;
@@ -167,31 +233,72 @@
           }
           stop(); input.value = text; input.dispatchEvent(new Event('input',{bubbles:true})); input.focus(); return;
         }
-        turns++;
-        state('waiting',agentText('A AZUL está preparando sua resposta…'));
-        root.dispatchEvent(new CustomEvent('azul:ask',{detail:{message:result.text,voice:true}}));
+        turns++; navigationQuestion = '';
+        state('waiting',canNavigate && !scope ? result.text : agentText('A AZUL está preparando sua resposta…'));
+        const event = new CustomEvent('azul:ask',{detail:{message:result.text,voice:true}});
+        if (scope) commandTurn = {event, scope, version:expected, message:result.text};
+        try { root.dispatchEvent(event); }
+        finally { commandTurn = null; }
       } catch (error) {
         if (expected === version) stop(error.name === 'AbortError' ? 'A fala demorou. Tente novamente ou escreva sua pergunta.' : error.message);
       } finally { clearTimeout(timeout); }
     }
-    async function listen() {
+    function setSessionLimits(previous) {
+      const limits = root.azulAudioPolicy?.current || {};
+      started = previous?.started ?? Date.now();
+      deadline = Math.min(previous?.deadline ?? Infinity, started + (limits.session_minutes || 5)*60000);
+      turnLimit = Math.min(previous?.turnLimit ?? Infinity, limits.session_turns || 10);
+      clearTimeout(sessionTimer);
+      sessionTimer = setTimeout(() => stop('A conversa por voz foi encerrada. Toque no microfone para retomar.'), deadline - Date.now());
+    }
+    async function activateAudio(audio) {
+      if (audio.state === 'running') return true;
+      let timer;
+      try {
+        // A suspended context may leave resume() pending until a user gesture.
+        return await Promise.race([
+          audio.resume().then(() => !audio.state || audio.state === 'running'),
+          new Promise(done => { timer = setTimeout(() => done(false), 1500); })
+        ]);
+      } catch (_) { return false; }
+      finally { clearTimeout(timer); }
+    }
+    function pauseForGesture() {
+      release(capture); capture = null;
+      root.azulCompanion?.useAudioContext(null);
+      context?.close().catch(() => {}); context = null;
+      if (!callResume) { stop('Toque no microfone para continuar a conversa.'); return; }
+      state('paused', 'O microfone está desligado. Toque em Retomar para continuar.');
+    }
+    async function listen(resuming = false) {
       const expected = version;
-      if (active && mode==='conversation' && greeted && root.azulAudioPolicy && !await root.azulAudioPolicy.check('conversation')) {
+      if (!resuming && active && mode==='conversation' && greeted && root.azulAudioPolicy && !await root.azulAudioPolicy.check('conversation')) {
         if (active && expected===version) stop(root.azulAudioPolicy.message); return;
       }
       if (expected!==version) return;
       const limits=root.azulAudioPolicy?.current || {};
-      if (!active || turns >= (limits.session_turns || 10)) { if (active) stop('Conversa concluída. Toque no microfone para começar outra.'); return; }
+      if (!active || document.hidden || Date.now() >= deadline || turns >= Math.min(turnLimit, limits.session_turns || 10)) {
+        if (active) stop('Conversa concluída. Toque no microfone para começar outra.');
+        return;
+      }
       state('starting','Ligando o microfone…');
       try {
         const stream = await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
-        if (!active || expected !== version) { stream.getTracks().forEach(track => track.stop()); return; }
+        if (!active || expected !== version || document.hidden) { stream.getTracks().forEach(track => track.stop()); return; }
         if (mode === 'conversation' && !greeted) {
           greeted = true; stream.getTracks().forEach(track => track.stop());
           sayClip('welcome'); return;
         }
-        const segment = {stream,rate:context.sampleRate,blocks:[],count:0,heard:0,lastSpeech:0};
+        const segment = {stream,blocks:[],count:0,heard:0,lastSpeech:0,actionScope:actionScope()};
         capture = segment;
+        if (resuming && !context) {
+          // Active capture can unlock Web Audio. No PCM is collected until it runs.
+          context = new Context(); root.azulCompanion?.useAudioContext(context);
+          const ready = await activateAudio(context);
+          if (expected !== version || capture !== segment) return;
+          if (!ready) { pauseForGesture(); return; }
+        }
+        segment.rate = context.sampleRate;
         segment.silenceTimer = setTimeout(() => { if (capture === segment && segment.heard < .2) stop('Não ouvi uma fala. Toque no microfone para tentar novamente.'); },(limits.silence_seconds || 8)*1000);
         segment.limitTimer = setTimeout(() => { if (capture === segment) finishTurn(); },(limits.speech_seconds || 30)*1000+500);
         segment.source = context.createMediaStreamSource(stream); segment.gain = context.createGain(); segment.gain.gain.value = 0;
@@ -222,7 +329,15 @@
         }
         segment.source.connect(segment.node); segment.node.connect(segment.gain); segment.gain.connect(context.destination);
         root.azulCompanion?.thinking(false); root.azulCompanion?.listening(true);
-        state('listening',root.dataset.agentId === 'ija-fly' ? 'O IJA Fly está ouvindo. Fale sobre sua operação no Agro.' : 'A AZUL está ouvindo. Fale sobre o sistema ou saúde.');
+        let hint = 'A AZUL está ouvindo. Fale sobre o sistema ou saúde.';
+        if (canNavigate) {
+          hint = 'Você pode pedir para abrir uma tela. A conversa continua nas telas compatíveis.';
+          if (root.azulScreen) hint = root.azulScreen.enabled()
+            ? 'Pergunte sobre os dados visíveis ou diga “Pare de ler a tela”.'
+            : 'Peça para abrir uma tela ou diga “Azul, leia a tela”.';
+          if (segment.actionScope) hint += ' ' + (root.dataset.actionExample || 'Experimente “clique em Filtrar”.');
+        }
+        state('listening',root.dataset.agentId === 'ija-fly' ? 'O IJA Fly está ouvindo. Fale sobre sua operação no Agro.' : hint);
       } catch (error) {
         if (expected !== version) return;
         stop(error.name === 'NotAllowedError' ? agentText('Permita o microfone no navegador para conversar com a AZUL.') : 'Não foi possível abrir o microfone. Confira seu aparelho ou continue pelo texto.');
@@ -238,7 +353,7 @@
       state('starting',agentText('Permita o microfone para conversar com a AZUL.'));
       try {
         context = new Context(); root.azulCompanion?.useAudioContext(context);
-        await context.resume();
+        if (!await activateAudio(context)) throw new Error('Audio unavailable');
       } catch (_) { if (expected === version) stop('Não foi possível ativar o áudio. Tente novamente.'); return; }
       if (!active || expected !== version) return;
       if (root.azulAudioPolicy && !await root.azulAudioPolicy.check(mode==='dictation'?'microphone':'conversation')) {
@@ -246,7 +361,7 @@
         return;
       }
       if (!active || expected !== version) return;
-      sessionTimer = setTimeout(() => stop('A conversa por voz foi encerrada. Toque no microfone para retomar.'),(root.azulAudioPolicy?.current.session_minutes || 5)*60000);
+      setSessionLimits();
       listen();
     }
     mic.addEventListener('click',() => start('conversation'));
@@ -255,9 +370,10 @@
       start('dictation');
     });
     function speakNext() {
-      if (phase === 'starting') return;
+      if (phase === 'starting' || phase === 'paused') return;
       if (phase === 'listening') { finishTurn(); return; }
       if (!active) return;
+      cancelCommands(); navigationQuestion = '';
       clearTimeout(nextTimer); version++; request?.abort(); request = null; release(capture); capture = null; stopClip(); root.azulCompanion?.stopVoice();
       root.dispatchEvent(new CustomEvent('azul:interrupt')); listen();
     }
@@ -267,6 +383,15 @@
     root.addEventListener('azul:reply',event => {
       if (!active || phase !== 'waiting') return;
       const {speechButton,mode} = event.detail || {};
+      if (canNavigate && mode === 'navigation') navigationQuestion = event.detail.navigationQuestion || '';
+      if (canNavigate && mode === 'action' && root.dataset.actionPage && root.azulCommands) {
+        navigationQuestion = event.detail.actionMessage || '';
+        if (!speechButton) {
+          state('starting',navigationQuestion);
+          listen();
+          return;
+        }
+      }
       if (['blocked','clarify'].includes(mode)) { sayClip('scope'); return; }
       if (!speechButton) { stop('A resposta está no chat. O áudio está indisponível agora.'); return; }
       state('preparing','Preparando o áudio da resposta. Você pode interromper para falar.');
@@ -282,9 +407,116 @@
     root.addEventListener('azul:voice-error',() => { if (active) stop('O áudio não pôde ser reproduzido. A resposta continua no chat.'); });
     root.addEventListener('azul:reply-error',() => { if (active) stop('A conversa foi interrompida. Continue pelo texto ou tente novamente.'); });
     root.addEventListener('azul:access-changed',() => { stop('Recarregue a página para atualizar sua sessão.'); mic.disabled = true; if (dictate) dictate.disabled = true; });
-    window.addEventListener('pagehide',() => stop());
+    function internalCall() {
+      return paths.size && call && window.top === window && !root.dataset.token && root.dataset.chatKey &&
+        root.dataset.usageScope && root.dataset.conversationId && !document.hidden &&
+        !controls.hidden && !mic.disabled && root.azulAudioPolicy?.current.conversation_enabled === true;
+    }
+    function prepareNavigation(path, event) {
+      departure = null;
+      if (!internalCall() || !active || !greeted || mode !== 'conversation' || phase === 'paused' ||
+          turns >= turnLimit || Date.now() >= deadline || !paths.has(path)) return false;
+      departure = {path, event, expires:Date.now() + grace};
+      return true;
+    }
+    function followLink(event) {
+      departure = null;
+      if (!active || !event.isTrusted || event.defaultPrevented || event.ctrlKey || event.metaKey ||
+          event.altKey || event.shiftKey || event.button > 0) return;
+      const submit = event.type === 'submit';
+      const item = submit ? event.target : event.target.closest?.('a[href]');
+      if (!item || item.hasAttribute('download')) return;
+      const button = event.submitter;
+      const target = button?.getAttribute('formtarget') ?? item.target;
+      if (target && target.toLowerCase() !== '_self') return;
+      if (submit && (button?.getAttribute('formmethod') || item.method).toLowerCase() !== 'get') return;
+      try {
+        const href = submit ? (button?.hasAttribute('formaction') ? button.formAction : item.action) : item.href;
+        const next = new URL(href, window.location.href);
+        if (next.origin !== window.location.origin || next.username || next.password ||
+            next.searchParams.get('area') === 'agro' || (!submit && next.hash &&
+              next.pathname === window.location.pathname && next.search === window.location.search)) return;
+        prepareNavigation(next.pathname, event);
+      } catch (_) { /* Ignore malformed links. */ }
+    }
+    if (paths.size) {
+      document.addEventListener('click', followLink, true);
+      document.addEventListener('submit', followLink, true);
+    }
+    // Load this listener before companion and screen cleanup. A cancelled navigation never writes to storage.
+    window.addEventListener('pagehide', () => {
+      try {
+        const now = Date.now();
+        if (departure && !departure.event?.defaultPrevented && departure.expires > now && internalCall() &&
+            active && phase !== 'paused' && turns < turnLimit && now < deadline) {
+          sessionStorage.setItem(navigationKey, JSON.stringify({
+            origin:window.location.origin, from:window.location.pathname, to:departure.path, saved:now,
+            scope:root.dataset.usageScope, conversation:root.dataset.conversationId,
+            started, deadline, turns, turnLimit, sharing:root.azulScreen?.enabled() === true
+          }));
+        }
+      } catch (_) { /* If storage is unavailable, the call ends here. */ }
+      stop();
+    }, true);
+    function arrived(marker) {
+      if (!marker || active || !internalCall() || marker.scope !== root.dataset.usageScope ||
+          marker.conversation !== root.dataset.conversationId || marker.origin !== window.location.origin ||
+          marker.to !== window.location.pathname || !paths.has(marker.to)) return false;
+      const entry = performance.getEntriesByType?.('navigation')[0];
+      if (entry?.type !== 'navigate' || entry.redirectCount || !document.referrer) return false;
+      const source = new URL(document.referrer);
+      const now = Date.now();
+      return source.origin === marker.origin && source.pathname === marker.from &&
+        [marker.started, marker.deadline, marker.saved, marker.turns, marker.turnLimit].every(Number.isSafeInteger) &&
+        marker.started <= marker.saved && marker.saved <= now && now - marker.saved < grace &&
+        marker.deadline > now && marker.deadline - marker.started <= 600000 &&
+        marker.turns >= 0 && marker.turns < marker.turnLimit && marker.turnLimit <= 20;
+    }
+    async function checkContinuation() {
+      const policy = root.azulAudioPolicy;
+      try {
+        return await policy.check('conversation') && internalCall() &&
+          policy.current.usage_scope === root.dataset.usageScope;
+      } catch (_) { return false; }
+    }
+    async function resumeNavigation() {
+      if (window.top !== window) return;
+      const marker = takeNavigation();
+      if (!arrived(marker)) return;
+      const expected = ++version;
+      if (!await checkContinuation() || expected !== version || !arrived(marker)) return;
+      mode = 'conversation'; turns = marker.turns; greeted = true;
+      setSessionLimits(marker);
+      if (turns >= turnLimit || Date.now() >= deadline) { stop(); return; }
+      active = true;
+      root.dispatchEvent(new CustomEvent('azul:open'));
+      state('starting', 'Retomando a conversa nesta tela…');
+      if (marker.sharing === true) root.azulScreen?.setEnabled(true);
+      let permission;
+      try { permission = (await navigator.permissions.query({name:'microphone'})).state; }
+      catch (_) { /* Some browsers require a new gesture to request the microphone. */ }
+      if (expected !== version || !active) return;
+      if (permission === 'denied') { stop('Permita o microfone no navegador para continuar.'); return; }
+      if (permission !== 'granted') { pauseForGesture(); return; }
+      await listen(true);
+    }
+    callResume?.addEventListener('click', async () => {
+      if (!active || phase !== 'paused' || !internalCall()) return;
+      const expected = ++version;
+      state('starting', 'Retomando a conversa…');
+      try {
+        context = new Context(); root.azulCompanion?.useAudioContext(context);
+        if (!await activateAudio(context) || expected !== version || !await checkContinuation()) {
+          if (expected === version) stop('Não foi possível retomar a conversa. Toque no microfone para começar outra.');
+          return;
+        }
+        if (active && expected === version) await listen(true);
+      } catch (_) {
+        if (expected === version) stop('Não foi possível retomar a conversa.');
+      }
+    });
     document.addEventListener('visibilitychange',() => { if (document.hidden) stop(); });
-    root.azulVoice = {stop,isActive:()=>active};
+    root.azulVoice = {stop,isActive:()=>active,ownsTurn,prepareNavigation,resumeNavigation};
     state('idle',agentText('Fale com a AZUL. O áudio será enviado para transcrição por IA. Evite dados pessoais.'));
   }
 })();
