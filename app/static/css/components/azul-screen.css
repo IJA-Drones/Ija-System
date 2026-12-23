@@ -38,7 +38,20 @@
   color:white;
 }
 .azul-help [data-call-resume] { margin-top:6px; min-height:42px; padding-inline:16px; }
-.azul-help .azul-call-control [hidden] { display:none!important; }
+.azul-help .azul-voice-call [hidden] { display:none!important; }
+.azul-call-controls { gap:clamp(8px,2vw,24px); }
+.azul-call-control { min-width:min(26%,86px); }
+.azul-help [data-call-mute][aria-pressed="true"] {
+  background:#215dbc;
+  border-color:#215dbc;
+  color:white;
+}
+.azul-help [data-call-mute-status] {
+  grid-column:1/-1;
+  color:var(--azul-ink);
+  font-size:12px;
+  font-weight:600;
+}
 
 /* A altura disponível muda com o teclado, os atalhos e o aviso de leitura. */
 .azul-workspace .azul-page-header { padding:12px 20px; }

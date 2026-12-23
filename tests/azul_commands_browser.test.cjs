@@ -35,6 +35,8 @@ test('spoken filters use exact, unique labels or options and distinguish selecti
   const {ask,plans}=setup(stock);
   for (const [phrase,plan] of [
     ['Azul, filtre o estoque por status reservada.',{id:'status',value:'Reservada',apply:true}],
+    ['É... Azul, eu quero que você filtre por status reservada.',{id:'status',value:'Reservada',apply:true}],
+    ['Ah, Azul, consegue clicar em Filtrar?',{id:'apply'}],
     ['Filtre apenas as peças disponíveis',{id:'status',value:'Disponível',apply:true}],
     ['Aplica o filtro de status indisponível',{id:'status',value:'Indisponível',apply:true}],
     ['Aplique um filtro por prateleira A2',{id:'local',value:'A2',apply:true}],
@@ -56,6 +58,7 @@ test('fills preserve punctuation, accents and case, accept spoken numbers and ne
   const {ask,plans}=setup(form);
   for (const [phrase,plan] of [
     ['Azul, preencha o campo modelo da peça com Hélice DJI T-30.',{id:'model',value:'Hélice DJI T-30'}],
+    ['Ah, eu quero que você preencha observações com É a Hélice A1',{id:'note',value:'É a Hélice A1'}],
     ['Coloque três em quantidade',{id:'qty',value:'3'}],
     ['Preencha quantidade com vinte e cinco',{id:'qty',value:'25'}],
     ['Põe 12 no campo quantidade',{id:'qty',value:'12'}],
@@ -72,6 +75,19 @@ test('fills preserve punctuation, accents and case, accept spoken numbers and ne
     assert.equal(plans.length,before+1,phrase);
     assert.deepEqual(plans.at(-1),plan,phrase);
   }
+});
+
+test('hesitations on commands never strip a dictated value or put navigation in the pending field',()=>{
+  const {ask,plans}=setup(form);
+  for (const phrase of ['Ah, Azul, abra o Kanban', 'Eu gostaria que você abrisse o Kanban',
+    'Quero abrir o Kanban', 'Me mostra o Kanban', 'Me coloca na agenda']) {
+    assert.equal(ask('Escreva em observações').code,'value');
+    assert.equal(ask(phrase).code,'cancelled',phrase);
+  }
+  assert.equal(ask('Ah, Azul, abra o Kanban'),null);
+  assert.equal(ask('Escreva em observações').code,'value');
+  ask('É a peça do estoque');
+  assert.deepEqual(plans,[{id:'note',value:'É a peça do estoque'}]);
 });
 
 test('ordinary chat, questions, negations, ambiguous or dangerous commands never activate controls',()=>{

@@ -27,6 +27,9 @@ Pausar a geração paga mantém os guias, as respostas locais e as gravações d
 
 Na página da Azul ou no chat lateral, use **Conversar por voz** e peça “Azul, me leva pro painel Dev” ou “Abre o Kanban”. Também é possível escrever o pedido. **Ditar mensagem** continua preenchendo o campo para revisão. Nesse modo, a tela só pode abrir depois que você enviar a mensagem.
 
+- A Azul aguarda cerca de 1,5 segundo de pausa e dá mais tempo para uma palavra final em volume baixo. Para concluir antes, toque em **Enviar fala**.
+- Se a Azul ouvir apenas “abra”, ela pergunta qual tela você quer. Responda “Kanban”, por exemplo. Se ouvir apenas um nome ou reconhecer um nome parecido, ela pede confirmação. Diga “pode abrir” ou “cancelar”.
+- Se a fala continuar incerta, a Azul pede para repetir. A chamada pode exibir o trecho curto reconhecido, exceto nas telas com comandos de formulário. A narração desse pedido usa uma frase fixa e segue as cotas e o cache de áudio.
 - “Em que tela eu estou?” identifica a página quando ela consta no menu autorizado. “Quais telas você consegue abrir?” traz exemplos para a conta.
 - Se houver mais de uma tela com o mesmo nome, como Clientes, responda “a do Agro”, “a primeira” ou “cancelar”. A escolha vale por dois minutos, somente na sessão e no acesso que receberam as opções. A interface a descarta ao mudar de conversa ou recarregar.
 - Nomes e apelidos conhecidos funcionam sem geração de texto. Para descrições como “me leva na parte do sistema que mostra se os serviços estão funcionando”, a IA pode sugerir uma tela autorizada. Só depois de uma confirmação, como “pode abrir”, a Azul navega. A transcrição, a narração e as sugestões com IA continuam sujeitas aos controles e cotas existentes.
@@ -40,7 +43,9 @@ O servidor usa o catálogo de telas do guia prático e os destinos adicionais re
 
 Durante uma chamada, peça “Azul, abre o Kanban” ou siga um link interno do catálogo na mesma aba. A captura pausa enquanto a página carrega. Aguarde **Estou ouvindo** antes de voltar a falar. A Azul confere o destino, a sessão, o acesso e a política de áudio, retoma a escuta e mantém o tempo e o número de falas que restavam. Se o navegador exigir uma interação, toque em **Retomar**.
 
-A retomada usa um marcador de uso único com validade de 20 segundos na própria aba. Ele contém os caminhos de origem e destino sem parâmetros, identificadores da sessão e da conversa, limites de tempo e falas e a opção de leitura. Ele não contém áudio nem trechos da tela. **Encerrar**, trocar de aba, atualizar, voltar pelo histórico ou mudar de conta interrompe a chamada. O ditado não é retomado automaticamente.
+Toque em **Silenciar** para desligar o microfone sem encerrar a conversa. A Azul descarta a fala em andamento e ignora uma transcrição que ainda não chegou ao chat. Se ela já estiver respondendo, você continuará ouvindo a resposta. O microfone fica silenciado mesmo ao mudar de tela. Toque em **Reativar** para falar de novo. O tempo da chamada continua contando.
+
+A retomada usa um marcador de uso único com validade de 20 segundos na própria aba. Ele contém os caminhos de origem e destino sem parâmetros, identificadores da sessão e da conversa, limites de tempo e falas, estado do microfone e opção de leitura. Ele não contém áudio nem trechos da tela. **Encerrar**, trocar de aba, atualizar, voltar pelo histórico ou mudar de conta interrompe a chamada. O ditado não é retomado automaticamente.
 
 ### Leitura da tela
 

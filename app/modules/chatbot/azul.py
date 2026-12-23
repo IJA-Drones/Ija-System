@@ -455,7 +455,16 @@ def reply(channel):
             result.headers['Cache-Control'] = 'private, no-store'
             return result
     if decision.kind != 'allowed':
-        result = jsonify(answer=persona.decision_answer(decision, fly), mode=decision.kind, links=[],
+        mode = decision.kind
+        answer = persona.decision_answer(decision, fly)
+        if (mode == 'clarify' and channel == 'sistema' and not fly and supplied_key
+                and payload.get('voice') is True and payload.get('intent') is None
+                and can_use_voice(current_user) and settings.audio_flags(current_user)['conversation_enabled']):
+            # Offer only a fixed retry through the normal signed narration path.
+            # Never repeat unrecognized speech to the voice provider.
+            mode = 'voice_retry'
+            answer = 'Não entendi bem. Pode repetir o pedido? Para mudar de tela, diga “abra” e o nome dela.'
+        result = jsonify(answer=answer, mode=mode, links=[],
                          profile=profile_code(current_user), export_preview=None, chat_key=current_key)
         result.headers['Cache-Control'] = 'private, no-store'
         return result

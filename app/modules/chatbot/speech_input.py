@@ -21,6 +21,8 @@ INTERNAL_KEYWORDS = COMMON_KEYWORDS + (
     'COVISA', 'IJA Fly', 'Agro', 'Financeiro', 'Estoque', 'Solicitações',
     'Auditoria', 'Backups', 'filtrar', 'preencha', 'selecione', 'clique',
 )
+NAVIGATION_KEYWORDS = ('abra', 'abrir', 'acesse', 'me leva', 'mudar de tela',
+                       'quadro da equipe', 'tarefas', 'Agenda', 'página inicial', 'cancelar')
 
 
 def canonical_audio(raw):
@@ -40,9 +42,11 @@ def canonical_audio(raw):
     return clean.getvalue()
 
 
-def transcribe(audio, *, public=False):
+def transcribe(audio, *, public=False, navigation=False):
     model = settings.get('transcribe_model')
     keywords = COMMON_KEYWORDS if public else INTERNAL_KEYWORDS
+    if navigation and not public:
+        keywords += NAVIGATION_KEYWORDS
     seconds = (len(audio)-44)/(SAMPLE_RATE*2)
     event = metering.start('transcription',model,audio_seconds=seconds)
     result = None
@@ -112,7 +116,9 @@ def reply(*, public=False):
     if not voice.VOICE_SLOTS.acquire(blocking=False):
         return jsonify(error='A conversa por voz está ocupada. Tente novamente em instantes.'), 503
     try:
-        text = transcribe(audio, public=public)
+        # This hint only selects a fixed vocabulary. It cannot grant access to a screen.
+        navigation = not public and mode == 'conversation' and request.headers.get('X-Azul-Navigation') == '1'
+        text = transcribe(audio, public=public, navigation=navigation)
         if action_page:
             if supplied != chat_key(current_user) or not settings.audio_flags()['conversation_enabled']:
                 return jsonify(error='Seu acesso mudou. Recarregue a página.', code='access_changed'), 409

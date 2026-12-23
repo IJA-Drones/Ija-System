@@ -96,8 +96,11 @@ def test_private_transcription_rechecks_permission_and_chat_scope(private_env):
 
 
 @pytest.mark.parametrize('model', ['gpt-transcribe', 'gpt-4o-mini-transcribe'])
-@pytest.mark.parametrize('public', [False, True])
-def test_transcription_sdk_uses_only_the_validated_audio_and_scoped_language_hints(dev_env, model, public):
+@pytest.mark.parametrize('public,mode,navigation', [
+    (True, 'conversation', False), (False, 'conversation', False),
+    (False, 'conversation', True), (False, 'dictation', True),
+])
+def test_transcription_sdk_uses_only_the_validated_audio_and_scoped_language_hints(dev_env, model, public, mode, navigation):
     app, client = dev_env
     app.config['AZUL_TRANSCRIBE_MODEL'] = model
     raw = wav()
@@ -108,8 +111,10 @@ def test_transcription_sdk_uses_only_the_validated_audio_and_scoped_language_hin
             response = post(client, raw)
         else:
             key = client.post('/api/azul/ajuda', json={'message': 'Qual seu nome?'}).json['chat_key']
-            response = client.post('/api/azul/transcrever', data=raw, content_type='audio/wav',
-                                   headers={'X-Azul-Chat-Key': key})
+            headers = {'X-Azul-Chat-Key': key, 'X-Azul-Voice-Mode': mode}
+            if navigation:
+                headers['X-Azul-Navigation'] = '1'
+            response = client.post('/api/azul/transcrever', data=raw, content_type='audio/wav', headers=headers)
     assert response.status_code == 200
     assert response.json == {'text': 'Qual seu nome?'}
     args = create.call_args.kwargs
@@ -125,3 +130,7 @@ def test_transcription_sdk_uses_only_the_validated_audio_and_scoped_language_hin
         assert keywords == common
     else:
         assert set(common + ['Kanban', 'painel DEV', 'Central de TI', 'OS', 'Agro', 'Financeiro']) <= set(keywords)
+        if navigation and mode == 'conversation':
+            assert {'abra', 'me leva', 'Agenda', 'quadro da equipe'} <= set(keywords)
+        else:
+            assert set(keywords).isdisjoint(speech_input.NAVIGATION_KEYWORDS)

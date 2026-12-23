@@ -2,6 +2,7 @@
 import json
 import re
 import sqlite3
+from difflib import get_close_matches
 from functools import lru_cache
 
 from flask import current_app
@@ -56,7 +57,7 @@ _COMMAND = re.compile(
     r'to precisando|(?:da pra|tem como)(?: voce)?) )?'
     r'(?:me )?(?P<verb>abr[ae]|abrir|acess[ae]|acessar|lev[ae]|levar|mand[ae]|mandar|jog[ae]|jogar|'
     r'coloc[ae]|colocar|entr[ae]|entrar|vai|va|ir|volta|volte|voltar|bora|vamos|naveg[ae]|navegar|'
-    r'redirecion[ae]|redirecionar|mostr[ae]|mostrar|ver|pux[ae]|puxar) (?P<target>.+)$')
+    r'redirecion[ae]|redirecionar|mostr[ae]|mostrar|ver|pux[ae]|puxar)(?: (?P<target>.+))?$')
 _FILLER = re.compile(r'\b(?:por favor|por gentileza|pra mim|para mim|pra gente|para a gente|'
                      r'faz favor|rapidinho|agora|aqui|ai|la|direto)\b')
 _OMIT = set('a as o um uma de da das do dos em na no nas nos pro pros pra pras para ao aos ate '
@@ -67,10 +68,22 @@ _NUMBERS = ('um', 'dois', 'tres', 'quatro', 'cinco')
 _INITIALS = re.compile(r'(?<![\w.])(?:t\.i|o\.s|d\.e\.v|u\.v\.i\.s)\.?(?![\w.])', re.I)
 
 
-def _spoken(message):
+def _spoken(message, *, voice=False):
     text = re.sub(r'[^a-z0-9]+', ' ', topics.normalize(message)).strip()
     text = ' '.join(_FILLER.sub(' ', text).split())
-    text = re.sub(r'^(?:(?:oi|ola|ei|opa|bom dia|boa tarde|boa noite|azul|entao|ok) )+', '', text)
+    prefix = r'oi|ola|ei|opa|bom dia|boa tarde|boa noite|azul|entao|ok'
+    if voice:
+        prefix += r'|ah+|eh+|e|hum+|hm+|olha'
+    text = re.sub(rf'^(?:(?:{prefix}) )+', '', text)
+    if voice:
+        # Speech recognition often splits the name, drops the last nasal sound
+        # or keeps a hesitation. Never remove a negation or a question prefix.
+        request = r'^(?:eu )?(?:quero|queria|preciso|gostaria) que (?:(?:voce|vc|ce) )?'
+        text = re.sub(request + r'abrisse\b', 'abra', text)
+        text = re.sub(request, '', text)
+        text = re.sub(r'^(?:abr[ae] )+(?=abr[ae] )', '', text)
+        text = re.sub(r'\b(?:[ck]a[mn] ?ba|[ck]a ba[mn]?)\b', 'kanban', text)
+        text = re.sub(r' (?:por obsequio|ta bom|ta|beleza)$', '', text)
     text = re.sub(r'\b(?:ca[mn]|ka[mn]) ?ba[mn]\b', 'kanban', text)
     text = re.sub(r'\b(?:deve|devi|d e v)\b', 'dev', text)
     text = re.sub(r'\bt i\b', 'ti', text)
@@ -117,6 +130,23 @@ def _matches(target, screens):
     return matches
 
 
+def _similar(target, screens):
+    """Recover small transcription errors only as choices, never as actions."""
+    name = _name(target)
+    if not 5 <= len(name) <= 45 or len(name.split()) > 4:
+        return []
+    candidates = {}
+    for item in screens:
+        for key in _screen_names(item['id'], item['title'], _label(item)):
+            if abs(len(name) - len(key)) <= 1 and name.count(' ') == key.count(' '):
+                candidates.setdefault(key, []).append(item)
+    matches = {}
+    for key in get_close_matches(name, candidates, n=len(_ORDINALS), cutoff=.8):
+        for item in candidates[key]:
+            matches[item['id']] = item
+    return list(matches.values())[:len(_ORDINALS)]
+
+
 def _label(item):
     title = {'dev_dashboard': 'Painel Dev', 'kanban': 'Kanban'}.get(item['id'], item['title'])
     if title == 'Visão geral':
@@ -149,16 +179,23 @@ def _ask(choices, signer):
                 navigation_context=signer.dumps([item['id'] for item in choices]))
 
 
-def _choose(text, token, signer, screens, page):
+def _choose(text, token, signer, screens, page, *, spoken_name=False):
     try:
         ids = signer.loads(token, max_age=120)
     except BadSignature:
         return dict(answer='Essa escolha expirou. Peça de novo a tela que você quer abrir.', links=[])
+    if text in {'cancelar', 'cancela', 'nao', 'nao quero', 'deixa', 'deixa pra la', 'nenhuma'}:
+        return dict(answer='Tudo bem, vou ficar nesta tela.', links=[])
+    if ids == 'screen-name':
+        # The preceding turn ended after "abra". Only a named destination
+        # from the current catalog can complete it, never "sim" or an index.
+        matches = _matches(text, screens.values()) if spoken_name else []
+        if len(matches) == 1 and _name(text) != 'caixa':
+            return _open(matches[0], page)
+        return None
     if not all(key in screens for key in ids):
         return dict(answer='As telas disponíveis mudaram. Peça novamente a tela desejada.', links=[])
     choices = [screens[key] for key in ids]
-    if text in {'cancelar', 'cancela', 'nao', 'nao quero', 'deixa', 'deixa pra la', 'nenhuma'}:
-        return dict(answer='Tudo bem, vou ficar nesta tela.', links=[])
     if text in {'sim', 'isso', 'pode', 'pode abrir', 'sim pode abrir', 'essa', 'abre'}:
         return _open(choices[0], page) if len(choices) == 1 else _ask(choices, signer)
     choice = re.sub(r'^(?:a |o )?(?:opcao )?(?:numero )?', '', text).removesuffix(' opcao')
@@ -216,24 +253,41 @@ def resolve(user, payload, current_key, decision):
     message = payload['message']
     if len(message) > 240 or not scope.can_use_voice(user):
         return None
-    text = _spoken(message)
+    voice = payload.get('voice') is True
+    text = _spoken(message, voice=voice)
     token = payload.get('navigation_context') if payload.get('chat_key') else None
     followup = isinstance(token, str) and 0 < len(token) <= 1500
     command = _COMMAND.fullmatch(text)
+    target = (command['target'] or '') if command else ''
+    incomplete = (voice and command and command['verb'].startswith(('abr', 'acess', 'lev', 'entr', 'naveg'))
+                  and not _name(target))
+    if not target:
+        command = None
     where = re.fullmatch(r'(?:onde|em (?:qual|que) tela) (?:eu )?(?:estou|to)', text)
     help_request = re.fullmatch(
         r'(?:(?:que|quais) telas (?:voce )?(?:pode|consegue|sabe) abrir|'
         r'(?:voce )?(?:pode|consegue|sabe) abrir telas?)(?: por voz)?', text)
-    if not (command or followup or where or help_request):
+    # A short screen name by itself can be a clipped utterance. Offer a
+    # confirmation instead of taking a mention as an instruction.
+    spoken_name = (voice and not command and decision.subject != 'health' and text != 'azul'
+                   and 1 <= len(text.split()) <= 6 and (followup or len(_name(text)) >= 4)
+                   and not re.search(r'\b(?:nao|nunca|sem|como|se|cancelar|cancela|quando|qual|onde)\b', text))
+    if not (command or followup or where or help_request or incomplete or spoken_name):
         return None
-    if payload.get('voice') is True and not settings.audio_flags(user)['conversation_enabled']:
+    if voice and not settings.audio_flags(user)['conversation_enabled']:
         return None
     # Preserve record IDs, dates and filtered lookups for the existing handlers.
+    if followup and voice:
+        ordinal = re.fullmatch(r'(?:(?:a|o) )?(?:opcao )?([1-5])[ao](?: opcao)?', text)
+        if ordinal:
+            text = ordinal[1]
     if re.search(r'\d', message) and (not followup or not re.fullmatch(r'(?:(?:a|o|opcao|numero) )*\d+', text)):
         return None
     if command and command['verb'].startswith('mand') and not re.match(r'(?:p(?:ara|ra|ro)|n[oa]|ate) ', command['target']):
         return None
     if re.search(r'[/\\@#=]|:\S|\w\.\w|\b(?:www|https?|javascript)\b', _INITIALS.sub('', message), re.I):
+        if not (command or followup):
+            return None
         return dict(answer='Só posso abrir telas internas pelo nome. Qual tela você quer?', links=[])
     page = payload.get('page', '')
     screens = navigation_catalog.screens(user)
@@ -250,13 +304,27 @@ def resolve(user, payload, current_key, decision):
                     'Não consegui identificar esta tela no seu menu.', links=[])
     signer = URLSafeTimedSerializer(current_app.secret_key, salt='azul-navigation:' + current_key)
     if followup:
-        selection = _choose(text, token, signer, screens, page)
+        selection = _choose(text, token, signer, screens, page, spoken_name=spoken_name)
         if selection:
             return selection
-    if not command or re.search(r'\b(?:nao|nunca|sem abrir|como|se eu|cancelar|cancela|em vez)\b', command['target']):
+    if incomplete:
+        return dict(answer='Qual tela você quer abrir? Pode dizer só o nome ou “cancelar”.',
+                    links=[], navigation_context=signer.dumps('screen-name'))
+    if not command:
+        if spoken_name:
+            name = re.sub(r'^(?:abr[io]|(?:eu )?(?:quero|queria)) ', '', text)
+            matches = _matches(name, screens.values())
+            if not matches and decision.kind == 'clarify' and len(_name(name).split()) == 1:
+                matches = _similar(name, screens.values())
+            if matches:
+                return _ask(matches[:len(_ORDINALS)], signer)
         return None
-    target = command['target']
+    if re.search(r'\b(?:nao|nunca|sem abrir|como|se eu|cancelar|cancela|em vez)\b', target):
+        return None
     matches = _matches(target, screens.values())
+    if voice and not matches and target.endswith(' azul'):
+        target = target.removesuffix(' azul')
+        matches = _matches(target, screens.values())
     if len(matches) > 1:
         return _ask(matches[:len(_ORDINALS)], signer)
     if matches:
@@ -269,6 +337,10 @@ def resolve(user, payload, current_key, decision):
         return None
     if decision.subject == 'health':
         return None
+    if voice:
+        similar = _similar(target, screens.values())
+        if similar:
+            return _ask(similar, signer)
     internal = decision.subject == 'system' or re.search(
         r'\b(?:usuarios?|online|logados?|estoque|pecas?|agenda|painel|kanban|dev)\b', target)
     if internal and not re.search(r'\b(?:exclu|apag|salv|envi|export|baix)\w*', target):
