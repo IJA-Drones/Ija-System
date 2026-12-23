@@ -10,8 +10,8 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/components/azul-composer.css', v='20261119-fly1') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/components/azul-voice-call.css', v='20261110-3') }}">
 {% set dock = not azul_is_agro|default(false) %}
-{% if azul_navigation|default(none) %}<link rel="stylesheet" href="{{ url_for('static', filename='css/components/azul-screen.css', v='20261223-1') }}">{% endif %}
-{% if dock %}<link rel="stylesheet" href="{{ url_for('static', filename='css/components/azul-dock.css', v='20261223-actions') }}">{% endif %}
+{% if azul_navigation|default(none) %}<link rel="stylesheet" href="{{ url_for('static', filename='css/components/azul-screen.css', v='20261223-voz') }}">{% endif %}
+{% if dock %}<link rel="stylesheet" href="{{ url_for('static', filename='css/components/azul-dock.css', v='20261223-voz') }}">{% endif %}
 {% endblock %}
 {% block content %}
 <div class="azul-help azul-workspace" data-azul-help data-voice-profile="{{ azul_voice_profile|default('original') }}" data-call-welcome="{{ azul_call_welcome|default('') }}" data-call-scope="{{ azul_call_scope|default('') }}" data-agent-id="{{ azul_agent_id|default('azul') }}" data-agent-name="{{ azul_agent_name|default('Azul') }}" data-agent-welcome="{{ azul_agent_welcome|default('') }}" data-view="page" data-conversation="0"
@@ -100,7 +100,7 @@
 {% block scripts %}
 {{ super() }}
 <script src="{{ url_for('static', filename='js/azul-runtime.js', v='20261223-actions') }}" defer></script>
-{% if azul_microphone %}<script src="{{ url_for('static', filename='js/azul-voice-chat.js', v='20261223-actions') }}" defer></script>{% endif %}
+{% if azul_microphone %}<script src="{{ url_for('static', filename='js/azul-voice-chat.js', v='20261223-voz') }}" defer></script>{% endif %}
 <script src="{{ url_for('static', filename='js/azul-companion.js', v='20261222-segments') }}" defer></script>
 {% if azul_screen_available|default(false) %}<script src="{{ url_for('static', filename='js/azul-screen.js', v='20261223-1') }}" defer></script>{% endif %}
 <script src="{{ url_for('static', filename='js/azul-tutorial-launcher.js', v='20261119-fly1') }}" defer></script>

@@ -48,21 +48,27 @@ def follow(client, prompt, answer):
 
 
 @pytest.mark.parametrize('intern', [False, True])
-def test_from_spoken_input_to_server_rendered_destination(pilot, intern):
+@pytest.mark.parametrize('phrase,path', [
+    ('Azul, me leva pro painel deve, por favor.', '/dev'),
+    ('Abra o Kanban.', '/suporte-interno/quadro'),
+    ('Ah, abra o Canban.', '/suporte-interno/quadro'),
+])
+def test_from_spoken_input_to_server_rendered_destination(pilot, intern, phrase, path):
     _, client, user, model = pilot
     user.estagiario_dev = intern
     html = client.get('/azul').text
+    assert 'data-call-mute-control hidden' in html and 'data-call-mute aria-pressed="false"' in html
     config = re.search(r'data-azul-navigation>(.*?)</script>', html)
     destinations = json.loads(config[1])
     key = re.search(r'data-chat-key="([^"]+)"', html)[1]
-    with patch.object(speech_input, 'transcribe', return_value='Azul, me leva pro painel deve, por favor.'):
+    with patch.object(speech_input, 'transcribe', return_value=phrase):
         transcript = client.post('/api/azul/transcrever', data=wav(), content_type='audio/wav',
                                  headers={'X-Azul-Chat-Key': key, 'X-Azul-Voice-Mode': 'conversation'})
     result = client.post(API, json=dict(message=transcript.json['text'], page='/azul', voice=True, chat_key=key))
     assert result.cache_control.private and result.cache_control.no_store
     data = result.json
     assert data['mode'] == 'navigation' and data['chat_key'] == key
-    assert destinations[data['open_screen']] == data['links'][0]['url'] == '/dev'
+    assert destinations[data['open_screen']] == data['links'][0]['url'] == path
     assert not data.get('export_preview') and 'navigation_context' not in data
     model.assert_not_called()
 
@@ -92,7 +98,112 @@ def test_named_screens_are_resolved_locally_without_paid_generation(pilot, phras
     model.assert_not_called()
 
 
-@pytest.mark.parametrize('answer', ['a segunda', 'a segunda opção', '2', 'opção dois', 'a do Agro', 'Clientes do Agro'])
+@pytest.mark.parametrize('phrase,screen', [
+    ('É... Azul, abre o cam bã pra mim, por favor.', 'kanban'),
+    ('Eu quero que você abra o quadro do Kan Ban', 'kanban'),
+    ('Oi, ah, eu gostaria que você abrisse a tela do cambã', 'kanban'),
+    ('Abre, abre o can bá, Azul.', 'kanban'),
+    ('Então, olha, me leva pro quadro da equipe, tá bom?', 'kanban'),
+    ('Azul, hum, consegue abrir o estoque pra mim?', 'estoque_listar'),
+    ('Preciso que você me leve à agenda.', 'agenda'),
+    ('Abre as configurações da Azul', 'azul_settings'),
+])
+def test_voice_handles_hesitations_and_variations_locally(pilot, phrase, screen):
+    _, client, _, model = pilot
+    result = ask(client, phrase, voice=True)
+    assert result['mode'] == 'navigation' and result['open_screen'] == screen
+    model.assert_not_called()
+
+
+@pytest.mark.parametrize('phrase,screen', [
+    ('O Canban', 'kanban'), ('Abro o Kanban', 'kanban'), ('Quero o Kanban', 'kanban'),
+    ('Abra o Kanbon', 'kanban'), ('Abre o estoqe', 'estoque_listar'), ('Ajenda', 'agenda'),
+])
+def test_fragment_or_uncertain_transcription_only_offers_a_confirmation(pilot, phrase, screen):
+    _, client, _, model = pilot
+    prompt = ask(client, phrase, voice=True)
+    assert prompt['mode'] == 'navigation' and 'open_screen' not in prompt
+    assert prompt['speech'] and 'pode abrir' in prompt['answer']
+    assert 'open_screen' not in follow(client, prompt, 'não')
+    assert follow(client, prompt, 'pode abrir')['open_screen'] == screen
+    model.assert_not_called()
+
+
+@pytest.mark.parametrize('phrase', ['Abra.', 'Pode abrir a tela do...', 'Ah, me leva pra...'])
+def test_interrupted_request_waits_for_an_authorized_screen_name(pilot, phrase):
+    _, client, _, model = pilot
+    prompt = ask(client, phrase, voice=True)
+    assert 'open_screen' not in prompt and 'Qual tela' in prompt['answer'] and prompt['speech']
+    assert follow(client, prompt, 'O cam ban')['open_screen'] == 'kanban'
+    assert 'open_screen' not in follow(client, prompt, 'não abra o estoque')
+    assert 'open_screen' not in follow(client, prompt, '2')
+    assert 'open_screen' not in follow(client, prompt, 'sim')
+    assert 'open_screen' not in follow(client, prompt, 'cancelar')
+    assert 'open_screen' not in follow(client, prompt, 'caixa')
+    with patch('itsdangerous.timed.time.time', return_value=time.time() + 121):
+        assert 'open_screen' not in follow(client, prompt, 'Kanban')
+    with patch.object(navigation_catalog, 'screens', return_value={}):
+        assert 'open_screen' not in follow(client, prompt, 'O cam ban')
+    model.assert_not_called()
+
+
+def test_interrupted_request_keeps_short_catalog_names_and_ambiguity(pilot):
+    _, client, _, model = pilot
+    prompt = ask(client, 'Abra', voice=True)
+    assert follow(client, prompt, 'DEV')['open_screen'] == 'dev_dashboard'
+    choices = follow(client, prompt, 'OS')
+    assert len(choices['links']) == 2 and 'open_screen' not in choices
+    assert follow(client, choices, 'A do Agro')['open_screen'] == 'agro_os_listar'
+    model.assert_not_called()
+
+
+def test_unclear_call_asks_for_a_retry_without_reading_back_the_transcript(pilot):
+    _, client, user, model = pilot
+    key = ask(client, 'Olá')['chat_key']
+    text = 'Ah, era uma daquelas...'
+    result = ask(client, text, voice=True, chat_key=key)
+    assert result['mode'] == 'voice_retry' and 'Pode repetir' in result['answer']
+    assert text not in result['answer'] and result['speech'] and not result['links']
+    assert 'open_screen' not in result and 'navigation_context' not in result
+    assert ask(client, text, chat_key=key)['mode'] == 'clarify'
+    assert ask(client, text, voice=True, chat_key=key, page='/agro/')['mode'] != 'voice_retry'
+    denied = ask(client, 'Conte uma piada', voice=True, chat_key=key)
+    assert denied['mode'] == 'blocked' and not denied.get('speech')
+    user.tipo_usuario = 'admin'
+    assert ask(client, text, voice=True, chat_key=ask(client, 'Olá')['chat_key'])['mode'] == 'clarify'
+    model.assert_not_called()
+
+
+@pytest.mark.parametrize('phrase', [
+    'Ah, não abra o estoque', 'Como eu abro a agenda?', 'É, não quero que você abra o estoque',
+    'Abra o canban 2', 'a 2ª opção', 'Abra o estoque e apague tudo', 'Abra https://site.test',
+    'Abre o caixa, Azul', 'Qual é o estoque?',
+])
+def test_voice_tolerance_never_turns_questions_negations_or_other_actions_into_navigation(pilot, phrase):
+    _, client, _, model = pilot
+    assert 'open_screen' not in ask(client, phrase, voice=True)
+    model.assert_not_called()
+
+
+def test_voice_health_questions_stay_with_the_health_handler(pilot):
+    _, client, _, model = pilot
+    with patch('app.modules.portal_cidadao.chatbot.answer', return_value=('Resposta de teste', [])):
+        assert ask(client, 'O que é dengue?', voice=True)['mode'] == 'saude'
+    model.assert_not_called()
+
+
+def test_voice_fallback_is_limited_to_the_pilot_and_visible_screens(pilot):
+    app, client, user, model = pilot
+    assert ask(client, 'Ajenda')['mode'] != 'navigation'
+    user.trabalha_oceano_azul = False
+    assert not ask(client, 'Abre o Kanbon', voice=True)['links']
+    assert 'data-call-mute' not in client.get('/azul?area=agro').text
+    app.config['AZUL_CONVERSATION_ENABLED'] = False
+    assert ask(client, 'Ah, abre a Agenda', voice=True)['mode'] != 'navigation'
+    model.assert_not_called()
+
+
+@pytest.mark.parametrize('answer', ['a segunda', 'a segunda opção', '2', '2ª opção', 'a 2ª', 'opção dois', 'a do Agro', 'Clientes do Agro'])
 def test_ambiguous_screen_has_a_spoken_question_then_a_scoped_choice(pilot, answer):
     _, client, _, model = pilot
     prompt = ask(client, 'Por favor, Azul, abre a lista de clientes', voice=True)
@@ -146,7 +257,8 @@ def test_choices_cannot_be_replayed_as_another_session_or_after_a_change(pilot):
 def test_non_devs_cannot_enable_the_pilot_from_the_browser(pilot, role):
     _, client, user, model = pilot
     user.tipo_usuario, user.estagiario_dev = role, True
-    assert 'data-azul-navigation' not in client.get('/azul').text
+    html = client.get('/azul').text
+    assert 'data-azul-navigation' not in html and 'data-call-mute' not in html
     data = ask(client, 'Azul, abre o painel dev', voice=True, role='dev', open_screen='dev_dashboard')
     assert 'open_screen' not in data and data['mode'] != 'navigation'
     model.assert_not_called()

@@ -6,8 +6,8 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/components/azul-composer.css', v='20261119-fly1') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/components/azul-voice-call.css', v='20261110-3') }}">
 {% set dock = not azul_is_agro|default(false) %}
-{% if azul_navigation|default(none) %}<link rel="stylesheet" href="{{ url_for('static', filename='css/components/azul-screen.css', v='20261223-1') }}">{% endif %}
-{% if dock %}<link rel="stylesheet" href="{{ url_for('static', filename='css/components/azul-dock.css', v='20261223-actions') }}">{% endif %}
+{% if azul_navigation|default(none) %}<link rel="stylesheet" href="{{ url_for('static', filename='css/components/azul-screen.css', v='20261223-voz') }}">{% endif %}
+{% if dock %}<link rel="stylesheet" href="{{ url_for('static', filename='css/components/azul-dock.css', v='20261223-voz') }}">{% endif %}
 {% set no_quadro = azul_can_kanban|default(false) and request.endpoint in ['suporte_interno.quadro','suporte_interno.tarefa','suporte_interno.nova_tarefa'] %}
 <div class="azul-help{% if dock %} azul-dock{% endif %}"{% if dock %} data-dock="1" data-conversation="0"{% endif %} data-azul-help{% if azul_action_page|default(none) %} data-action-page="{{ azul_action_page }}" data-action-example="{{ azul_action_example }}"{% endif %} data-voice-profile="{{ azul_voice_profile|default('original') }}" data-call-welcome="{{ azul_call_welcome|default('') }}" data-call-scope="{{ azul_call_scope|default('') }}" data-agent-id="{{ azul_agent_id|default('azul') }}" data-agent-name="{{ azul_agent_name|default('Azul') }}" data-agent-welcome="{{ azul_agent_welcome|default('') }}" data-usage-scope="{{ azul_usage_scope|default('') }}" data-transcribe-url="{{ azul_transcribe_url|default('') }}" data-tutorial-url="{{ azul_tutorial_url|default('', true) }}" data-chat-key="{{ azul_chat_key|default('') }}" data-export="{{ '1' if azul_can_export|default(false) else '0' }}" data-url="{{ chatbot_api_url }}" data-page="{{ '/agro/' if azul_is_agro|default(false) and request.endpoint == 'main.azul_chat' else request.path }}" data-csrf="{{ csrf_token() if csrf_token is defined else '' }}">
   <button type="button" class="azul-launcher" data-toggle aria-expanded="false" aria-controls="{{ chatbot_id_prefix }}Panel" title="Conversar com {{ azul_agent_name|default('Azul') }} · arraste para mover">{{ drone('azul-drone-launcher') }}<span class="azul-launcher-label">{{ azul_agent_name|default('Azul') }} <i class="bi bi-chat-dots" aria-hidden="true"></i></span></button>
@@ -68,11 +68,11 @@
   {% include '_azul_runtime.html' %}
 </div>
 <script src="{{ url_for('static', filename='js/azul-runtime.js', v='20261223-actions') }}" defer></script>
-{% if azul_microphone %}<script src="{{ url_for('static', filename='js/azul-voice-chat.js', v='20261223-actions') }}" defer></script>{% endif %}
+{% if azul_microphone %}<script src="{{ url_for('static', filename='js/azul-voice-chat.js', v='20261223-voz') }}" defer></script>{% endif %}
 <script src="{{ url_for('static', filename='js/azul-companion.js', v='20261222-segments') }}" defer></script>
 {% if azul_action_page|default(none) %}
 <script src="{{ url_for('static', filename='js/azul-actions.js', v='20261223-actions') }}" defer></script>
-<script src="{{ url_for('static', filename='js/azul-commands.js', v='20261223-actions') }}" defer></script>
+<script src="{{ url_for('static', filename='js/azul-commands.js', v='20261223-voz') }}" defer></script>
 {% endif %}
 {% if azul_screen_available|default(false) %}<script src="{{ url_for('static', filename='js/azul-screen.js', v='20261223-1') }}" defer></script>{% endif %}
 <script src="{{ url_for('static', filename='js/azul-tutorial-launcher.js', v='20261119-fly1') }}" defer></script>

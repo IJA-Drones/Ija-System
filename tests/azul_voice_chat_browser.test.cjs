@@ -11,7 +11,10 @@ function setup({fetcher,permission,identity={},nativeVoice,storage,page='/azul',
   permissionState='granted',resumeAudio,navType='navigate',clock=1000000}={}){
  const root=new Element(),controls=new Element(),mic=new Element(),label=new Element(),action=new Element(),status=new Element(),dictate=new Element(),input=new Element();input.value='';input.maxLength=1500;
  const call=new Element(),callTitle=new Element(),callDescription=new Element(),callAction=new Element(),callActionLabel=new Element(),callEnd=new Element(),callResume=new Element();call.hidden=true;callResume.hidden=true;
- call.querySelector=key=>({'[data-call-title]':callTitle,'[data-call-description]':callDescription,'[data-call-action]':callAction,'[data-call-action-label]':callActionLabel,'[data-call-end]':callEnd,'[data-call-resume]':callResume}[key]);
+ const muteControl=new Element(),muteButton=new Element(),muteLabel=new Element(),muteStatus=new Element();
+ muteControl.hidden=muteStatus.hidden=true;
+ call.querySelector=key=>({'[data-call-title]':callTitle,'[data-call-description]':callDescription,'[data-call-action]':callAction,'[data-call-action-label]':callActionLabel,'[data-call-end]':callEnd,'[data-call-resume]':callResume,
+  '[data-call-mute-control]':muteControl,'[data-call-mute]':muteButton,'[data-call-mute-label]':muteLabel,'[data-call-mute-status]':muteStatus}[key]);
  root.dataset={transcribeUrl:'/portal-cidadao/transcrever',token:'session-token',csrf:'csrf',...identity};
  root.querySelector=key=>key==='[data-voice-controls]'?controls:key==='[data-compose-input]'?input:key==='[data-voice-call]'?call:key==='[data-azul-navigation]'?identity.navigation:null;
  controls.querySelector=key=>({'[data-microphone]':mic,'[data-dictate]':dictate,'[data-voice-action]':action,'[data-microphone-status]':status}[key]);
@@ -48,17 +51,19 @@ function setup({fetcher,permission,identity={},nativeVoice,storage,page='/azul',
   fetch:async(url,opts)=>{if(url.startsWith('/static/audio/')){clips.push(url);return{ok:true,arrayBuffer:async()=>new ArrayBuffer(100)};}requests.push({url,...opts});return fetcher?fetcher(url,opts):{ok:true,json:async()=>({text:'Qual seu nome?'})};}
  });
  function feed(value=0.1,milliseconds=50){now+=milliseconds;const samples=new Float32Array(2048).fill(value);nodes.at(-1).onaudioprocess?.({inputBuffer:{getChannelData:()=>samples}});}
- return{root,mic,dictate,input,action,status,call,callTitle,callDescription,callAction,callActionLabel,callEnd,callResume,tracks,nodes,contexts,sources,clips,requests,sent,timers,documentEvents,windowEvents,window,document,feed};
+ return{root,mic,dictate,input,action,status,call,callTitle,callDescription,callAction,callActionLabel,callEnd,callResume,
+  muteControl,muteButton,muteLabel,muteStatus,tracks,nodes,contexts,sources,clips,requests,sent,timers,documentEvents,windowEvents,window,document,feed};
 }
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
 async function start(env){await env.mic.events.click();await settle();assert.equal(env.root.dataset.voiceState,'speaking');env.sources.at(-1).onended();[...env.timers.values()].find(timer=>timer.ms===200).fn();await settle();assert.equal(env.root.dataset.voiceState,'listening');}
-function speak(env){for(let i=0;i<10;i++)env.feed(.1);env.feed(0,1200);}
+function speak(env){feedBlocks(env,10,.1);feedBlocks(env,36,0);}
 
 test('microphone is opt-in; a bounded WAV goes to transcription and then to the normal chat',async()=>{
  const env=setup();assert.equal(env.tracks.length,0);assert.equal(env.requests.length,0);assert.equal(env.call.hidden,true);
  await start(env);assert.equal(env.call.hidden,false);assert.equal(env.callTitle.textContent,'Estou ouvindo');
  speak(env);await settle();
  assert.equal(env.requests.length,1);assert.equal(env.requests[0].headers['X-Portal-Chat-Token'],'session-token');
+ assert.equal(env.requests[0].headers['X-Azul-Navigation'],undefined);
  const bytes=Buffer.from(await env.requests[0].body.arrayBuffer());
  assert.equal(bytes.subarray(0,4).toString(),'RIFF');assert.equal(bytes.readUInt32LE(24),16000);
  const ask=env.sent.find(event=>event.type==='azul:ask');assert.deepEqual({...ask.detail},{message:'Qual seu nome?',voice:true});
@@ -106,6 +111,7 @@ test('the internal call shows the recognized command and keeps the choice visibl
  speak(env);await settle();
  assert.equal(env.callDescription.textContent,'Abre clientes');
  assert.equal(env.requests[0].headers['X-Azul-Chat-Key'],'dev');
+ assert.equal(env.requests[0].headers['X-Azul-Navigation'],'1');
  const question='Qual tela você quer abrir? Clientes da Prefeitura ou do Agro?';
  let played=false;
  env.root.dispatchEvent({type:'azul:reply',detail:{mode:'navigation',navigationQuestion:question,speechButton:{click(){played=true;}}}});
@@ -245,11 +251,12 @@ function pilot(storage, {identity,policy,...options}={}){
  env.root.azulScreen={enabled:()=>false,setEnabled:value=>{env.shared=value;}};
  return env;
 }
-async function leaveCall({sharing=false}={}){
+async function leaveCall({sharing=false,muted=false}={}){
  const storage=memoryStorage(), from=pilot(storage);
  from.root.azulScreen.enabled=()=>sharing;
  await start(from);speak(from);await settle();
  assert.equal(from.root.azulVoice.prepareNavigation('/dev'),true);
+ if(muted)from.muteButton.events.click({isTrusted:true});
  assert.equal(storage.values.size,0);
  from.windowEvents.pagehide();
  assert.equal(storage.values.size,1);
@@ -258,6 +265,194 @@ async function leaveCall({sharing=false}={}){
  assert.equal(from.shared,false);
  return storage;
 }
+
+function toggleMute(env){return env.muteButton.events.click({isTrusted:true});}
+
+test('the internal retry keeps listening and never reads a transcript as a command or reveals form content',async()=>{
+ for (const actionPage of ['', 'dev']) {
+  const env=pilot(memoryStorage(),{identity:{actionPage},
+   fetcher:async()=>({ok:true,json:async()=>({text:'Ah, era aquela'})})});
+  await start(env);speak(env);await settle();
+  let played=false;
+  const speechButton=actionPage?null:{click(){played=true;}};
+  env.root.dispatchEvent({type:'azul:reply',detail:{mode:'voice_retry',speechButton}});
+  if(speechButton) {
+   assert.equal(played,true);
+   env.root.dispatchEvent({type:'azul:voice-started'});
+   env.root.dispatchEvent({type:'azul:voice-ended'});
+   [...env.timers.values()].find(timer=>timer.ms===200).fn();
+  }
+  await settle();
+  assert.equal(env.root.dataset.voiceState,'listening');
+  assert.match(env.callDescription.textContent,/Pode repetir/);
+  assert.equal(env.callDescription.textContent.includes('Ah, era aquela'),!actionPage);
+  assert.equal(env.clips.length,1);
+  env.root.azulVoice.stop();
+ }
+});
+
+test('mute discards the partial turn, releases capture and keeps the current call and screen',async()=>{
+ const env=pilot(memoryStorage());
+ await start(env);
+ assert.equal(env.muteControl.hidden,false);
+ assert.equal(env.muteButton['aria-label'],'Silenciar microfone');
+ for(let i=0;i<8;i++)env.feed();
+ const oldInput=env.nodes.at(-1).onaudioprocess;
+ toggleMute(env);
+ assert.equal(env.root.dataset.voiceState,'muted');
+ assert.equal(env.root.dataset.voiceMuted,'1');
+ assert.equal(env.muteButton['aria-pressed'],'true');
+ assert.equal(env.muteLabel.textContent,'Reativar');
+ assert.equal(env.callTitle.textContent,'Microfone silenciado');
+ assert.equal(env.callAction.hidden,true);
+ assert.equal(env.root.azulVoice.isActive(),true);
+ assert.equal(env.call.hidden,false);
+ assert.equal(env.shared,undefined);
+ assert.ok(env.tracks.every(track=>track.readyState==='ended'));
+ assert.ok(![...env.timers.values()].some(timer=>[8000,30500].includes(timer.ms)));
+ oldInput({inputBuffer:{getChannelData:()=>new Float32Array(2048)}});
+ env.callAction.events.click();env.action.events.click();env.callResume.events.click();
+ env.muteButton.events.click({isTrusted:false});
+ await settle();
+ assert.equal(env.requests.length,0);
+ assert.equal(env.tracks.length,2);
+ let checks=0;
+ env.root.azulAudioPolicy.check=async kind=>{checks++;return kind==='conversation';};
+ await toggleMute(env);
+ assert.equal(checks,1);
+ assert.equal(env.root.dataset.voiceState,'listening');
+ assert.equal(env.muteButton['aria-pressed'],'false');
+ assert.equal(env.callAction.hidden,false);
+ assert.equal(env.tracks.filter(t=>t.readyState==='live').length,1);
+ assert.equal(env.contexts.length,1);
+ assert.equal(env.clips.length,1);
+ assert.ok([...env.timers.values()].some(timer=>timer.ms===59600));
+ env.callEnd.events.click();
+ assert.equal(env.muteControl.hidden,true);
+});
+
+test('mute aborts pending transcription and a late result cannot send a command after unmuting',async()=>{
+ let resolve;
+ const env=actionPilot({fetcher:()=>new Promise(done=>{resolve=done;})});
+ await start(env);speak(env);await settle();
+ toggleMute(env);
+ assert.equal(env.requests[0].signal.aborted,true);
+ assert.equal(env.root.dataset.voiceState,'muted');
+ await toggleMute(env);
+ resolve({ok:true,json:async()=>({text:'Clique em salvar',action_page:'dev'})});await settle();
+ assert.equal(env.sent.some(event=>event.type==='azul:ask'),false);
+ assert.equal(env.root.dataset.voiceState,'listening');
+ assert.equal(env.cancellations,0);
+ env.callEnd.events.click();
+});
+
+test('mute never cuts off a greeting or an answer, and unmuting mid-answer waits for playback to end',async()=>{
+ const env=pilot(memoryStorage());
+ await env.mic.events.click();await settle();
+ toggleMute(env);
+ assert.equal(env.root.dataset.voiceState,'speaking');
+ assert.equal(env.muteStatus.hidden,false);
+ assert.equal(env.sources[0].stopped,undefined);
+ env.sources[0].onended();[...env.timers.values()].find(timer=>timer.ms===200).fn();await settle();
+ assert.equal(env.root.dataset.voiceState,'muted');
+ assert.equal(env.tracks.length,1);
+ await toggleMute(env);
+ speak(env);await settle();
+ toggleMute(env);
+ let played=0;
+ const question='Qual quadro você quer abrir?';
+ env.root.dispatchEvent({type:'azul:reply',detail:{mode:'navigation',navigationQuestion:question,speechButton:{click(){played++;}}}});
+ env.root.dispatchEvent({type:'azul:voice-started'});
+ assert.equal(played,1);
+ assert.equal(env.root.dataset.voiceState,'speaking');
+ assert.equal(env.callDescription.textContent,question);
+ await toggleMute(env);
+ assert.equal(env.root.dataset.voiceState,'speaking');
+ assert.equal(env.tracks.length,2);
+ assert.equal(env.sent.filter(event=>event.type==='azul:interrupt').length,1);
+ env.root.dispatchEvent({type:'azul:voice-ended'});
+ [...env.timers.values()].filter(timer=>timer.ms===200).at(-1).fn();await settle();
+ assert.equal(env.root.dataset.voiceState,'listening');
+ toggleMute(env);
+ assert.equal(env.callDescription.textContent,question);
+ env.callEnd.events.click();
+});
+
+test('a muted call changes screens without requesting the microphone until a fresh gesture',async()=>{
+ const storage=await leaveCall({sharing:true,muted:true});
+ const env=pilot(storage,{page:'/dev',clock:1004000,permissionState:'prompt',policy:{session_minutes:4,session_turns:10}});
+ await env.root.azulVoice.resumeNavigation();
+ assert.equal(env.root.dataset.voiceState,'muted');
+ assert.equal(env.root.dataset.voiceMuted,'1');
+ assert.equal(env.muteButton.hidden,false);
+ assert.equal(env.shared,true);
+ assert.equal(env.tracks.length,0);
+ assert.equal(env.contexts.length,0);
+ await toggleMute(env);
+ assert.equal(env.tracks.length,1);
+ assert.equal(env.root.dataset.voiceState,'listening');
+ assert.ok([...env.timers.values()].some(timer=>timer.ms===56000));
+ speak(env);await settle();
+ assert.equal(env.root.azulVoice.prepareNavigation('/quadro'),false);
+ env.callEnd.events.click();
+});
+
+test('a late grant after muting and a late policy response after muting again never start capture',async()=>{
+ let grant,approve;
+ const track={readyState:'live',stop(){this.readyState='ended';}};
+ const env=pilot(memoryStorage(),{permission:()=>new Promise(done=>{grant=done;})});
+ await env.mic.events.click();await settle();
+ toggleMute(env);
+ grant({getTracks:()=>[track]});await settle();
+ assert.equal(track.readyState,'ended');
+ assert.equal(env.nodes.length,0);
+ env.root.azulAudioPolicy.check=()=>new Promise(done=>{approve=done;});
+ const pending=toggleMute(env);await settle();
+ toggleMute(env);
+ approve(true);await pending;
+ assert.equal(env.root.dataset.voiceState,'muted');
+ assert.equal(env.clips.length,0);
+ assert.equal(env.nodes.length,0);
+ env.callEnd.events.click();
+});
+
+test('a muted call cannot resume after a changed session, revocation, backgrounding or a lower turn limit',async()=>{
+ for(const reason of ['chatKey','usageScope','conversationId','policy','denied','hidden','turns','time']){
+  const env=pilot(memoryStorage());
+  await start(env);
+  if(reason==='turns'){
+   speak(env);await settle();
+   toggleMute(env);
+   env.root.dispatchEvent({type:'azul:reply',detail:{mode:'blocked'}});await settle();
+   env.sources.at(-1).onended();[...env.timers.values()].filter(timer=>timer.ms===200).at(-1).fn();await settle();
+   env.root.azulAudioPolicy.current.session_turns=1;
+  }else toggleMute(env);
+  assert.equal(env.root.dataset.voiceState,'muted',reason);
+  if(reason==='time')[...env.timers.values()].find(timer=>timer.ms===60000).fn();
+  else if(reason==='hidden'){env.document.hidden=true;env.documentEvents.visibilitychange();env.document.hidden=false;}
+  else if(reason==='policy')env.root.azulAudioPolicy.current.usage_scope='other-login';
+  else if(reason==='denied')env.root.azulAudioPolicy.check=async()=>false;
+  else if(reason!=='turns')env.root.dataset[reason]='other';
+  await toggleMute(env);
+  assert.equal(env.tracks.length,2,reason);
+  assert.equal(env.root.azulVoice.isActive(),false,reason);
+ }
+});
+
+test('the mute control is exclusive to internal pilot conversations',async()=>{
+ for(const reason of ['public','fly','nonpilot','frame','dictation']){
+  const identity=({public:{transcribeUrl:'/portal-cidadao/transcrever',token:'public'},fly:{agentId:'ija-fly'},nonpilot:{navigation:null}})[reason];
+  const env=pilot(memoryStorage(),{identity});
+  if(reason==='frame')env.window.top={};
+  if(reason==='dictation'){env.root.azulAudioPolicy.check=async()=>true;env.dictate.events.click();await settle();}
+  else if(reason==='fly'){await env.mic.events.click();await settle();}
+  else await start(env);
+  assert.equal(env.muteControl.hidden,true,reason);
+  toggleMute(env);
+  assert.equal(env.root.dataset.voiceState,'listening',reason);
+  env.root.azulVoice.stop();
+ }
+});
 
 test('a voice navigation resumes once with current permissions, time, turns and screen sharing intact',async()=>{
  const storage=await leaveCall({sharing:true});
@@ -540,4 +735,60 @@ test('spoken action prompts survive playback and are canceled on interruption or
  env.callAction.events.click();await settle();
  assert.equal(env.cancellations,2); // Interrupt, then stop at the turn limit.
  assert.notEqual(env.callDescription.textContent,question);
+});
+
+// 2048 samples at 48 kHz per callback. Keep the test clock in whole milliseconds.
+function feedBlocks(env,count,level){
+ for(let i=0;i<count;i++)env.feed(level,43);
+}
+
+test('pilot sends both words after a natural pause or a softer final word, even if a callback stalls',async()=>{
+ for(const [pause,word,level] of [[29,15,.035],[12,25,.014]]){
+  const env=pilot(memoryStorage());await start(env);
+  feedBlocks(env,10,.03);
+  env.feed(0,1800); // One delayed callback represents only 43 ms of audio.
+  feedBlocks(env,pause-1,0);
+  feedBlocks(env,word,level);
+  assert.equal(env.requests.length,0);
+  feedBlocks(env,36,0);await settle();
+  assert.equal(env.requests.length,1);
+  const wav=Buffer.from(await env.requests[0].body.arrayBuffer());
+  const lastWordSample=Math.floor((10+pause+word-1)*2048*16000/48000);
+  assert.equal(wav.readInt16LE(44+lastWordSample*2),Math.round(level*32767));
+  assert.ok(env.tracks.every(track=>track.readyState==='ended'));
+  env.root.azulVoice.stop();
+ }
+});
+
+test('soft background noise cannot trigger transcription or keep a pilot turn open',async()=>{
+ const silence=pilot(memoryStorage());await start(silence);
+ feedBlocks(silence,180,.014);
+ [...silence.timers.values()].find(timer=>timer.ms===8000).fn();
+ assert.equal(silence.requests.length,0);
+ assert.equal(silence.root.azulVoice.isActive(),false);
+ const env=pilot(memoryStorage());await start(env);
+ feedBlocks(env,5,.03);feedBlocks(env,60,.014);await settle();
+ assert.equal(env.requests.length,1);
+ assert.ok(env.tracks.every(track=>track.readyState==='ended'));
+ env.root.azulVoice.stop();
+});
+
+test('pilot keeps the configured duration cap during continuous loud input',async()=>{
+ const env=pilot(memoryStorage(),{policy:{speech_seconds:3}});await start(env);
+ feedBlocks(env,80,.1);await settle();
+ assert.equal(env.requests.length,1);
+ const wav=Buffer.from(await env.requests[0].body.arrayBuffer());
+ assert.equal(wav.readUInt32LE(40),16000*3*2);
+ assert.ok(env.tracks.every(track=>track.readyState==='ended'));
+ env.root.azulVoice.stop();
+});
+
+test('internal dictation retains its earlier end-of-speech timing',async()=>{
+ const env=pilot(memoryStorage());env.root.azulAudioPolicy.check=async()=>true;
+ env.dictate.events.click();await settle();
+ feedBlocks(env,10,.03);feedBlocks(env,28,0);await settle();
+ assert.equal(env.requests.length,1);
+ assert.equal(env.requests[0].headers['X-Azul-Navigation'],undefined);
+ assert.equal(env.input.value,'Qual seu nome?');
+ assert.equal(env.sent.some(event=>event.type==='azul:ask'),false);
 });

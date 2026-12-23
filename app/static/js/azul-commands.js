@@ -51,11 +51,14 @@
     const parts = value.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
     return parts ? parts[3]+'-'+parts[2].padStart(2,'0')+'-'+parts[1].padStart(2,'0') : value;
   }
-  const prefix = /^(?:(?:ei|oi|ola) )?(?:azul )?(?:por favor )?(?:(?:voce |vc )?(?:pode|poderia|consegue|da pra|tem como|quero que voce) )?(?:me )?/;
+  const greeting = /^(?:(?:ah+|eh+|e|hum+|hm+|olha|entao|ok|ei|oi|ola|azul|por favor) )+/;
+  const prefix = /^(?:(?:voce |vc )?(?:pode|poderia|consegue|da pra|tem como) |(?:eu )?(?:quero|queria|preciso|gostaria) que (?:voce|vc) )?(?:me )?/;
   const verbs = /^(clic(?:a|ar)|clique|apert[ae]|pression[ae]|toc[ae]|toque|acion[ae]|preench[ae]|preencher|digit[ae]|escrev[ae]|coloc[ae]|coloque|colocar|poe|bota|defin[ae]|selecione|seleciona|selecionar|escolh[ae]|marque|marca|desmarque|desmarca|filtr[ae]|filtrar|aplic[ae]|aplique|aplicar|busc[ae]|busque|pesquis[ae]|limp[ae])(?: |$)/;
   const dangerous = /^(?:salv[ae]|salvar|confirmar e criar|cadastr[ae]|envie|enviar|envi[ae]|exclu[ai]|excluir|apague|apagar|apaga|delet[ae]|remov[ae]|publicar|publique|export[ae]|exportar|baix[ae]|baixar|transferir|pagar|finaliz[ae])(?: |$)/;
   const confirmation = /^(?:confirmo a substituicao|confirmar substituicao|pode substituir|sim pode substituir|substituir o valor)$/;
   const cancelled = /^(?:nao|cancelar|cancela|cancele|deixa pra la|nao substitua)$/;
+  // A new request must not become the value of the last field.
+  const newRequest = /^(?:(?:eu )?(?:quero|queria|preciso|gostaria de) )?(?:me )?(?:abr[ae]|abrir|abrisse|acess[ae]|acessar|lev[ae]|levar|va|vai|ir|entr[ae]|entrar|mostr[ae]|mostrar|coloc[ae]|colocar|naveg[ae]|navegar)\b/;
   const failures = {
     missing:'Não encontrei esse controle disponível nesta tela.',
     invalid:'Confira o valor ou as opções do campo e tente novamente.',
@@ -74,11 +77,10 @@
     return run ? text.slice(run.index + run[0].length).replace(/^[\s,:=]+/,'') : '';
   }
   function parse(text) {
-    let raw = text.normalize('NFC').trim().replace(/[.!?]+$/,'').replace(/[, ]+(?:por favor|pra mim|para mim)$/i,'').trim();
+    const raw = text.normalize('NFC').trim().replace(/[.!?]+$/,'').replace(/[, ]+(?:por favor|pra mim|para mim)$/i,'').trim();
     const original = name(raw);
     if (confirmation.test(original.replace(/^(?:azul )?/,''))) return {body:'confirmo a substituicao'};
-    const body = original.replace(prefix, '');
-    raw = skip(raw, words(original).length - words(body).length);
+    const body = original.replace(greeting, '').replace(prefix, '');
     if (/^(?:quais (?:comandos|botoes|campos)|o que (?:eu )?posso (?:preencher|clicar|filtrar)|comandos de voz|como (?:eu )?posso interagir)\b/.test(body) ||
         /^(?:vamos )?preench(?:a|e|er) (?:o |esse |este )?formulario$/.test(body)) return {code:'help'};
     if (dangerous.test(body)) return {code:'manual'};
@@ -100,7 +102,7 @@
     const search = /^(?:bus|pesq)/.test(verb);
     if (filter && !search && /^(?:(?:(?:os?|um) )?filtros?)?$/.test(target)) return {kind:'filter'};
     if (/^(?:coloc|coloq|poe|bota)/.test(verb) && /^(?:na|no|pra|para|em|na tela|no painel) /.test(target)) return {body,raw};
-    const rest = skip(raw,1);
+    const rest = skip(raw,words(original).length - words(body).length + 1);
     const trimmed = target.replace(/^(?:o estoque |as tarefas |os itens |a tabela )?(?:o |os |a |as |um )?(?:filtros? )?(?:por |de |do |da |pela |pelo |no |na |em )?(?:so |apenas )?(?:os |as |o |a )?(?:campo |opcao )?/,'');
     return {kind:'input',filter,search, target:trimmed, raw:skip(rest,words(target).length-words(trimmed).length)};
   }
@@ -196,7 +198,7 @@
         if (!cmd.kind) {
           if (!previous) return null;
           if (previous.plan) return feedback('cancelled');
-          if (!cmd.raw || /^(?:nao|sim|abre|abrir|vai|como|qual|quais|onde|leia|o que|por que)\b/.test(cmd.body)) return feedback('cancelled');
+          if (!cmd.raw || newRequest.test(cmd.body) || /^(?:nao|sim|como|qual|quais|onde|leia|o que|por que)\b/.test(cmd.body)) return feedback('cancelled');
           return fill(previous.item,cmd.raw,previous.apply);
         }
         let controls = ui.catalog();

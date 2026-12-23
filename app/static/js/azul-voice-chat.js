@@ -34,6 +34,8 @@
     const callAction = call?.querySelector('[data-call-action]'), callActionLabel = call?.querySelector('[data-call-action-label]');
     const callEnd = call?.querySelector('[data-call-end]');
     const callResume = call?.querySelector('[data-call-resume]');
+    const muteControl = call?.querySelector('[data-call-mute-control]'), muteButton = call?.querySelector('[data-call-mute]');
+    const muteLabel = call?.querySelector('[data-call-mute-label]'), muteStatus = call?.querySelector('[data-call-mute-status]');
     const url = root.dataset.transcribeUrl;
     if (!['/api/azul/transcrever','/portal-cidadao/transcrever'].includes(url)) { controls.hidden = true; continue; }
     const Context = window.AudioContext || window.webkitAudioContext;
@@ -43,7 +45,8 @@
     }
     let active = false, version = 0, context = null, capture = null, request = null, clipSource = null, greeted = false;
     let phase = 'idle', mode = 'conversation', turns = 0, sessionTimer = null, nextTimer = null, moduleReady = null;
-    let navigationQuestion = '';
+    let navigationQuestion = '', phaseText = '', muted = false, session = null;
+    const sessionChanged = 'Recarregue a página para atualizar sua sessão.';
     const catalog = root.querySelector('[data-azul-navigation]');
     const canNavigate = url === '/api/azul/transcrever' && root.dataset.agentId === 'azul' && !!catalog;
     const paths = canNavigate ? catalogPaths(catalog) : new Set();
@@ -73,6 +76,9 @@
       root.azulCommands?.cancel?.();
     }
     function state(value, text, notice = false) {
+      phaseText = text;
+      if (muted && value === 'speaking' && !clipSource) text = 'Ouça a resposta da AZUL.';
+      if (muted && value === 'preparing') text = 'Preparando o áudio da resposta…';
       phase = value; root.dataset.voiceState = value; root.dataset.voiceMode = active ? mode : '';
       root.dataset.voiceNotice = notice ? '1' : '0';
       mic.setAttribute('aria-pressed', String(active && mode === 'conversation'));
@@ -83,7 +89,7 @@
         dictate.setAttribute('aria-pressed',String(active && mode === 'dictation'));
         dictate.setAttribute('aria-label',active && mode === 'dictation' ? 'Concluir ditado' : 'Ditar mensagem');
       }
-      action.hidden = !active || mode === 'dictation';
+      action.hidden = !active || mode === 'dictation' || muted;
       const actionText = value === 'listening' ? 'Enviar fala' : 'Interromper e falar';
       const actionLabel = action.querySelector?.('[data-voice-action-label]');
       if (actionLabel) actionLabel.textContent = actionText; else action.textContent = actionText;
@@ -94,15 +100,27 @@
       if (call) {
         const wasOpen = !call.hidden;
         call.hidden = !calling;
-        callTitle.textContent = ({starting:'Conectando…',paused:'Conversa pausada',listening:'Estou ouvindo',transcribing:'Entendendo sua fala…',waiting:'Pensando na sua pergunta…',preparing:'Preparando a voz…',speaking:agentText('A AZUL está falando')})[value] || agentText('Conversa com a AZUL');
-        callDescription.textContent = navigationQuestion && ['preparing','speaking','listening'].includes(value)
+        callTitle.textContent = ({starting:'Conectando…',paused:'Conversa pausada',muted:'Microfone silenciado',listening:'Estou ouvindo',transcribing:'Entendendo sua fala…',waiting:'Pensando na sua pergunta…',preparing:'Preparando a voz…',speaking:agentText('A AZUL está falando')})[value] || agentText('Conversa com a AZUL');
+        callDescription.textContent = navigationQuestion && ['preparing','speaking','listening','muted'].includes(value)
           ? navigationQuestion : text;
         const label = value === 'listening' ? 'Enviar fala' : 'Falar agora';
         callActionLabel.textContent = label; callAction.setAttribute('aria-label',label); callAction.setAttribute('title',label);
-        callAction.disabled = value === 'starting' || value === 'paused';
-        callAction.hidden = value === 'paused';
-        callActionLabel.hidden = value === 'paused';
+        callAction.disabled = value === 'starting' || value === 'paused' || muted;
+        callAction.hidden = value === 'paused' || muted;
+        callActionLabel.hidden = callAction.hidden;
         if (callResume) callResume.hidden = value !== 'paused';
+        if (muteButton) {
+          root.dataset.voiceMuted = muted ? '1' : '0';
+          const hidden = !calling || !session || value === 'paused';
+          const verb = muted ? 'Reativar' : 'Silenciar';
+          if (muteControl) muteControl.hidden = hidden;
+          muteButton.hidden = hidden;
+          muteButton.setAttribute('aria-pressed',String(muted));
+          muteButton.setAttribute('aria-label',verb + ' microfone');
+          muteButton.setAttribute('title',verb + ' microfone');
+          if (muteLabel) { muteLabel.textContent = verb; muteLabel.hidden = hidden; }
+          if (muteStatus) muteStatus.hidden = !muted || value === 'muted';
+        }
         if (calling && !wasOpen) call.focus();
         else if (!calling && wasOpen) mic.focus();
       }
@@ -160,7 +178,7 @@
     }
     function stop(message = 'Microfone desligado. Você pode continuar escrevendo.') {
       const wasCalling = active && mode === 'conversation';
-      active = false; version++; navigationQuestion = '';
+      active = false; version++; navigationQuestion = ''; muted = false; session = null;
       cancelCommands();
       departure = null;
       clearTimeout(sessionTimer); clearTimeout(nextTimer);
@@ -209,6 +227,7 @@
           headers:{'Content-Type':'audio/wav','X-CSRFToken':root.dataset.csrf,
             'X-Azul-Voice-Mode':mode,
             'X-Azul-Conversation':root.dataset.conversationId || '',
+            ...(canNavigate && mode === 'conversation' ? {'X-Azul-Navigation':'1'} : {}),
             ...(scope ? {'X-Azul-Action-Page':scope.page} : {}),
             ...(root.dataset.token ? {'X-Portal-Chat-Token':root.dataset.token} : {'X-Azul-Chat-Key':root.dataset.chatKey})},
           body:wav(segment)
@@ -251,6 +270,18 @@
       clearTimeout(sessionTimer);
       sessionTimer = setTimeout(() => stop('A conversa por voz foi encerrada. Toque no microfone para retomar.'), deadline - Date.now());
     }
+    function beginSession(previous) {
+      if (muteButton && mode === 'conversation' && internalCall()) {
+        const {chatKey, usageScope, conversationId} = root.dataset;
+        session = {chatKey, usageScope, conversationId};
+      }
+      setSessionLimits(previous);
+    }
+    function sameSession() {
+      return !session || (internalCall() && root.dataset.agentId === 'azul' &&
+        root.azulAudioPolicy.current.usage_scope === session.usageScope &&
+        Object.keys(session).every(key => session[key] === root.dataset[key]));
+    }
     async function activateAudio(audio) {
       if (audio.state === 'running') return true;
       let timer;
@@ -270,21 +301,33 @@
       if (!callResume) { stop('Toque no microfone para continuar a conversa.'); return; }
       state('paused', 'O microfone está desligado. Toque em Retomar para continuar.');
     }
+    function waitForUnmute() {
+      state('muted','Toque em Reativar para voltar a falar.');
+    }
     async function listen(resuming = false) {
       const expected = version;
-      if (!resuming && active && mode==='conversation' && greeted && root.azulAudioPolicy && !await root.azulAudioPolicy.check('conversation')) {
+      // The pilot can mute while the next turn is still waiting for authorization.
+      if (session && !muted) state('starting','Ligando o microfone…');
+      if (!muted && !resuming && active && mode==='conversation' && greeted && root.azulAudioPolicy && !await root.azulAudioPolicy.check('conversation')) {
         if (active && expected===version) stop(root.azulAudioPolicy.message); return;
       }
       if (expected!==version) return;
+      if (!sameSession()) { stop(sessionChanged); return; }
+      if (session && (greeted || resuming)) setSessionLimits({started, deadline, turnLimit});
       const limits=root.azulAudioPolicy?.current || {};
       if (!active || document.hidden || Date.now() >= deadline || turns >= Math.min(turnLimit, limits.session_turns || 10)) {
         if (active) stop('Conversa concluída. Toque no microfone para começar outra.');
         return;
       }
-      state('starting','Ligando o microfone…');
+      if (muted) { waitForUnmute(); return; }
+      if (!session) state('starting','Ligando o microfone…');
       try {
         const stream = await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
         if (!active || expected !== version || document.hidden) { stream.getTracks().forEach(track => track.stop()); return; }
+        if (!sameSession()) {
+          stream.getTracks().forEach(track => track.stop());
+          stop(sessionChanged); return;
+        }
         if (mode === 'conversation' && !greeted) {
           greeted = true; stream.getTracks().forEach(track => track.stop());
           sayClip('welcome'); return;
@@ -302,13 +345,26 @@
         segment.silenceTimer = setTimeout(() => { if (capture === segment && segment.heard < .2) stop('Não ouvi uma fala. Toque no microfone para tentar novamente.'); },(limits.silence_seconds || 8)*1000);
         segment.limitTimer = setTimeout(() => { if (capture === segment) finishTurn(); },(limits.speech_seconds || 30)*1000+500);
         segment.source = context.createMediaStreamSource(stream); segment.gain = context.createGain(); segment.gain.gain.value = 0;
+        const allowPauses = canNavigate && mode === 'conversation';
+        let sinceSpeech = 0, quiet = 0;
         const receive = ({samples,rms}) => {
           if (capture !== segment || !active) return;
           const seconds = samples.length / segment.rate;
           segment.blocks.push(samples); segment.count += samples.length;
-          if (rms > .018) { segment.heard += seconds; segment.lastSpeech = performance.now(); }
-          if (segment.heard >= .2 && performance.now()-segment.lastSpeech > 1100) finishTurn();
-          else if (segment.count / segment.rate >= (limits.speech_seconds || 30)) finishTurn();
+          const speech = rms > .018;
+          if (speech) segment.heard += seconds;
+          let ended;
+          if (allowPauses) {
+            // Count captured audio so a delayed callback cannot cut off the next word.
+            // A softer ending can extend a pause, but cannot start or sustain a turn alone.
+            sinceSpeech = speech ? 0 : sinceSpeech + seconds;
+            quiet = rms > .010 ? 0 : quiet + seconds;
+            ended = sinceSpeech >= 2.5 || (sinceSpeech >= 1.5 && quiet >= .6);
+          } else {
+            if (speech) segment.lastSpeech = performance.now();
+            ended = performance.now()-segment.lastSpeech > 1100;
+          }
+          if ((segment.heard >= .2 && ended) || segment.count / segment.rate >= (limits.speech_seconds || 30)) finishTurn();
         };
         if (context.audioWorklet && typeof AudioWorkletNode === 'function') {
           try {
@@ -361,7 +417,7 @@
         return;
       }
       if (!active || expected !== version) return;
-      setSessionLimits();
+      beginSession();
       listen();
     }
     mic.addEventListener('click',() => start('conversation'));
@@ -370,7 +426,7 @@
       start('dictation');
     });
     function speakNext() {
-      if (phase === 'starting' || phase === 'paused') return;
+      if (muted || phase === 'starting' || phase === 'paused') return;
       if (phase === 'listening') { finishTurn(); return; }
       if (!active) return;
       cancelCommands(); navigationQuestion = '';
@@ -383,6 +439,13 @@
     root.addEventListener('azul:reply',event => {
       if (!active || phase !== 'waiting') return;
       const {speechButton,mode} = event.detail || {};
+      if (canNavigate && mode === 'voice_retry') {
+        // Never display a potential form value as a failed command.
+        const heard = !root.dataset.actionPage && /^[\p{L}\p{M} !?,.…-]{1,64}$/u.test(phaseText)
+          ? 'Ouvi “' + phaseText + '”. ' : '';
+        navigationQuestion = heard + 'Pode repetir o pedido com outras palavras?';
+        if (!speechButton) { listen(); return; }
+      }
       if (canNavigate && mode === 'navigation') navigationQuestion = event.detail.navigationQuestion || '';
       if (canNavigate && mode === 'action' && root.dataset.actionPage && root.azulCommands) {
         navigationQuestion = event.detail.actionMessage || '';
@@ -406,7 +469,7 @@
     });
     root.addEventListener('azul:voice-error',() => { if (active) stop('O áudio não pôde ser reproduzido. A resposta continua no chat.'); });
     root.addEventListener('azul:reply-error',() => { if (active) stop('A conversa foi interrompida. Continue pelo texto ou tente novamente.'); });
-    root.addEventListener('azul:access-changed',() => { stop('Recarregue a página para atualizar sua sessão.'); mic.disabled = true; if (dictate) dictate.disabled = true; });
+    root.addEventListener('azul:access-changed',() => { stop(sessionChanged); mic.disabled = true; if (dictate) dictate.disabled = true; });
     function internalCall() {
       return paths.size && call && window.top === window && !root.dataset.token && root.dataset.chatKey &&
         root.dataset.usageScope && root.dataset.conversationId && !document.hidden &&
@@ -414,7 +477,7 @@
     }
     function prepareNavigation(path, event) {
       departure = null;
-      if (!internalCall() || !active || !greeted || mode !== 'conversation' || phase === 'paused' ||
+      if (!internalCall() || !sameSession() || !active || !greeted || mode !== 'conversation' || phase === 'paused' ||
           turns >= turnLimit || Date.now() >= deadline || !paths.has(path)) return false;
       departure = {path, event, expires:Date.now() + grace};
       return true;
@@ -447,12 +510,12 @@
     window.addEventListener('pagehide', () => {
       try {
         const now = Date.now();
-        if (departure && !departure.event?.defaultPrevented && departure.expires > now && internalCall() &&
+        if (departure && !departure.event?.defaultPrevented && departure.expires > now && internalCall() && sameSession() &&
             active && phase !== 'paused' && turns < turnLimit && now < deadline) {
           sessionStorage.setItem(navigationKey, JSON.stringify({
             origin:window.location.origin, from:window.location.pathname, to:departure.path, saved:now,
             scope:root.dataset.usageScope, conversation:root.dataset.conversationId,
-            started, deadline, turns, turnLimit, sharing:root.azulScreen?.enabled() === true
+            started, deadline, turns, turnLimit, muted, sharing:root.azulScreen?.enabled() === true
           }));
         }
       } catch (_) { /* If storage is unavailable, the call ends here. */ }
@@ -460,6 +523,7 @@
     }, true);
     function arrived(marker) {
       if (!marker || active || !internalCall() || marker.scope !== root.dataset.usageScope ||
+          (marker.muted !== undefined && typeof marker.muted !== 'boolean') || (marker.muted && !muteButton) ||
           marker.conversation !== root.dataset.conversationId || marker.origin !== window.location.origin ||
           marker.to !== window.location.pathname || !paths.has(marker.to)) return false;
       const entry = performance.getEntriesByType?.('navigation')[0];
@@ -486,12 +550,15 @@
       const expected = ++version;
       if (!await checkContinuation() || expected !== version || !arrived(marker)) return;
       mode = 'conversation'; turns = marker.turns; greeted = true;
-      setSessionLimits(marker);
+      beginSession(marker);
       if (turns >= turnLimit || Date.now() >= deadline) { stop(); return; }
       active = true;
       root.dispatchEvent(new CustomEvent('azul:open'));
-      state('starting', 'Retomando a conversa nesta tela…');
+      muted = marker.muted === true;
+      if (muted) waitForUnmute();
+      else state('starting', 'Retomando a conversa nesta tela…');
       if (marker.sharing === true) root.azulScreen?.setEnabled(true);
+      if (muted) return;
       let permission;
       try { permission = (await navigator.permissions.query({name:'microphone'})).state; }
       catch (_) { /* Some browsers require a new gesture to request the microphone. */ }
@@ -500,12 +567,11 @@
       if (permission !== 'granted') { pauseForGesture(); return; }
       await listen(true);
     }
-    callResume?.addEventListener('click', async () => {
-      if (!active || phase !== 'paused' || !internalCall()) return;
+    async function resumeMicrophone() {
       const expected = ++version;
       state('starting', 'Retomando a conversa…');
       try {
-        context = new Context(); root.azulCompanion?.useAudioContext(context);
+        if (!context) { context = new Context(); root.azulCompanion?.useAudioContext(context); }
         if (!await activateAudio(context) || expected !== version || !await checkContinuation()) {
           if (expected === version) stop('Não foi possível retomar a conversa. Toque no microfone para começar outra.');
           return;
@@ -513,6 +579,26 @@
         if (active && expected === version) await listen(true);
       } catch (_) {
         if (expected === version) stop('Não foi possível retomar a conversa.');
+      }
+    }
+    callResume?.addEventListener('click', () => {
+      if (active && phase === 'paused' && internalCall()) return resumeMicrophone();
+    });
+    muteButton?.addEventListener('click', event => {
+      if (!active || !session || phase === 'paused' || (muted && !event?.isTrusted)) return;
+      if (!sameSession()) { stop(sessionChanged); return; }
+      muted = !muted;
+      // Playback and already submitted turns continue. Only discard unsent input.
+      if (muted && ['starting','listening','transcribing'].includes(phase)) {
+        clearTimeout(nextTimer); version++;
+        request?.abort(); request = null;
+        release(capture); capture = null;
+        root.azulCompanion?.listening(false); root.azulCompanion?.thinking(false);
+        waitForUnmute();
+      } else if (phase === 'muted') {
+        return resumeMicrophone();
+      } else {
+        state(phase,phaseText);
       }
     });
     document.addEventListener('visibilitychange',() => { if (document.hidden) stop(); });
