@@ -55,6 +55,36 @@ def test_expected_sessions_excluded_from_all_failure_views(dashboard):
     assert get_dev_error_detail(7)['status_code'] == 500
 
 
+def test_mobile_401s_are_audited_but_only_other_failures_reach_the_dashboard(dashboard, monkeypatch):
+    from types import SimpleNamespace
+    from app.modules.dev_dashboard import service
+    from app.modules.auditoria.service import build_auditoria_query
+
+    monkeypatch.setattr(service, "current_user", SimpleNamespace(id=17, tipo_usuario="dev", login="dev"))
+    AuditoriaUsuario.query.delete()
+    cases = [
+        ("main.mobile_me", 401), ("main.mobile_agente_painel", 401),
+        ("main.mobile_me", 403), ("main.mobile_agente_painel", 500),
+        ("main.mobile_login", 401), (None, 401), ("static", 403),
+    ]
+    for i, (endpoint, status) in enumerate(cases):
+        db.session.add(AuditoriaUsuario(usuario_nome="Teste", usuario_id=17, metodo="GET", path="/test",
+                                        tipo_evento="ACESSO_NEGADO", status_code=status, endpoint=endpoint,
+                                        criado_em=dashboard - timedelta(minutes=i)))
+    db.session.commit()
+    payload = service.build_dev_dashboard_payload()
+    metrics = payload["metrics"]
+    assert metrics["audited_24h"] == payload["dev_profile"]["actions_24h"] == 7
+    assert payload["dev_profile"]["last_event"]["status_code"] == 403
+    assert metrics["expired_sessions_24h"] == 0 and metrics["errors_24h"] == 5
+    assert metrics["error_rate"] == 71.4 and metrics["server_errors_7d"] == 1
+    assert {(row["endpoint"], row["status_code"]) for row in payload["recent_errors"]} == set(cases[2:])
+    assert {(row["endpoint"], row["max_status"]) for row in payload["top_error_routes"]} == set(cases[2:])
+    assert sum(point["total"] for point in payload["failure_timeline"]) == 5
+    assert service.clear_dev_errors() == 5
+    assert build_auditoria_query(q="main.mobile_", status="401").count() == 3
+
+
 def test_timeline_keeps_dates_separate_and_uses_brazil_time(dashboard):
     start = datetime(2026, 10, 19, 17, 30)
     AuditoriaUsuario.query.delete()

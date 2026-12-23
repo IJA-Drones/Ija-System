@@ -22,27 +22,14 @@ PRESENCE_HISTORY_LIMIT = 40
 UTC_TZ = ZoneInfo("UTC")
 BRAZIL_TZ = ZoneInfo("America/Sao_Paulo")
 MOBILE_SESSION_ENDPOINTS = ("main.mobile_me", "main.mobile_agente_painel")
-STATIC_SOURCE_ROUTE = "/static/<path:filename>"
 
 
-def _mobile_static_access():
-    """A referrer is a clue only. Never use it to suppress a failure or authorize a request."""
+def _audit_only_mobile_401():
+    """Keep these rejections in the audit trail without classifying them as expired sessions."""
     return and_(
-        AuditoriaUsuario.endpoint.in_(MOBILE_SESSION_ENDPOINTS),
-        AuditoriaUsuario.metodo == "GET",
-        AuditoriaUsuario.usuario_id.is_(None),
         AuditoriaUsuario.status_code == 401,
-        AuditoriaUsuario.detalhes["roteamento"]["origem"].as_string() == STATIC_SOURCE_ROUTE,
+        func.coalesce(AuditoriaUsuario.endpoint, "").in_(MOBILE_SESSION_ENDPOINTS),
     )
-
-
-def failure_counts(query):
-    """Count the two subsets in the same time window as the reported total."""
-    return query.with_entities(
-        func.count(AuditoriaUsuario.id),
-        func.count(case((AuditoriaUsuario.status_code >= 500, 1))),
-        func.count(case((_mobile_static_access(), 1))),
-    ).one()
 
 
 def _expected_session_event():
@@ -76,13 +63,6 @@ def _error_guidance(log):
     routing = details.get('roteamento') if isinstance(details.get('roteamento'), dict) else {}
     diagnostic = details.get('diagnostico') if isinstance(details.get('diagnostico'), dict) else {}
     exception = diagnostic.get('excecao') if isinstance(diagnostic.get('excecao'), dict) else {}
-    if status == 401 and log.endpoint in MOBILE_SESSION_ENDPOINTS:
-        if (routing.get("origem") == STATIC_SOURCE_ROUTE and getattr(log, "metodo", None) == "GET"
-                and getattr(log, "usuario_id", None) is None):
-            return {"title": "Acesso móvel sem autenticação",
-                    "guidance": "O último acesso indicou um arquivo estático como origem. Confira se várias rotas foram consultadas no mesmo segundo. Pode ser uma leitura automática de links. Confirme a sessão no aplicativo antes de atribuir a falha a um usuário."}
-        return {"title": "Autenticação do aplicativo",
-                "guidance": "Confira se a sessão móvel está válida e se o aplicativo parou de repetir chamadas após receber 401."}
     if status == 401 and log.endpoint == "main.mobile_agro_vincular":
         return {"title": "Vínculo do Agro recusado",
                 "guidance": "Confira se o código informado no controle ainda é válido e se já foi usado. Gere um novo código se necessário."}
@@ -127,8 +107,8 @@ def _failure_filter():
     cutoff = select(func.coalesce(func.max(reset.c.id), 0)).where(
         reset.c.tipo_evento == "DEV_ERROS_LIMPOS",
     ).scalar_subquery()
-    return and_(AuditoriaUsuario.status_code >= 400,
-                ~_expected_session_event(), ~_expected_edit_event(), AuditoriaUsuario.id > cutoff)
+    return and_(AuditoriaUsuario.status_code >= 400, AuditoriaUsuario.id > cutoff,
+                ~_expected_session_event(), ~_expected_edit_event(), ~_audit_only_mobile_401())
 
 
 def clear_dev_errors():
@@ -207,7 +187,7 @@ def _current_user_activity(since_24h, since_7d):
     return {
         "actions_24h": base_query.filter(AuditoriaUsuario.criado_em >= since_24h).count(),
         "actions_7d": base_query.filter(AuditoriaUsuario.criado_em >= since_7d).count(),
-        "last_event": base_query.order_by(AuditoriaUsuario.criado_em.desc()).first(),
+        "last_event": base_query.filter(~_audit_only_mobile_401()).order_by(AuditoriaUsuario.criado_em.desc()).first(),
     }
 
 
@@ -505,10 +485,9 @@ def _base_dev_dashboard_context():
     since_7d = now - timedelta(days=7)
 
     total_24h = AuditoriaUsuario.query.filter(AuditoriaUsuario.criado_em >= since_24h).count()
-    errors_24h, _, mobile_static_401_24h = failure_counts(AuditoriaUsuario.query.filter(
-        AuditoriaUsuario.criado_em >= since_24h,
-        _failure_filter(),
-    ))
+    errors_24h = AuditoriaUsuario.query.filter(
+        AuditoriaUsuario.criado_em >= since_24h, _failure_filter(),
+    ).count()
     server_errors_7d = AuditoriaUsuario.query.filter(
         AuditoriaUsuario.criado_em >= since_7d,
         AuditoriaUsuario.status_code >= 500,
@@ -674,7 +653,6 @@ def _base_dev_dashboard_context():
         "metrics": {
             "audited_24h": total_24h,
             "expired_sessions_24h": expired_sessions_24h,
-            "mobile_static_401_24h": mobile_static_401_24h,
             "errors_24h": errors_24h,
             "error_rate": error_rate,
             "server_errors_7d": server_errors_7d,
@@ -741,7 +719,7 @@ def build_dev_dashboard_payload():
 def get_dev_error_detail(log_id):
     # Acknowledgement changes the dashboard, never access to retained evidence.
     log = AuditoriaUsuario.query.filter(
-        AuditoriaUsuario.id == log_id, AuditoriaUsuario.status_code >= 400,
+        AuditoriaUsuario.id == log_id, AuditoriaUsuario.status_code >= 400, ~_audit_only_mobile_401(),
     ).first()
     if not log:
         return None

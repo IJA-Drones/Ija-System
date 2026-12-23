@@ -7,7 +7,7 @@ from werkzeug.exceptions import MethodNotAllowed, NotFound
 from werkzeug.routing import RequestRedirect
 
 from app.modules.chatbot import dev_audit, dev_code
-from app.modules.dev_dashboard.service import MOBILE_SESSION_ENDPOINTS, photo_storage_timeout
+from app.modules.dev_dashboard.service import photo_storage_timeout
 from app.modules.gestao_ti.permissions import can_access_endpoint
 
 CHECK_ACTIONS = {
@@ -83,9 +83,6 @@ def investigation(item, user):
     elif status >= 500:
         action = 'Correlacione a exceção capturada com o handler e suas dependências; reproduza a mesma operação antes de alterar o código.'
         validation = 'Teste a operação com sucesso e com falha da dependência; acompanhe este mesmo grupo nas 24h seguintes.'
-    elif status == 401 and route['endpoint'] in MOBILE_SESSION_ENDPOINTS:
-        action = 'Confira a origem e o horário das chamadas. Verifique se o aplicativo deixou de usar a sessão recusada.'
-        validation = 'Teste com uma sessão válida e outra expirada. Após 401, confirme que o aplicativo pede nova autenticação sem repetir a chamada.'
     elif status == 403:
         action = 'Compare o guard da rota e a permissão efetiva do perfil afetado na Central de TI. Confirme se o bloqueio foi correto antes de mudar a regra.'
         validation = 'Teste um perfil autorizado e outro sem permissão, preservando o bloqueio esperado.'

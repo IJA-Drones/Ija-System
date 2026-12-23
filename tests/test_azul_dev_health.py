@@ -31,7 +31,8 @@ def seed(app):
         db.session.commit()
 
 
-def test_mobile_static_sources_are_a_subset_not_an_exemption(app):
+def test_mobile_session_401s_stay_in_audit_only_regardless_of_source(app):
+    from app.modules.auditoria.service import build_auditoria_query
     from app.modules.chatbot import dev_briefing
     from app.modules.dev_dashboard.service import get_dev_error_detail
 
@@ -56,13 +57,18 @@ def test_mobile_static_sources_are_a_subset_not_an_exemption(app):
         dev = db.session.get(Usuario, 1)
         data = dev_health.evidence(dev)
         note = dev_briefing.build(dev)
-        first = AuditoriaUsuario.query.order_by(AuditoriaUsuario.id).first()
-        assert 'arquivo estático' in get_dev_error_detail(first.id)['guidance']
-    assert data['metricas']['mobile_static_401_24h'] == 2
-    assert data['metricas']['errors_24h'] == note['metrics']['errors_24h'] == 7
+        for endpoint, count in [('main.mobile_me', 5), ('main.mobile_agente_painel', 1)]:
+            events = build_auditoria_query(q=endpoint, status='401').all()
+            assert len(events) == count
+            assert all(get_dev_error_detail(row.id) is None for row in events)
+    assert 'mobile_static_401_24h' not in data['metricas']
+    assert data['metricas']['audited_24h'] == 7
+    assert data['metricas']['errors_24h'] == note['metrics']['errors_24h'] == 2
     assert data['metricas']['server_errors_7d'] == 1
+    assert sum(group['ocorrencias_7d'] for group in data['mais_recorrentes']) == 2
+    assert len(note['links']) == 2
     for reply in (dev_health.local_answer(data), note['answer']):
-        assert '2 respostas 401' in reply and 'automática' in reply
+        assert 'origem em arquivo estático' not in reply
         assert 'PRIVATE_' not in reply
 
 

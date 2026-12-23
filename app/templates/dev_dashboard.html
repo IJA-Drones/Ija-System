@@ -263,7 +263,7 @@
                 </select>
               </div>
             </div>
-            <p class="small text-muted">Últimos 7 dias · até 30 grupos por rota, método e status. Na ordem de prioridade, falhas 5xx aparecem primeiro. Sessões expiradas e conflitos de reserva de edição ficam na auditoria.</p>
+            <p class="small text-muted">Últimos 7 dias · até 30 grupos por rota, método e status. Na ordem de prioridade, falhas 5xx aparecem primeiro. Alguns eventos de autenticação e conflitos de reserva de edição ficam apenas na auditoria.</p>
             <div class="dev-results-toolbar">
               <span class="small text-muted" id="devRecentCount" role="status"></span>
               <div class="d-flex flex-wrap gap-2">
@@ -446,10 +446,6 @@
       <div><div class="dev-label">Autenticação · últimas 24h</div>
         <strong>Sessões expiradas · <span id="metricExpiredSessions24h">{{ metrics.expired_sessions_24h }}</span></strong>
         <p>As sessões expiradas ficam na auditoria e fora da contagem de falhas.</p>
-        <div id="devMobileStaticAccess" {% if not metrics.mobile_static_401_24h %}hidden{% endif %}>
-          <strong>401 no app com origem estática · <span id="metricMobileStatic401">{{ metrics.mobile_static_401_24h }}</span></strong>
-          <p>Incluídos no total. Podem ser consultas automáticas a links do aplicativo.</p>
-        </div>
       </div>
     </div>
     <div class="dev-session-summary">
@@ -680,8 +676,6 @@
       setText("metricAudited24h", metrics.audited_24h ?? 0);
       setText("metricActiveUsers24h", metrics.active_users_24h ?? 0);
       setText("metricExpiredSessions24h", metrics.expired_sessions_24h ?? 0);
-      setText("metricMobileStatic401", metrics.mobile_static_401_24h ?? 0);
-      document.getElementById("devMobileStaticAccess").hidden = !metrics.mobile_static_401_24h;
       setText("metricErrors24h", metrics.errors_24h ?? 0);
       const errorRate = Number(metrics.error_rate ?? 0);
       setText("metricErrorRate", errorRate.toLocaleString("pt-BR"));

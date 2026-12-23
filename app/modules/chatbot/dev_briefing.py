@@ -6,7 +6,7 @@ from sqlalchemy import case, func
 
 from app.models import AuditoriaUsuario
 from app.modules.chatbot import dev_health, voice
-from app.modules.dev_dashboard.service import _failure_filter, failure_counts
+from app.modules.dev_dashboard.service import _failure_filter
 from app.modules.gestao_ti.permissions import can_access_endpoint
 from app.shared.timezone import BRAZIL_TZ
 
@@ -105,7 +105,10 @@ def build(user):
         raise PermissionError('O resumo de desenvolvimento exige acesso DEV ao painel, aos erros e à Azul.')
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     failures = _recent_failures(now)
-    total, server, mobile_static = failure_counts(failures)
+    total, server = failures.with_entities(
+        func.count(AuditoriaUsuario.id),
+        func.count(case((AuditoriaUsuario.status_code >= 500, 1))),
+    ).one()
     groups = failures.with_entities(
         AuditoriaUsuario.endpoint, AuditoriaUsuario.path, AuditoriaUsuario.metodo, AuditoriaUsuario.status_code,
         func.count(AuditoriaUsuario.id).label('total'), func.max(AuditoriaUsuario.id).label('example_id'),
@@ -121,8 +124,6 @@ def build(user):
     if total:
         lines.append(f'Nas últimas 24 horas, houve {total} falha'
                      + (' HTTP' if total == 1 else 's HTTP') + f', sendo {server} de servidor.')
-    if mobile_static:
-        lines.append(dev_health.mobile_access_note(mobile_static))
     labels = {'main.admin_dashboard': 'painel administrativo', 'main.financeiro_central': 'central financeira',
               'main.mobile_me': 'sessão do aplicativo', 'main.mobile_agente_painel': 'painel móvel do agente',
               'main.mobile_agro_vincular': 'vinculação do controle do Agro',
