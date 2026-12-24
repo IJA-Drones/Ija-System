@@ -1,5 +1,5 @@
 // static/sw.js — servido em /sw.js (escopo raiz). Push em qualquer página + cache do shell do aplicativo (/m/).
-const CACHE = "ija-app-movel-v22-voz";
+const CACHE = "ija-app-movel-v23-voz";
 const SHELL = ["/static/js/azul-runtime.js", "/static/css/components/azul-voice-call.css", "/static/css/components/azul-composer.css", "/static/js/azul-composer.js", "/static/js/azul-voice-chat.js", "/static/js/azul-mic-processor.js", "/static/css/app-movel.css", "/static/js/app-movel.js", "/static/js/compartilhar.js", "/static/img/logo_oceano_azul_light.png",
   "/static/css/components/azul-help.css", "/static/css/components/azul-drone.css", "/static/css/pages/portal_chatbot.css",
   "/static/js/azul-companion.js", "/static/js/azul-drag.js", "/static/js/portal-chat-mobile.js", "/static/js/portal-chatbot.js",
@@ -17,6 +17,8 @@ self.addEventListener("activate", (event) => {
 });
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
+  // O navegador pede as gravações diretamente ao servidor, que valida a sessão e aplica no-store.
+  if (url.origin === self.location.origin && url.pathname.toLowerCase().startsWith("/static/audio/azul-")) return;
   // Let the browser stream raster uploads directly, without a service-worker body relay.
   if (url.origin === self.location.origin && (url.pathname === '/api/ortomosaicos' || url.pathname.startsWith('/api/ortomosaicos/uploads'))) return;
   if (event.request.method !== "GET" || url.origin !== self.location.origin) { event.respondWith(fetch(event.request)); return; }
@@ -30,10 +32,6 @@ self.addEventListener("fetch", (event) => {
       if (response.ok) { const copy = response.clone(); caches.open(CACHE).then((cache) => cache.put(event.request, copy)); }
       return response;
     })));
-    return;
-  }
-  if (url.pathname.startsWith("/static/audio/azul-")) {
-    event.respondWith(fetch(event.request, { cache: "no-store" }));
     return;
   }
   event.respondWith(fetch(event.request)); // /api/ e demais rotas: só rede
